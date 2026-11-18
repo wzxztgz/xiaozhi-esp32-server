@@ -591,6 +591,18 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
             await session._on_auth_summary("不试了")
         session._finish_auth_outcome.assert_awaited_once_with()
 
+    async def test_colloquial_decline_with_modal_particle_finishes_onboarding(self):
+        session = self.make_session("skills")
+        session.auth_failed = ["瑞幸咖啡", "滴滴出行"]
+        session._finish_auth_outcome = AsyncMock()
+        model = AsyncMock(return_value={"intent": "skip"})
+        with patch.object(voice, "_ask_llm_json", model):
+            await session._on_auth_summary("我不配了吧")
+        session._finish_auth_outcome.assert_awaited_once_with()
+        prompt = model.await_args.args[1]
+        self.assertIn("我不配了吧", prompt)
+        self.assertIn("可以不配吗", prompt)
+
     async def test_code_uses_only_the_selected_masked_slot(self):
         model = AsyncMock(side_effect=[
             {"intent": "unclear"},

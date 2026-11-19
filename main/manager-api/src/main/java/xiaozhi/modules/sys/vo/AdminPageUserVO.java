@@ -23,6 +23,9 @@ public class AdminPageUserVO {
     @Schema(description = "状态")
     private Integer status;
 
+    @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员")
+    private Integer roleType;
+
     @Schema(description = "用户id")
     private String userid;
 

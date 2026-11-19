@@ -41,6 +41,71 @@ export default {
                 })
             }).send()
     },
+    // 超级管理员创建用户并指定角色
+    createUser(data, callback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/admin/users`)
+            .method('POST')
+            .data(data)
+            .success((res) => {
+                RequestService.clearRequestTime()
+                callback(res)
+            })
+            .networkFail((err) => {
+                console.error('创建用户失败:', err)
+                RequestService.reAjaxFun(() => {
+                    this.createUser(data, callback)
+                })
+            }).send()
+    },
+    // 修改用户角色
+    changeUserRole(id, roleType, callback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/admin/users/${id}/role`)
+            .method('PUT')
+            .data({ roleType })
+            .success((res) => {
+                RequestService.clearRequestTime()
+                callback(res)
+            })
+            .networkFail((err) => {
+                console.error('修改角色失败:', err)
+                RequestService.reAjaxFun(() => {
+                    this.changeUserRole(id, roleType, callback)
+                })
+            }).send()
+    },
+    // 按日期和关键字查询 xiaozhi-server 日志
+    getServerLog(params, callback, failCallback) {
+        const queryParams = new URLSearchParams({
+            startDate: params.startDate,
+            endDate: params.endDate,
+            page: params.page,
+            limit: params.limit,
+        });
+        if (params.keyword) {
+            queryParams.set('keyword', params.keyword);
+        }
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/admin/server-log?${queryParams.toString()}`)
+            .method('GET')
+            .success((res) => {
+                RequestService.clearRequestTime()
+                callback(res)
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime()
+                if (failCallback) {
+                    failCallback(err)
+                }
+            })
+            .networkFail((err) => {
+                console.error('查询日志失败:', err)
+                RequestService.reAjaxFun(() => {
+                    this.getServerLog(params, callback, failCallback)
+                })
+            }).send()
+    },
     // 重置用户密码
     resetUserPassword(id, callback) {
         RequestService.sendRequest()

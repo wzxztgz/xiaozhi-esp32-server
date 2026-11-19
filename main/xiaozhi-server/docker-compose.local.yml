@@ -29,6 +29,8 @@ services:
       # 挂目录而非单文件：宿主机缺少 model.pt 时，Docker 不会把 model.pt 建成空目录
       # 使用本地 FunASR 前请先下载：https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/model.pt
       - ./models/SenseVoiceSmall:/opt/xiaozhi-esp32-server/models/SenseVoiceSmall
+      # 与智控台共享，供日志查询读取 server.log
+      - ./server-tmp:/opt/xiaozhi-esp32-server/tmp
 
   xiaozhi-esp32-server-web:
     image: ${DOCKER_IMAGE_WEB:-xiaozhi-local/xiaozhi-esp32-server-web:latest}
@@ -46,5 +48,8 @@ services:
       SPRING_DATA_REDIS_HOST: ${REDIS_HOST:-host.docker.internal}
       SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
       SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      XIAOZHI_SERVER_LOG_DIR: /xiaozhi-server-logs
     volumes:
       - ./uploadfile:/uploadfile
+      # 与 xiaozhi-server 的 tmp 为同一宿主机目录
+      - ./server-tmp:/xiaozhi-server-logs

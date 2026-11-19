@@ -8,8 +8,9 @@
             <div class="operation-header">
               <h2 class="page-title">{{ $t('header.userManagement') }}</h2>
               <div class="right-operations">
-                <el-input :placeholder="$t('user.searchPhone')" v-model="searchPhone" class="search-input" clearable
+                <el-input :placeholder="$t('user.usernamePlaceholder')" v-model="searchPhone" class="search-input" clearable
                   @keyup.enter.native="handleSearch" />
+                <CustomButton icon="el-icon-plus" type="add" @click="openCreateDialog">{{ $t('user.addUser') }}</CustomButton>
                 <CustomButton icon="el-icon-search" type="confirm" @click="handleSearch">{{ $t('user.search') }}</CustomButton>
               </div>
             </div>
@@ -32,6 +33,11 @@
             >
               <template slot="selection" slot-scope="scope">
                 <el-checkbox v-model="scope.row.selected"></el-checkbox>
+              </template>
+              <template slot="roleType" slot-scope="scope">
+                <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
+                <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
+                <el-tag v-else type="info">{{ $t('roleManagement.user') }}</el-tag>
               </template>
               <template slot="status" slot-scope="scope">
                 <el-tag v-if="scope.row.status === 1" type="success">{{ $t('user.normal') }}</el-tag>
@@ -69,6 +75,26 @@
     </div>
 
     <view-password-dialog :visible.sync="showViewPassword" :password="currentPassword" />
+    <el-dialog :title="$t('user.addUserTitle')" :visible.sync="createVisible" width="460px" append-to-body>
+      <el-form label-width="80px">
+        <el-form-item :label="$t('user.username')">
+          <el-input v-model="createForm.username" maxlength="50" :placeholder="$t('user.usernamePlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="$t('user.password')">
+          <el-input v-model="createForm.password" show-password :placeholder="$t('user.passwordPlaceholder')" />
+        </el-form-item>
+        <el-form-item :label="$t('roleManagement.role')">
+          <el-select v-model="createForm.roleType" style="width: 100%">
+            <el-option :value="2" :label="$t('roleManagement.admin')" />
+            <el-option :value="0" :label="$t('roleManagement.user')" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <span slot="footer">
+        <el-button @click="createVisible = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="submitCreate">{{ $t('common.confirm') }}</el-button>
+      </span>
+    </el-dialog>
     <el-footer>
       <version-footer />
     </el-footer>
@@ -96,7 +122,13 @@ export default {
       total: 0,
       isAllSelected: false,
       loading: false,
-      tableColumns: []
+      tableColumns: [],
+      createVisible: false,
+      createForm: {
+        username: "",
+        password: "",
+        roleType: 0,
+      },
     };
   },
   created() {
@@ -113,7 +145,12 @@ export default {
         },
         {
           prop: 'mobile',
-          label: this.$t('user.mobile'),
+          label: this.$t('user.username'),
+          align: 'center'
+        },
+        {
+          prop: 'roleType',
+          label: this.$t('roleManagement.role'),
           align: 'center'
         },
         {
@@ -351,6 +388,32 @@ export default {
 
       // Call the existing handleChangeStatus method which already handles both single and multiple users
       this.handleChangeStatus(selectedUsers, status);
+    },
+    openCreateDialog() {
+      this.createForm = { username: "", password: "", roleType: 0 };
+      this.createVisible = true;
+    },
+    submitCreate() {
+      const username = (this.createForm.username || "").trim();
+      const password = this.createForm.password || "";
+      if (!username) {
+        this.$message.warning(this.$t("user.usernameRequired"));
+        return;
+      }
+      if (!password) {
+        this.$message.warning(this.$t("user.passwordRequired"));
+        return;
+      }
+      Api.admin.createUser(
+        { username, password, roleType: this.createForm.roleType },
+        ({ data }) => {
+          if (data.code === 0) {
+            this.$message.success(this.$t("user.addSuccess"));
+            this.createVisible = false;
+            this.fetchUsers();
+          }
+        }
+      );
     },
   },
 };

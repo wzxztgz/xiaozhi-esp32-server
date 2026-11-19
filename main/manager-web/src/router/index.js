@@ -70,6 +70,20 @@ const routes = [
     }
   },
   {
+    path: '/role-management',
+    name: 'RoleManagement',
+    component: function () {
+      return import('../views/RoleManagement.vue')
+    }
+  },
+  {
+    path: '/server-log',
+    name: 'ServerLog',
+    component: function () {
+      return import('../views/ServerLog.vue')
+    }
+  },
+  {
     path: '/model-config',
     name: 'ModelConfig',
     component: function () {

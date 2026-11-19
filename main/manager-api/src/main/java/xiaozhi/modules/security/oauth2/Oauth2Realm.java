@@ -28,6 +28,7 @@ import xiaozhi.modules.security.entity.SysUserTokenEntity;
 import xiaozhi.modules.security.service.ShiroService;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
 
 /**
  * 认证
@@ -56,12 +57,16 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         // 用户权限列表
         Set<String> permsSet = new HashSet<>();
+        permsSet.add("sys:role:normal");
 
-        if (user.getSuperAdmin() == SuperAdminEnum.YES.value()) {
+        boolean superAdmin = isSuperAdmin(user);
+        boolean logViewer = superAdmin
+                || (user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.ADMIN.value());
+        if (superAdmin) {
             permsSet.add("sys:role:superAdmin");
-            permsSet.add("sys:role:normal");
-        } else {
-            permsSet.add("sys:role:normal");
+        }
+        if (logViewer) {
+            permsSet.add("sys:role:logView");
         }
 
         SimpleAuthorizationInfo info = new SimpleAuthorizationInfo();
@@ -103,6 +108,13 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         SimpleAuthenticationInfo info = new SimpleAuthenticationInfo(userDetail, accessToken, getName());
         return info;
+    }
+
+    private boolean isSuperAdmin(UserDetail user) {
+        if (user.getSuperAdmin() != null && user.getSuperAdmin() == SuperAdminEnum.YES.value()) {
+            return true;
+        }
+        return user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.SUPER_ADMIN.value();
     }
 
 }

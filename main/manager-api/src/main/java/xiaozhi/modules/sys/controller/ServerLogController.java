@@ -31,8 +31,11 @@ public class ServerLogController {
             @RequestParam String endDate,
             @RequestParam(required = false) String keyword,
             @RequestParam(defaultValue = "1") Integer page,
-            @RequestParam(defaultValue = "100") Integer limit) {
-        ServerLogPageVO pageData = serverLogService.query(startDate, endDate, keyword, page, limit);
+            @RequestParam(defaultValue = "100") Integer limit,
+            @RequestParam(defaultValue = "desc") String order,
+            @RequestParam(required = false) String after,
+            @RequestParam(required = false) String before) {
+        ServerLogPageVO pageData = serverLogService.query(startDate, endDate, keyword, page, limit, order, after, before);
         return new Result<ServerLogPageVO>().ok(pageData);
     }
 }

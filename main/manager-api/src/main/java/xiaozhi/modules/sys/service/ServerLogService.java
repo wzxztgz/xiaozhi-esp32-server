@@ -15,6 +15,10 @@ public interface ServerLogService {
      * @param keyword   可空，大小写不敏感
      * @param page      从 1 开始
      * @param limit     每页条数
+     * @param order     desc 为时间倒序，asc 为正序；其他值按倒序
+     * @param after    可空，只保留晚于该时间的行，格式 yyyy-MM-dd HH:mm:ss 或带毫秒
+     * @param before   可空，只保留不晚于该时间的行
      */
-    ServerLogPageVO query(String startDate, String endDate, String keyword, Integer page, Integer limit);
+    ServerLogPageVO query(String startDate, String endDate, String keyword, Integer page, Integer limit, String order,
+            String after, String before);
 }

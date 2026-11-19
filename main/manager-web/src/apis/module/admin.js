@@ -86,6 +86,15 @@ export default {
         if (params.keyword) {
             queryParams.set('keyword', params.keyword);
         }
+        if (params.order) {
+            queryParams.set('order', params.order);
+        }
+        if (params.after) {
+            queryParams.set('after', params.after);
+        }
+        if (params.before) {
+            queryParams.set('before', params.before);
+        }
         RequestService.sendRequest()
             .url(`${getServiceUrl()}/admin/server-log?${queryParams.toString()}`)
             .method('GET')

@@ -12,7 +12,9 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoField;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -54,8 +56,14 @@ public class ServerLogServiceImpl implements ServerLogService {
     static final int MAX_KEYWORD_LENGTH = 200;
 
     private static final Pattern FILE_NAME = Pattern.compile("^server(?:\\..+)?\\.log$");
-    private static final Pattern LINE_TIME = Pattern.compile("^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2})");
-    private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final Pattern LINE_TIME = Pattern.compile(
+            "^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?)");
+    private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder()
+            .appendPattern("yyyy-MM-dd HH:mm:ss")
+            .optionalStart()
+            .appendFraction(ChronoField.NANO_OF_SECOND, 1, 6, true)
+            .optionalEnd()
+            .toFormatter();
 
     private final SysParamsService sysParamsService;
 
@@ -63,9 +71,12 @@ public class ServerLogServiceImpl implements ServerLogService {
     private String configuredDir;
 
     @Override
-    public ServerLogPageVO query(String startDate, String endDate, String keyword, Integer page, Integer limit) {
+    public ServerLogPageVO query(String startDate, String endDate, String keyword, Integer page, Integer limit,
+            String order, String after, String before) {
         LocalDateTime startTime = parseDateTime(startDate, false);
         LocalDateTime endTime = parseDateTime(endDate, true);
+        LocalDateTime afterTime = parseCursor(after);
+        LocalDateTime beforeTime = parseCursor(before);
         if (endTime.isBefore(startTime) || ChronoUnit.MINUTES.between(startTime, endTime) > MAX_RANGE_MINUTES) {
             throw new RenException(ErrorCode.SERVER_LOG_DATE_RANGE_INVALID);
         }
@@ -76,8 +87,11 @@ public class ServerLogServiceImpl implements ServerLogService {
             needle = needle.substring(0, MAX_KEYWORD_LENGTH);
         }
 
+        boolean ascending = "asc".equalsIgnoreCase(StringUtils.trimToEmpty(order));
         Path dir = resolveDir();
-        PriorityQueue<LogHit> newest = new PriorityQueue<>(Comparator.comparing(LogHit::time).thenComparingLong(LogHit::seq));
+        // 倒序保留最新的，正序保留最早的。堆顶是即将被挤掉的那一条。
+        Comparator<LogHit> chronological = Comparator.comparing(LogHit::time).thenComparingLong(LogHit::seq);
+        PriorityQueue<LogHit> kept = new PriorityQueue<>(ascending ? chronological.reversed() : chronological);
         boolean truncated = false;
         long seq = 0;
 
@@ -102,6 +116,12 @@ public class ServerLogServiceImpl implements ServerLogService {
                     if (time.isBefore(startTime) || time.isAfter(endTime)) {
                         continue;
                     }
+                    if (afterTime != null && !time.isAfter(afterTime)) {
+                        continue;
+                    }
+                    if (beforeTime != null && time.isAfter(beforeTime)) {
+                        continue;
+                    }
                     if (!needle.isEmpty() && !line.toLowerCase(Locale.ROOT).contains(needle)) {
                         continue;
                     }
@@ -109,14 +129,15 @@ public class ServerLogServiceImpl implements ServerLogService {
                         line = line.substring(0, MAX_LINE_LENGTH);
                     }
                     LogHit hit = new LogHit(time, seq++, line);
-                    if (newest.size() < MAX_MATCHES) {
-                        newest.add(hit);
+                    if (kept.size() < MAX_MATCHES) {
+                        kept.add(hit);
                     } else {
                         truncated = true;
-                        LogHit oldest = newest.peek();
-                        if (oldest != null && compareHit(hit, oldest) > 0) {
-                            newest.poll();
-                            newest.add(hit);
+                        LogHit edge = kept.peek();
+                        boolean newer = edge != null && compareHit(hit, edge) > 0;
+                        if (edge != null && (ascending ? !newer : newer)) {
+                            kept.poll();
+                            kept.add(hit);
                         }
                     }
                 }
@@ -126,8 +147,8 @@ public class ServerLogServiceImpl implements ServerLogService {
             }
         }
 
-        List<LogHit> sorted = new ArrayList<>(newest);
-        sorted.sort(Comparator.comparing(LogHit::time).reversed().thenComparing(Comparator.comparingLong(LogHit::seq).reversed()));
+        List<LogHit> sorted = new ArrayList<>(kept);
+        sorted.sort(ascending ? chronological : chronological.reversed());
         int from = (pageNo - 1) * pageSize;
         List<String> pageLines = new ArrayList<>();
         if (from < sorted.size()) {
@@ -206,8 +227,24 @@ public class ServerLogServiceImpl implements ServerLogService {
         return Long.compare(left.seq(), right.seq());
     }
 
+    private LocalDateTime parseCursor(String value) {
+        if (StringUtils.isBlank(value)) {
+            return null;
+        }
+        String text = value.trim();
+        try {
+            return LocalDateTime.parse(text, TIMESTAMP);
+        } catch (DateTimeParseException ignored) {
+            try {
+                return LocalDateTime.parse(text, MINUTE);
+            } catch (DateTimeParseException ex) {
+                throw new RenException(ErrorCode.SERVER_LOG_DATE_RANGE_INVALID);
+            }
+        }
+    }
+
     /**
-     * 接受 yyyy-MM-dd HH:mm。结束时间含该分钟内的秒。也接受仅日期，按当天起止处理。
+     * 接受 yyyy-MM-dd HH:mm。结束时间含该分钟最后一秒的毫秒。也接受仅日期，按当天起止处理。
      */
     private LocalDateTime parseDateTime(String value, boolean endOfRange) {
         if (StringUtils.isBlank(value)) {
@@ -216,11 +253,11 @@ public class ServerLogServiceImpl implements ServerLogService {
         String text = value.trim();
         try {
             LocalDateTime minute = LocalDateTime.parse(text, MINUTE);
-            return endOfRange ? minute.withSecond(59) : minute.withSecond(0);
+            return endOfRange ? minute.withSecond(59).withNano(999_999_999) : minute.withSecond(0);
         } catch (DateTimeParseException ignored) {
             try {
                 LocalDate day = LocalDate.parse(text);
-                return endOfRange ? day.atTime(23, 59, 59) : day.atStartOfDay();
+                return endOfRange ? day.atTime(23, 59, 59, 999_999_999) : day.atStartOfDay();
             } catch (DateTimeParseException ex) {
                 throw new RenException(ErrorCode.SERVER_LOG_DATE_RANGE_INVALID);
             }

@@ -92,6 +92,7 @@
     .msg b { font-weight: 650; }
     .msg.user b { color: #1d4ed8; }
     .msg.bot b { color: var(--accent); }
+    .latency { margin-left: 8px; color: var(--muted); font-size: 12px; }
     #log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
     .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
   </style>
@@ -110,7 +111,7 @@
       </div>
       <div>
         <label for="deviceId">device-id（设备 MAC）</label>
-        <input id="deviceId" type="text" value="aa:bb:cc:dd:ee:01" spellcheck="false">
+        <input id="deviceId" type="text" value="14:c1:9f:d0:88:24" spellcheck="false">
       </div>
       <div>
         <label for="clientId">client-id</label>
@@ -148,7 +149,9 @@
       <span class="pill" id="connPill">未连接</span>
       <span class="pill" id="modePill">等待 hello</span>
       <span class="pill" id="playPill">未在播放</span>
+      <span class="pill" id="latencyPill">响应 —</span>
     </div>
+    <p class="hint" style="margin-top:0">响应时间从识别完成，或从文字发出，计到这一轮第一声开始播放。</p>
     <div class="row">
       <button id="talkBtn" type="button" disabled>开始拾音</button>
       <button id="abortBtn" type="button" disabled>打断</button>
@@ -193,7 +196,22 @@ const state = {
   nextPlayAt: 0,
   sources: [],
   micOn: false,
+  captureGain: null,
+  pendingSince: null,
+  latencyLabel: "",
+  lastLatency: "",
 };
+
+const PCM_WORKLET = `
+class PcmCaptureProcessor extends AudioWorkletProcessor {
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (channel && channel.length) this.port.postMessage(channel.slice(0));
+    return true;
+  }
+}
+registerProcessor("pcm-capture", PcmCaptureProcessor);
+`;
 
 function log(line) {
   const box = $("log");
@@ -210,7 +228,48 @@ function chat(role, text) {
   who.textContent = role === "user" ? "我说" : "设备播报";
   row.append(who, document.createTextNode("  " + text));
   $("chat").append(row);
+  if (role === "bot") stampLatency(row);
   $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+function formatLatency(ms) {
+  if (ms < 1000) return Math.round(ms) + " 毫秒";
+  return (ms / 1000).toFixed(2) + " 秒";
+}
+
+function armLatency() {
+  state.pendingSince = performance.now();
+  state.latencyLabel = "";
+  $("latencyPill").textContent = "响应 计时中";
+  $("latencyPill").className = "pill talk";
+}
+
+function cancelLatency() {
+  state.pendingSince = null;
+  state.latencyLabel = "";
+  $("latencyPill").textContent = state.lastLatency ? "响应 " + state.lastLatency : "响应 —";
+  $("latencyPill").className = "pill" + (state.lastLatency ? " on" : "");
+}
+
+function noteResponseStart() {
+  if (state.pendingSince == null || state.latencyLabel) return;
+  state.latencyLabel = formatLatency(performance.now() - state.pendingSince);
+  state.lastLatency = state.latencyLabel;
+  state.pendingSince = null;
+  $("latencyPill").textContent = "响应 " + state.latencyLabel;
+  $("latencyPill").className = "pill on";
+  log("响应 " + state.latencyLabel);
+  const rows = $("chat").querySelectorAll(".msg.bot");
+  if (rows.length) stampLatency(rows[rows.length - 1]);
+}
+
+function stampLatency(row) {
+  if (!state.latencyLabel || row.querySelector(".latency")) return;
+  const span = document.createElement("span");
+  span.className = "latency";
+  span.textContent = state.latencyLabel;
+  row.appendChild(span);
+  state.latencyLabel = "";
 }
 
 function setPills() {
@@ -334,6 +393,7 @@ async function connect() {
     $("abortBtn").disabled = true;
     $("sendTextBtn").disabled = true;
     state.playing = false;
+    cancelLatency();
     setPills();
   };
 }
@@ -346,6 +406,7 @@ function disconnect() {
     state.ws = null;
   }
   state.playing = false;
+  cancelLatency();
   setPills();
 }
 
@@ -371,6 +432,7 @@ function handleText(raw) {
   }
   if (message.type === "stt") {
     chat("user", message.text || "");
+    if (state.pendingSince == null) armLatency();
     log("stt " + (message.text || ""));
     return;
   }
@@ -495,9 +557,10 @@ function playPcm(samples, sampleRate) {
   source.buffer = audioBuffer;
   source.connect(ctx.destination);
   const now = ctx.currentTime;
-  if (state.nextPlayAt < now + 0.02) state.nextPlayAt = now + 0.05;
+  if (state.nextPlayAt < now + 0.02) state.nextPlayAt = now + 0.02;
   source.start(state.nextPlayAt);
   state.nextPlayAt += audioBuffer.duration;
+  noteResponseStart();
   state.sources.push(source);
   source.onended = () => {
     state.sources = state.sources.filter((item) => item !== source);
@@ -547,13 +610,15 @@ async function startMic() {
     opus: { frameDuration: 60000 },
   });
   const source = state.captureCtx.createMediaStreamSource(state.stream);
-  state.processor = state.captureCtx.createScriptProcessor(4096, 1, 1);
+  const workletUrl = URL.createObjectURL(new Blob([PCM_WORKLET], { type: "application/javascript" }));
+  await state.captureCtx.audioWorklet.addModule(workletUrl);
+  URL.revokeObjectURL(workletUrl);
+  state.processor = new AudioWorkletNode(state.captureCtx, "pcm-capture");
   state.pcmQueue = [];
   state.queuedSamples = 0;
   state.frameIndex = 0;
-  state.processor.onaudioprocess = (event) => {
-    const input = event.inputBuffer.getChannelData(0);
-    const down = downsample(input, state.captureCtx.sampleRate, 16000);
+  state.processor.port.onmessage = (event) => {
+    const down = downsample(event.data, state.captureCtx.sampleRate, 16000);
     for (let i = 0; i < down.length; i++) state.pcmQueue.push(down[i]);
     state.queuedSamples += down.length;
     while (state.queuedSamples >= 960) {
@@ -576,8 +641,12 @@ async function startMic() {
       audio.close();
     }
   };
+  const silent = state.captureCtx.createGain();
+  silent.gain.value = 0;
   source.connect(state.processor);
-  state.processor.connect(state.captureCtx.destination);
+  state.processor.connect(silent);
+  silent.connect(state.captureCtx.destination);
+  state.captureGain = silent;
   state.micOn = true;
   sendJson({ type: "listen", state: "start", mode: "auto", session_id: state.sessionId });
   log("开始拾音，上行 16 kHz / 60 ms Opus");
@@ -592,8 +661,12 @@ function stopMic() {
   state.micOn = false;
   if (state.processor) {
     state.processor.disconnect();
-    state.processor.onaudioprocess = null;
+    state.processor.port && (state.processor.port.onmessage = null);
     state.processor = null;
+  }
+  if (state.captureGain) {
+    state.captureGain.disconnect();
+    state.captureGain = null;
   }
   if (state.stream) {
     state.stream.getTracks().forEach((track) => track.stop());
@@ -624,6 +697,7 @@ function downsample(input, inRate, outRate) {
 function abortTurn() {
   sendJson({ type: "abort", session_id: state.sessionId });
   stopPlayback();
+  cancelLatency();
   log("发送 abort");
 }
 
@@ -631,6 +705,7 @@ function sendTyped() {
   const text = $("typed").value.trim();
   if (!text) return;
   sendJson({ type: "listen", state: "detect", text, session_id: state.sessionId });
+  armLatency();
   log("listen detect " + text);
   $("typed").value = "";
 }

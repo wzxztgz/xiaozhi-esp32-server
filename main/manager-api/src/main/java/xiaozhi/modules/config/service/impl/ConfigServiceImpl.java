@@ -281,7 +281,8 @@ public class ConfigServiceImpl implements ConfigService {
                     pluginParams.put(pluginMapping.getProviderCode(), pluginMapping.getParamInfo());
                 }
             }
-            // 系统参数是联网搜索和天气的统一入口。角色没填自己的密钥时，用这份配置自动启用。
+            // 联网搜索只在智能体勾选了该插件时下发。没填密钥时用系统参数补齐。
+            // 天气仍按系统开关默认开启，角色没填自己的密钥时用系统参数。
             applyWebSearchDefault(pluginParams);
             applyWeatherDefault(pluginParams);
             if (!pluginParams.isEmpty()) {
@@ -449,18 +450,21 @@ public class ConfigServiceImpl implements ConfigService {
     }
 
     /**
-     * 把系统参数里的联网搜索配置合并进角色插件。
-     * 默认开启。角色已经填了可用 API Key 时保留角色自己的配置；没配或仍是占位符时改用系统默认。
+     * 智能体勾选了联网搜索、但没填可用密钥时，用系统参数补齐。
+     * 没勾选则不下发，避免模型去调用一个未开通的 web_search。
      *
      * @param pluginParams 角色插件参数，值是下发给 xiaozhi-server 的 JSON 字符串
      */
     private void applyWebSearchDefault(Map<String, Object> pluginParams) {
+        Object existing = pluginParams.get(WEB_SEARCH_PLUGIN);
+        if (existing == null) {
+            return;
+        }
         Map<String, Object> defaults = loadWebSearchDefault();
         if (defaults == null) {
             return;
         }
-        Object existing = pluginParams.get(WEB_SEARCH_PLUGIN);
-        if (existing != null && hasConfiguredApiKey(parsePluginParam(existing).get("api_key"))) {
+        if (hasConfiguredApiKey(parsePluginParam(existing).get("api_key"))) {
             return;
         }
         pluginParams.put(WEB_SEARCH_PLUGIN, JsonUtils.toJsonString(defaults));
@@ -620,7 +624,7 @@ public class ConfigServiceImpl implements ConfigService {
         }
         if (raw instanceof String text && StringUtils.isNotBlank(text)) {
             try {
-                Map<String, Object> parsed = JsonUtils.toStringObjectMap(text);
+                Map<String, Object> parsed = JsonUtils.parseMap(text);
                 return parsed == null ? new HashMap<>() : parsed;
             } catch (RuntimeException ignored) {
                 return new HashMap<>();

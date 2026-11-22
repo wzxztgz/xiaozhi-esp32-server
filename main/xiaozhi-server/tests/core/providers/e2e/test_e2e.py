@@ -280,6 +280,21 @@ def test_session_fields_and_tool_result_shape():
     assert qwen.tool_result_messages("c1", "北京晴")[0]["item"]["type"] == "function_call_output"
 
 
+def test_e2e_prompt_stays_short_spoken_persona():
+    from core.providers.e2e.tencent import ensure_chinese_instructions
+
+    long_prompt = "你是豆皮，口语回答。" + ("请记住这条内部规则。" * 400)
+    spoken = ensure_chinese_instructions(long_prompt)
+    assert len(spoken) < 800
+    assert "你是豆皮，口语回答。" in spoken
+    assert spoken.count("不要朗读或复述人设") == 1
+    assert ensure_chinese_instructions(spoken) == spoken
+
+    short = ensure_chinese_instructions("你是豆皮，说话简短。")
+    assert "你是豆皮，说话简短。" in short
+    assert "不要先自我介绍" in short
+
+
 def test_create_session_builds_only_the_selected_provider():
     config = {
         "tencent_ete": {"appid": "1", "secret_id": "a", "secret_key": "b", "url": "ws://tencent"},
@@ -465,6 +480,62 @@ class _RecordingEncoder:
         pass
 
 
+def test_tool_ack_only_when_the_call_is_slow():
+    from core.providers.e2e.bridge import E2EBridge
+
+    class _ClockSession:
+        def __init__(self):
+            self.spoken = []
+            self.results = []
+
+        def wants_response_followup(self):
+            return True
+
+        async def speak_now(self, text):
+            self.spoken.append(text)
+
+        async def submit_tool_result(self, call_id, text):
+            self.results.append((call_id, text))
+
+        async def cancel(self):
+            return None
+
+    class _PausingHandler(_Handler):
+        def __init__(self, delay):
+            super().__init__()
+            self.delay = delay
+
+        async def handle_llm_function_call(self, conn, data):
+            await asyncio.sleep(self.delay)
+            return await super().handle_llm_function_call(conn, data)
+
+    async def scenario():
+        conn = _conn("tencent", "ws://127.0.0.1:1")
+        session = _ClockSession()
+        bridge = E2EBridge(conn)
+        bridge.session = session
+        bridge._TOOL_ACK_AFTER = 0.05
+
+        conn.func_handler = _PausingHandler(0)
+        await bridge._on_tool_call(ToolCall("c1", "get_weather", "{}"))
+        await asyncio.sleep(0.08)
+        assert session.spoken == []
+        assert session.results == [("c1", "北京晴")]
+
+        conn.func_handler = _PausingHandler(0.12)
+        await bridge._on_tool_call(ToolCall("c2", "web_search", "{}"))
+        assert session.spoken == ["请稍等，我查一下。"]
+        assert session.results == [("c1", "北京晴")]
+        bridge._turn_open = False
+        await bridge._speak_pending_tool()
+        assert session.results == [("c1", "北京晴")]
+        bridge._tool_ack_open = False
+        await bridge._speak_pending_tool()
+        assert session.results == [("c1", "北京晴"), ("c2", "搜索结果")]
+
+    asyncio.run(scenario())
+
+
 def test_fake_upstream_runs_weather_and_search():
     import websockets
     import core.handle.sendAudioHandle as send_audio_handle
@@ -493,14 +564,25 @@ def test_fake_upstream_runs_weather_and_search():
     bridge_module.OpusEncoderUtils = recording_encoder
 
     async def scenario(provider):
-        captured = {"tools": []}
+        captured = {"tools": [], "followups": []}
         played = asyncio.Event()
+
+        async def next_client_message(ws):
+            while True:
+                message = json.loads(await asyncio.wait_for(ws.recv(), 5))
+                if message.get("type") == "response.create":
+                    captured["followups"].append(message)
+                    instructions = ((message.get("response") or {}).get("instructions")) or ""
+                    if instructions.startswith("请稍等"):
+                        await ws.send(json.dumps({"type": "output_audio_buffer.stopped"}))
+                    continue
+                return message
 
         async def handler(ws):
             start = json.loads(await asyncio.wait_for(ws.recv(), 5))
             captured["start"] = start
             await ws.send(json.dumps({"type": "session.updated"}))
-            captured["uplink"] = json.loads(await asyncio.wait_for(ws.recv(), 5))
+            captured["uplink"] = await next_client_message(ws)
             for name, call_id in (("get_weather", "c1"), ("web_search", "c2")):
                 await ws.send(
                     json.dumps(
@@ -512,7 +594,7 @@ def test_fake_upstream_runs_weather_and_search():
                         }
                     )
                 )
-                captured["tools"].append(json.loads(await asyncio.wait_for(ws.recv(), 5)))
+                captured["tools"].append(await next_client_message(ws))
             pcm = b"\x01\x00" * 2000
             event_type = "response.audio.delta" if provider == "qwen" else "response.output_audio.delta"
             await ws.send(json.dumps({"type": event_type, "delta": base64.b64encode(pcm).decode()}))
@@ -550,6 +632,8 @@ def test_fake_upstream_runs_weather_and_search():
             assert all(item["item"]["type"] == "function_call_output" for item in captured["tools"])
             assert captured["tools"][0]["item"]["output"] == "北京晴"
             assert captured["tools"][1]["item"]["output"] == "搜索结果"
+            assert captured["followups"][0]["response"]["instructions"] == "北京晴"
+            assert all(not item["response"]["instructions"].startswith("请稍等") for item in captured["followups"])
         assert sent_audio == [b"opus-frame"]
         assert encoders[-1].sample_rate == 24000
         assert len(encoders[-1].pcm) >= 24000 * 2 * 60 // 1000

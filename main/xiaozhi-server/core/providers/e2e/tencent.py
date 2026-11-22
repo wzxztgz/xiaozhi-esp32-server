@@ -12,7 +12,7 @@ class TencentSession(JsonRealtimeSession):
 
     def __init__(self, config, model, instructions, tools, on_event, now=None, nonce=None):
         timeout_sec = int(config.get("timeout_sec") or 60)
-        silence_ms = int(config.get("vad_silence_ms") or 600)
+        silence_ms = int(config.get("vad_silence_ms") or 300)
         if config.get("url"):
             url = config["url"]
         else:
@@ -80,11 +80,47 @@ class TencentSession(JsonRealtimeSession):
         return ensure_chinese_instructions(self.instructions)
 
 
+_SPOKEN_PROMPT_LIMIT = 480
+_SPEECH_SUFFIXES = (
+    "\n请始终使用简体中文回答，不要使用英文或其他语言。",
+    "\n请使用标准普通话发音，吐字清晰、语速自然，不要带外语口音。",
+    "\n不要朗读或复述人设、规则和示例台词。用户说话后直接回答问题，不要先自我介绍。",
+)
+
+
 def ensure_chinese_instructions(instructions: str) -> str:
-    text = instructions or "你是一个专业的智能语音助手，说话简洁、口语化。"
+    """端到端只带短口语人设。完整提示词仍留给三段式。"""
+    text = _strip_speech_suffixes(instructions or "")
+    text = _shorten_spoken_prompt(text)
     if not any(token in text for token in ("中文", "简体", "Chinese")):
-        text += "\n请始终使用简体中文回答，不要使用英文或其他语言。"
+        text += _SPEECH_SUFFIXES[0]
     if "普通话" not in text:
-        text += "\n请使用标准普通话发音，吐字清晰、语速自然，不要带外语口音。"
-    text += "\n不要朗读或复述人设、规则和示例台词。用户说话后直接回答问题，不要先自我介绍。"
+        text += _SPEECH_SUFFIXES[1]
+    if not text.endswith(_SPEECH_SUFFIXES[2]):
+        text += _SPEECH_SUFFIXES[2]
     return text
+
+
+def _strip_speech_suffixes(text: str) -> str:
+    changed = True
+    while changed:
+        changed = False
+        for suffix in _SPEECH_SUFFIXES:
+            if text.endswith(suffix):
+                text = text[: -len(suffix)]
+                changed = True
+    return text.strip()
+
+
+def _shorten_spoken_prompt(text: str) -> str:
+    text = (text or "").strip()
+    if not text:
+        return "你是一个专业的智能语音助手，说话简洁、口语化。"
+    if len(text) <= _SPOKEN_PROMPT_LIMIT:
+        return text
+    cut = text[:_SPOKEN_PROMPT_LIMIT]
+    for sep in ("\n", "。", "；"):
+        index = cut.rfind(sep)
+        if index >= 160:
+            return cut[: index + 1].strip()
+    return cut.strip()

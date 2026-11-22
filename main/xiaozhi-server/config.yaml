@@ -108,7 +108,7 @@ tencent_ete:
     female: audio-s-realtime-3.0
     male: audio-gg-3.8-live
   timeout_sec: 60
-  vad_silence_ms: 600
+  vad_silence_ms: 300
 
 doubao_ete:
   api_key: ""
@@ -117,6 +117,7 @@ doubao_ete:
   voices:
     female: zh_female_vv_jupiter_bigtts
     male: zh_male_yunzhou_jupiter_bigtts
+  vad_silence_ms: 300
 
 qwen_ete:
   api_key: ""
@@ -125,6 +126,7 @@ qwen_ete:
   voices:
     female: Tina
     male: Ethan
+  vad_silence_ms: 300
 
 # 模块测试配置
 module_test:

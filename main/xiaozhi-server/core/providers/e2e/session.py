@@ -132,7 +132,8 @@ class JsonRealtimeSession:
 
     async def _followup_if_silent(self):
         generation = self._followup_gen
-        await asyncio.sleep(1.2)
+        # 让出一次事件循环：音频如果已经在读，就不用再补一句。不再空等 1.2 秒。
+        await asyncio.sleep(0)
         if generation != self._followup_gen or not self._awaiting_audio or self._closed:
             return
         self._awaiting_audio = False
@@ -145,6 +146,23 @@ class JsonRealtimeSession:
             {
                 "type": "response.create",
                 "response": {"instructions": instructions},
+            }
+        )
+
+    async def speak_now(self, text: str):
+        """马上把这句话交给模型念出来。不取消当前响应，避免丢掉还没回注的工具调用。"""
+        spoken = " ".join((text or "").split())
+        if not spoken or self._closed:
+            return
+        if len(spoken) > 120:
+            spoken = spoken[:120]
+        self._forcing = True
+        self._followup_gen += 1
+        self._awaiting_audio = False
+        await self._send_json(
+            {
+                "type": "response.create",
+                "response": {"instructions": spoken},
             }
         )
 

@@ -15,7 +15,7 @@ class DoubaoSession(JsonRealtimeSession):
     def __init__(self, config, voice, instructions, tools, on_event):
         url = config.get("url") or "wss://openspeech.bytedance.com/api/v3/realtime"
         headers = {"X-Api-Key": str(config.get("api_key") or "")}
-        super().__init__(url, headers, instructions, on_event, int(config.get("vad_silence_ms") or 600))
+        super().__init__(url, headers, instructions, on_event, int(config.get("vad_silence_ms") or 300))
         self.voice = voice
         self.model = str(config.get("model") or "1.3.0.0")
         self.tools = tools

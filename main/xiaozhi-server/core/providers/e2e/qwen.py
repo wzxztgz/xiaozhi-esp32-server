@@ -18,7 +18,7 @@ class QwenSession(JsonRealtimeSession):
             joiner = "&" if "?" in url else "?"
             url = f"{url}{joiner}model={model}"
         headers = {"Authorization": f"Bearer {config.get('api_key') or ''}"}
-        super().__init__(url, headers, instructions, on_event, int(config.get("vad_silence_ms") or 600))
+        super().__init__(url, headers, instructions, on_event, int(config.get("vad_silence_ms") or 300))
         self.voice = voice
         self.model = model
         self.tools = tools

@@ -40,6 +40,9 @@ def activation_in_progress(conn) -> bool:
 
 
 class E2EBridge:
+    # 工具超过这个时间还没返回，才先说「请稍等」。
+    _TOOL_ACK_AFTER = 0.6
+
     def __init__(self, conn):
         self.conn = conn
         self.session = None
@@ -51,6 +54,9 @@ class E2EBridge:
         self._turn_open = False
         self._encoder = None
         self._reconnect_requested = False
+        self._tool_ack_open = False
+        self._tool_ack_gen = 0
+        self._pending_tool_reply = None
 
     async def ensure_started(self):
         if self.conn.ete_active or getattr(self.conn, "ete_failed", False):
@@ -286,9 +292,11 @@ class E2EBridge:
         await asyncio.sleep(4)
         if generation != getattr(self, "_stall_gen", 0) or not self._turn_open or self.session is None:
             return
+        waiting_for_tool = self._tool_ack_open or self._pending_tool_reply is not None
         await self._finish_turn()
-        if self.conn.ete_active and self.session is not None:
-            asyncio.create_task(self._reconnect())
+        if waiting_for_tool or not self.conn.ete_active or self.session is None:
+            return
+        asyncio.create_task(self._reconnect())
 
     async def _finish_turn(self):
         self._speak_gen = getattr(self, "_speak_gen", 0) + 1
@@ -296,6 +304,8 @@ class E2EBridge:
         if self._assistant_text:
             await self._on_assistant_transcript(AssistantTranscript(self._assistant_text, True))
         if not self._turn_open:
+            if self._tool_ack_open:
+                self._release_tool_ack()
             return
         self._turn_open = False
         if self._encoder is not None:
@@ -313,8 +323,9 @@ class E2EBridge:
 
         await send_tts_message(self.conn, "stop", None)
         session = self.session
-        forced = session is not None and getattr(session, "_forcing", False)
-        if forced:
+        if self._tool_ack_open:
+            self._release_tool_ack()
+        elif session is not None and getattr(session, "_forcing", False):
             session._forcing = False
             # response.create 之后的下一轮会没有音频并拖到超时，这轮说完就换一条新会话。
             asyncio.create_task(self._reconnect())
@@ -328,7 +339,24 @@ class E2EBridge:
 
         await handleAbortMessage(self.conn)
 
+    def _release_tool_ack(self):
+        self._tool_ack_open = False
+        if self.session is not None:
+            self.session._forcing = False
+        asyncio.create_task(self._speak_pending_tool())
+
+    async def _ack_if_slow(self, generation: int):
+        await asyncio.sleep(self._TOOL_ACK_AFTER)
+        if generation != self._tool_ack_gen or self.session is None or self._pending_tool_reply is not None:
+            return
+        self._tool_ack_open = True
+        await self.session.speak_now("请稍等，我查一下。")
+
     async def _on_tool_call(self, event: ToolCall):
+        ack = self.session is not None and self.session.wants_response_followup()
+        if ack:
+            generation = self._tool_ack_gen
+            asyncio.create_task(self._ack_if_slow(generation))
         handler = getattr(self.conn, "func_handler", None)
         if handler is None:
             text = "工具还没有准备好"
@@ -339,9 +367,25 @@ class E2EBridge:
                 {"name": event.name, "arguments": event.arguments, "id": event.call_id},
             )
             text = tool_output_text(result)
+        self._tool_ack_gen += 1
         if self.session is None:
             return
-        await self.session.submit_tool_result(event.call_id, text)
+        if not ack or not self._tool_ack_open:
+            await self.session.submit_tool_result(event.call_id, text)
+            if result is not None and result.action == Action.RECORD:
+                await self.session.cancel()
+            return
+        self._pending_tool_reply = (event.call_id, text, result)
+        await self._speak_pending_tool()
+
+    async def _speak_pending_tool(self):
+        if self._tool_ack_open or self._turn_open or self._pending_tool_reply is None:
+            return
+        if self.session is None:
+            return
+        call_id, text, result = self._pending_tool_reply
+        self._pending_tool_reply = None
+        await self.session.submit_tool_result(call_id, text)
         if result is not None and result.action == Action.RECORD:
             await self.session.cancel()
 

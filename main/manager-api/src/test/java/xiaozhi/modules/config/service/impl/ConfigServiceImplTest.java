@@ -76,10 +76,11 @@ class ConfigServiceImplTest {
     void webSearchSystemDefaultIsAddedWhenRoleHasNoOwnKey() {
         ConfigServiceImpl service = webSearchService("Tavily", "tvly-real", "", "");
         Map<String, Object> plugins = new HashMap<>();
+        plugins.put("web_search", "{\"provider\":\"metaso\",\"api_key\":\"\"}");
 
         ReflectionTestUtils.invokeMethod(service, "applyWebSearchDefault", plugins);
 
-        Map<String, Object> config = JsonUtils.toStringObjectMap(plugins.get("web_search"));
+        Map<String, Object> config = JsonUtils.parseMap(String.valueOf(plugins.get("web_search")));
         assertEquals("tavily", config.get("provider"));
         assertEquals("tvly-real", config.get("api_key"));
         assertEquals(5, ((Number) config.get("max_results")).intValue());
@@ -106,7 +107,7 @@ class ConfigServiceImplTest {
 
         ReflectionTestUtils.invokeMethod(service, "applyWebSearchDefault", plugins);
 
-        Map<String, Object> config = JsonUtils.toStringObjectMap(plugins.get("web_search"));
+        Map<String, Object> config = JsonUtils.parseMap(String.valueOf(plugins.get("web_search")));
         assertEquals("serply", config.get("provider"));
         assertEquals("serply-key", config.get("api_key"));
         assertEquals(3, ((Number) config.get("max_results")).intValue());
@@ -114,12 +115,22 @@ class ConfigServiceImplTest {
     }
 
     @Test
-    void webSearchIsEnabledByDefaultEvenWhenApiKeyIsStillPlaceholder() {
+    void webSearchIsNotAddedWhenTheAgentDidNotEnableIt() {
         Map<String, Object> plugins = new HashMap<>();
+        ReflectionTestUtils.invokeMethod(
+                webSearchService("metaso", "mk-real", "5", "描述"), "applyWebSearchDefault", plugins);
+
+        assertFalse(plugins.containsKey("web_search"));
+    }
+
+    @Test
+    void webSearchPlaceholderOnEnabledPluginFallsBackEvenIfSystemKeyIsPlaceholder() {
+        Map<String, Object> plugins = new HashMap<>();
+        plugins.put("web_search", "{\"api_key\":\"mk-XXXX\"}");
         ReflectionTestUtils.invokeMethod(
                 webSearchService("metaso", "mk-XXXX", "5", "描述"), "applyWebSearchDefault", plugins);
 
-        Map<String, Object> config = JsonUtils.toStringObjectMap(plugins.get("web_search"));
+        Map<String, Object> config = JsonUtils.parseMap(String.valueOf(plugins.get("web_search")));
         assertEquals("metaso", config.get("provider"));
         assertEquals("mk-XXXX", config.get("api_key"));
     }

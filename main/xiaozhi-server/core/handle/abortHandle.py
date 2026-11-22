@@ -8,6 +8,9 @@ TAG = __name__
 
 async def handleAbortMessage(conn: "ConnectionHandler"):
     conn.logger.bind(tag=TAG).info("Abort message received")
+    bridge = getattr(conn, "e2e_bridge", None)
+    if bridge is not None:
+        await bridge.on_device_abort()
     # 设置成打断状态，会自动打断llm、tts任务
     conn.close_after_chat = False
     conn.client_abort = True

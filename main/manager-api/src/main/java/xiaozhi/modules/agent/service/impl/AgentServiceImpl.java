@@ -448,6 +448,16 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         if (dto.getIntentModelId() != null) {
             existingEntity.setIntentModelId(dto.getIntentModelId());
         }
+        if (dto.getE2eProvider() != null) {
+            String provider = dto.getE2eProvider().trim().toLowerCase();
+            if (!provider.isEmpty()
+                    && !"tencent".equals(provider)
+                    && !"doubao".equals(provider)
+                    && !"qwen".equals(provider)) {
+                throw new RenException("端到端语音厂商无效");
+            }
+            existingEntity.setE2eProvider(provider);
+        }
         if (dto.getSystemPrompt() != null) {
             existingEntity.setSystemPrompt(dto.getSystemPrompt());
         }

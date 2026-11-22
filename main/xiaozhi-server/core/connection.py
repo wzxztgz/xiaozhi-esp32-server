@@ -105,6 +105,10 @@ class ConnectionHandler:
         self.voice_onboarding = None  # nickname / role / skills 表示绑定后的引导步骤
         self.skills_pending = False  # 技能绑定失败或稍后后，允许语音再说「绑定技能」
         self.voice_activation_handler = None
+        self.ete_voice = None  # hello.features.ete：female / male
+        self.ete_active = False
+        self.ete_failed = False
+        self.e2e_bridge = None
         self.bind_completed_event = asyncio.Event()
         self.bind_code = None  # 绑定设备的验证码
         self.last_bind_prompt_time = 0  # 上次播放绑定提示的时间戳(秒)
@@ -422,6 +426,8 @@ class ConnectionHandler:
         if isinstance(message, str):
             await handleTextMessage(self, message)
         elif isinstance(message, bytes):
+            if await self._route_e2e_audio(message):
+                return
             if self.vad is None or self.asr is None:
                 return
 
@@ -435,6 +441,38 @@ class ConnectionHandler:
             pcm_frame = self._decode_opus_packet(message)
             if pcm_frame:
                 self.asr_audio_queue.put(pcm_frame)
+
+    async def _route_e2e_audio(self, message: bytes) -> bool:
+        """探索模式把 Opus 交给端到端桥。返回 False 时继续走原来的 ASR。"""
+        from core.providers.e2e.bridge import E2EBridge, activation_in_progress
+        from core.providers.e2e.tools import normalize_provider, normalize_voice
+
+        if not normalize_voice(getattr(self, "ete_voice", None)):
+            return False
+        if activation_in_progress(self) or getattr(self, "ete_failed", False):
+            return False
+        provider = normalize_provider((self.config.get("e2e") or {}).get("provider"))
+        if not provider:
+            return False
+
+        bridge = self.e2e_bridge
+        if bridge is None:
+            bridge = E2EBridge(self)
+            self.e2e_bridge = bridge
+        if not self.ete_active:
+            asyncio.create_task(bridge.ensure_started())
+
+        pcm_frame = None
+        if self.conn_from_mqtt_gateway and len(message) >= 16:
+            timestamp = int.from_bytes(message[8:12], "big")
+            pcm_frame = self._decode_opus_packet(message[16:])
+            if pcm_frame and timestamp > 0 and self.client_aec:
+                pcm_frame = self._apply_aec(timestamp, pcm_frame)
+        else:
+            pcm_frame = self._decode_opus_packet(message)
+        if pcm_frame and bridge is not None:
+            await bridge.feed_pcm(pcm_frame)
+        return True
 
     async def _process_mqtt_audio_message(self, message):
         """
@@ -1128,6 +1166,17 @@ class ConnectionHandler:
             self.config["mcp_endpoint"] = private_config["mcp_endpoint"]
         if private_config.get("context_providers", None) is not None:
             self.config["context_providers"] = private_config["context_providers"]
+        if isinstance(private_config.get("e2e"), dict):
+            self.config["e2e"] = private_config["e2e"]
+        from core.providers.e2e.tools import merge_provider_block
+
+        for provider_name in ("tencent", "doubao", "qwen"):
+            block_key = f"{provider_name}_ete"
+            incoming_block = private_config.get(block_key)
+            if isinstance(incoming_block, dict):
+                self.config[block_key] = merge_provider_block(
+                    self.config.get(block_key), incoming_block
+                )
 
         # 注入替换词到 TTS 模块配置
         if private_config.get("correct_words", None) is not None:
@@ -1887,6 +1936,13 @@ class ConnectionHandler:
             if hasattr(self, "aec_audio_cache"):
                 self.aec_audio_cache.clear()
                 self.aec_audio_cache_time.clear()
+
+            bridge = getattr(self, "e2e_bridge", None)
+            if bridge is not None:
+                try:
+                    await bridge.close()
+                except Exception as bridge_error:
+                    self.logger.bind(tag=TAG).error(f"关闭端到端会话失败: {bridge_error}")
 
             # 清理工具处理器资源
             if hasattr(self, "func_handler") and self.func_handler:

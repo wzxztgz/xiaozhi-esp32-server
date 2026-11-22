@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>端到端设备模拟</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1c1917;
+      --muted: #57534e;
+      --line: #e7e5e4;
+      --paper: #fafaf9;
+      --card: #fff;
+      --accent: #0f766e;
+      --accent-soft: #ccfbf1;
+      --warn: #b45309;
+      --danger: #b91c1c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 15px/1.5 "Iowan Old Style", Palatino, "Songti SC", serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    main {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 28px 18px 48px;
+    }
+    h1 { font-size: 28px; font-weight: 650; margin: 0 0 6px; }
+    .lead { color: var(--muted); margin: 0 0 22px; }
+    section {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    h2 { font-size: 16px; margin: 0 0 12px; }
+    label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    input[type="text"], input[type="password"], select {
+      width: 100%;
+      font: inherit;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .grid { display: grid; gap: 12px; }
+    @media (min-width: 720px) {
+      .grid-2 { grid-template-columns: 1.4fr 1fr; }
+      .grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+    }
+    .checks { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+    .checks label { color: var(--ink); display: flex; gap: 6px; align-items: center; margin: 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    button {
+      font: inherit;
+      border: 1px solid var(--line);
+      background: #fff;
+      border-radius: 999px;
+      padding: 8px 14px;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .status {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .pill {
+      border-radius: 999px;
+      padding: 4px 10px;
+      background: #f5f5f4;
+      font-size: 13px;
+    }
+    .pill.on { background: var(--accent-soft); color: #115e59; }
+    .pill.talk { background: #ffedd5; color: var(--warn); }
+    #chat, #log {
+      min-height: 140px;
+      max-height: 280px;
+      overflow: auto;
+      background: #fafaf9;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .msg { margin: 0 0 8px; }
+    .msg b { font-weight: 650; }
+    .msg.user b { color: #1d4ed8; }
+    .msg.bot b { color: var(--accent); }
+    #log { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
+    .hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>端到端设备模拟</h1>
+  <p class="lead">用浏览器代替还没改固件的 ESP32。协议仍是小智 WebSocket，探索模式只在 hello 里带男女声。</p>
+
+  <section>
+    <h2>连接</h2>
+    <div class="grid grid-2">
+      <div>
+        <label for="wsUrl">WebSocket 地址</label>
+        <input id="wsUrl" type="text" value="ws://127.0.0.1:8000/xiaozhi/v1/">
+      </div>
+      <div>
+        <label for="deviceId">device-id（设备 MAC）</label>
+        <input id="deviceId" type="text" value="aa:bb:cc:dd:ee:01" spellcheck="false">
+      </div>
+      <div>
+        <label for="clientId">client-id</label>
+        <input id="clientId" type="text" value="ete-h5">
+      </div>
+      <div>
+        <label for="otaUrl">OTA 地址，连接前用来换 token</label>
+        <input id="otaUrl" type="text" value="http://127.0.0.1:8002/xiaozhi/ota/">
+      </div>
+    </div>
+    <div class="grid grid-3" style="margin-top:12px">
+      <div>
+        <label for="ete">探索模式音色</label>
+        <select id="ete">
+          <option value="">关闭，走三段式</option>
+          <option value="female" selected>女声 female</option>
+          <option value="male">男声 male</option>
+        </select>
+      </div>
+    </div>
+    <div class="checks">
+      <label><input id="mcp" type="checkbox" checked> 声明 MCP</label>
+      <label><input id="aec" type="checkbox"> 播放时继续上行（aec）</label>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <button id="connectBtn" class="primary" type="button">连接</button>
+      <button id="disconnectBtn" type="button" disabled>断开</button>
+    </div>
+    <p class="hint">点连接后先向 OTA 上报设备，拿到和固件一样的 WebSocket 地址和 token，再带上 device-id、client-id 连接。厂商在控制台智能体的「端到端语音」里选，这个页面不传厂商。</p>
+  </section>
+
+  <section>
+    <h2>通话</h2>
+    <div class="status">
+      <span class="pill" id="connPill">未连接</span>
+      <span class="pill" id="modePill">等待 hello</span>
+      <span class="pill" id="playPill">未在播放</span>
+    </div>
+    <div class="row">
+      <button id="talkBtn" type="button" disabled>开始拾音</button>
+      <button id="abortBtn" type="button" disabled>打断</button>
+    </div>
+    <div style="margin-top:12px">
+      <label for="typed">用文字代替开口，走现有 listen detect</label>
+      <div class="row">
+        <input id="typed" type="text" placeholder="例如：北京今天天气怎么样" style="flex:1; min-width:220px">
+        <button id="sendTextBtn" type="button" disabled>发送</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>对话</h2>
+    <div id="chat"></div>
+  </section>
+
+  <section>
+    <h2>报文</h2>
+    <div id="log"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = {
+  ws: null,
+  sessionId: "",
+  talking: false,
+  playing: false,
+  playbackRate: 24000,
+  captureCtx: null,
+  playCtx: null,
+  processor: null,
+  stream: null,
+  encoder: null,
+  decoder: null,
+  pcmQueue: [],
+  queuedSamples: 0,
+  frameIndex: 0,
+  playStamp: 0,
+  nextPlayAt: 0,
+  sources: [],
+  micOn: false,
+};
+
+function log(line) {
+  const box = $("log");
+  const time = new Date().toLocaleTimeString();
+  box.textContent += `[${time}] ${line}\n`;
+  box.scrollTop = box.scrollHeight;
+}
+
+function chat(role, text) {
+  if (!text) return;
+  const row = document.createElement("p");
+  row.className = "msg " + (role === "user" ? "user" : "bot");
+  const who = document.createElement("b");
+  who.textContent = role === "user" ? "我说" : "设备播报";
+  row.append(who, document.createTextNode("  " + text));
+  $("chat").append(row);
+  $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+function setPills() {
+  $("connPill").textContent = state.ws && state.ws.readyState === WebSocket.OPEN ? "已连接" : "未连接";
+  $("connPill").className = "pill" + (state.ws && state.ws.readyState === WebSocket.OPEN ? " on" : "");
+  $("playPill").textContent = state.playing ? "正在播放" : "未在播放";
+  $("playPill").className = "pill" + (state.playing ? " talk" : "");
+  $("talkBtn").textContent = state.micOn ? "停止拾音" : "开始拾音";
+}
+
+function clientId() {
+  return $("clientId").value.trim() || $("deviceId").value.trim();
+}
+
+function wsUrl(base, token) {
+  const url = new URL(base);
+  url.searchParams.set("device-id", $("deviceId").value.trim());
+  url.searchParams.set("client-id", clientId());
+  if (token) {
+    const bearer = token.startsWith("Bearer ") ? token : "Bearer " + token;
+    url.searchParams.set("authorization", bearer);
+  }
+  return url.toString();
+}
+
+async function fetchOta() {
+  const deviceId = $("deviceId").value.trim();
+  const response = await fetch($("otaUrl").value.trim(), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Device-Id": deviceId,
+      "Client-Id": clientId(),
+    },
+    body: JSON.stringify({
+      application: { name: "ete-h5", version: "1.0.0" },
+      board: { type: "ete-h5", mac: deviceId },
+      mac_address: deviceId,
+    }),
+  });
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error("OTA 没有返回 JSON：" + text.slice(0, 180));
+  }
+  if (!response.ok || !data.websocket || !data.websocket.url) {
+    throw new Error(data.message || text.slice(0, 180));
+  }
+  if (data.activation && data.activation.code) {
+    log("这台设备还没绑定，激活码 " + data.activation.code);
+  }
+  return data.websocket;
+}
+
+function helloBody() {
+  const features = {};
+  if ($("mcp").checked) features.mcp = true;
+  if ($("aec").checked) features.aec = true;
+  const ete = $("ete").value;
+  if (ete) features.ete = ete;
+  return {
+    type: "hello",
+    version: 1,
+    transport: "websocket",
+    features,
+    audio_params: { format: "opus", sample_rate: 16000, channels: 1, frame_duration: 60 },
+  };
+}
+
+function sendJson(message) {
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  state.ws.send(JSON.stringify(message));
+}
+
+async function connect() {
+  if (!window.AudioEncoder || !window.AudioDecoder) {
+    log("当前浏览器没有 WebCodecs，请用 Chrome 或 Edge 打开。");
+    return;
+  }
+  disconnect();
+  let url;
+  try {
+    log("向 OTA 申请连接凭证");
+    const issued = await fetchOta();
+    if (issued.url) $("wsUrl").value = issued.url;
+    url = wsUrl(issued.url || $("wsUrl").value.trim(), issued.token || "");
+    if (!issued.token) log("OTA 没有下发 token，将不带认证连接");
+    else log("已拿到 token");
+  } catch (error) {
+    log("OTA 失败：" + error.message);
+    return;
+  }
+  log("连接 " + url.replace(/authorization=[^&]+/, "authorization=***"));
+  const ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+  state.ws = ws;
+  ws.onopen = () => {
+    const hello = helloBody();
+    log("发送 hello " + JSON.stringify(hello));
+    ws.send(JSON.stringify(hello));
+    $("connectBtn").disabled = true;
+    $("disconnectBtn").disabled = false;
+    $("talkBtn").disabled = false;
+    $("abortBtn").disabled = false;
+    $("sendTextBtn").disabled = false;
+    setPills();
+  };
+  ws.onmessage = (event) => {
+    if (typeof event.data === "string") handleText(event.data);
+    else handleOpus(event.data);
+  };
+  ws.onerror = () => log("WebSocket 出错");
+  ws.onclose = () => {
+    log("连接已关闭");
+    stopMic();
+    $("connectBtn").disabled = false;
+    $("disconnectBtn").disabled = true;
+    $("talkBtn").disabled = true;
+    $("abortBtn").disabled = true;
+    $("sendTextBtn").disabled = true;
+    state.playing = false;
+    setPills();
+  };
+}
+
+function disconnect() {
+  stopMic();
+  if (state.ws) {
+    state.ws.onclose = null;
+    state.ws.close();
+    state.ws = null;
+  }
+  state.playing = false;
+  setPills();
+}
+
+function handleText(raw) {
+  let message;
+  try {
+    message = JSON.parse(raw);
+  } catch (error) {
+    log("收到文本：" + raw);
+    return;
+  }
+  if (message.type === "hello") {
+    state.sessionId = message.session_id || "";
+    const rate = message.audio_params && message.audio_params.sample_rate;
+    state.playbackRate = rate || 24000;
+    const ete = $("ete").value;
+    $("modePill").textContent = ete
+      ? `探索模式 ${ete}，下行 ${state.playbackRate} Hz`
+      : `三段式，下行 ${state.playbackRate} Hz`;
+    log("收到 hello，session=" + state.sessionId + " audio=" + JSON.stringify(message.audio_params || {}));
+    ensureDecoder();
+    return;
+  }
+  if (message.type === "stt") {
+    chat("user", message.text || "");
+    log("stt " + (message.text || ""));
+    return;
+  }
+  if (message.type === "tts") {
+    if (message.state === "start") {
+      state.playing = true;
+      setPills();
+      log("tts start");
+    } else if (message.state === "sentence_start") {
+      chat("bot", message.text || "");
+      log("tts sentence_start " + (message.text || ""));
+    } else if (message.state === "stop") {
+      state.playing = false;
+      setPills();
+      log("tts stop");
+    }
+    return;
+  }
+  if (message.type === "mcp") {
+    answerMcp(message);
+    return;
+  }
+  log(message.type + " " + JSON.stringify(message).slice(0, 300));
+}
+
+function answerMcp(message) {
+  const payload = message.payload || {};
+  log("mcp " + (payload.method || "result"));
+  if (payload.method === "initialize") {
+    sendJson({
+      session_id: message.session_id || state.sessionId,
+      type: "mcp",
+      payload: {
+        jsonrpc: "2.0",
+        id: payload.id,
+        result: {
+          protocolVersion: "2024-11-05",
+          capabilities: { tools: {} },
+          serverInfo: { name: "ete-h5", version: "0.1.0" },
+        },
+      },
+    });
+    return;
+  }
+  if (payload.method === "tools/list") {
+    sendJson({
+      session_id: message.session_id || state.sessionId,
+      type: "mcp",
+      payload: {
+        jsonrpc: "2.0",
+        id: payload.id,
+        result: {
+          tools: [{
+            name: "restart",
+            description: "模拟设备重启，只断开这个页面",
+            inputSchema: { type: "object", properties: {} },
+          }],
+        },
+      },
+    });
+    return;
+  }
+  if (payload.method === "tools/call") {
+    const name = payload.params && payload.params.name;
+    log("设备执行 MCP 工具 " + name);
+    sendJson({
+      session_id: message.session_id || state.sessionId,
+      type: "mcp",
+      payload: {
+        jsonrpc: "2.0",
+        id: payload.id,
+        result: {
+          content: [{ type: "text", text: name === "restart" ? "模拟重启" : "已执行" }],
+          isError: false,
+        },
+      },
+    });
+    if (name === "restart") {
+      chat("bot", "收到重启，页面将断开。");
+      setTimeout(disconnect, 400);
+    }
+  }
+}
+
+function ensureDecoder() {
+  if (state.decoder) {
+    try { state.decoder.close(); } catch (error) { /* 已关闭 */ }
+  }
+  state.decoder = new AudioDecoder({
+    output: (audio) => {
+      const copy = new Float32Array(audio.numberOfFrames);
+      audio.copyTo(copy, { planeIndex: 0, format: "f32" });
+      playPcm(copy, audio.sampleRate);
+      audio.close();
+    },
+    error: (error) => log("下行 Opus 解码失败：" + error.message),
+  });
+  state.decoder.configure({
+    codec: "opus",
+    sampleRate: state.playbackRate,
+    numberOfChannels: 1,
+  });
+}
+
+function handleOpus(buffer) {
+  if (!state.decoder || state.decoder.state !== "configured") ensureDecoder();
+  const chunk = new EncodedAudioChunk({
+    type: "key",
+    timestamp: state.playStamp,
+    data: buffer,
+  });
+  state.playStamp += 60000;
+  state.decoder.decode(chunk);
+}
+
+function playPcm(samples, sampleRate) {
+  if (!state.playCtx) state.playCtx = new AudioContext();
+  const ctx = state.playCtx;
+  const audioBuffer = ctx.createBuffer(1, samples.length, sampleRate);
+  audioBuffer.copyToChannel(samples, 0);
+  const source = ctx.createBufferSource();
+  source.buffer = audioBuffer;
+  source.connect(ctx.destination);
+  const now = ctx.currentTime;
+  if (state.nextPlayAt < now + 0.02) state.nextPlayAt = now + 0.05;
+  source.start(state.nextPlayAt);
+  state.nextPlayAt += audioBuffer.duration;
+  state.sources.push(source);
+  source.onended = () => {
+    state.sources = state.sources.filter((item) => item !== source);
+  };
+}
+
+function stopPlayback() {
+  state.sources.forEach((source) => {
+    try { source.stop(); } catch (error) { /* 已经停了 */ }
+  });
+  state.sources = [];
+  state.nextPlayAt = 0;
+  state.playStamp = 0;
+  state.playing = false;
+  setPills();
+}
+
+async function toggleMic() {
+  if (state.micOn) {
+    stopMic();
+    return;
+  }
+  await startMic();
+}
+
+async function startMic() {
+  state.stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    video: false,
+  });
+  state.captureCtx = new AudioContext();
+  state.encoder = new AudioEncoder({
+    output: (chunk) => {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+      if (state.playing && !$("aec").checked) return;
+      const bytes = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(bytes);
+      state.ws.send(bytes);
+    },
+    error: (error) => log("上行 Opus 编码失败：" + error.message),
+  });
+  state.encoder.configure({
+    codec: "opus",
+    sampleRate: 16000,
+    numberOfChannels: 1,
+    bitrate: 24000,
+    opus: { frameDuration: 60000 },
+  });
+  const source = state.captureCtx.createMediaStreamSource(state.stream);
+  state.processor = state.captureCtx.createScriptProcessor(4096, 1, 1);
+  state.pcmQueue = [];
+  state.queuedSamples = 0;
+  state.frameIndex = 0;
+  state.processor.onaudioprocess = (event) => {
+    const input = event.inputBuffer.getChannelData(0);
+    const down = downsample(input, state.captureCtx.sampleRate, 16000);
+    for (let i = 0; i < down.length; i++) state.pcmQueue.push(down[i]);
+    state.queuedSamples += down.length;
+    while (state.queuedSamples >= 960) {
+      const frame = new Int16Array(960);
+      for (let i = 0; i < 960; i++) {
+        const sample = Math.max(-1, Math.min(1, state.pcmQueue.shift()));
+        frame[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      }
+      state.queuedSamples -= 960;
+      const audio = new AudioData({
+        format: "s16",
+        sampleRate: 16000,
+        numberOfFrames: 960,
+        numberOfChannels: 1,
+        timestamp: state.frameIndex * 60000,
+        data: frame,
+      });
+      state.frameIndex += 1;
+      state.encoder.encode(audio);
+      audio.close();
+    }
+  };
+  source.connect(state.processor);
+  state.processor.connect(state.captureCtx.destination);
+  state.micOn = true;
+  sendJson({ type: "listen", state: "start", mode: "auto", session_id: state.sessionId });
+  log("开始拾音，上行 16 kHz / 60 ms Opus");
+  setPills();
+}
+
+function stopMic() {
+  if (state.micOn) {
+    sendJson({ type: "listen", state: "stop", session_id: state.sessionId });
+    log("停止拾音");
+  }
+  state.micOn = false;
+  if (state.processor) {
+    state.processor.disconnect();
+    state.processor.onaudioprocess = null;
+    state.processor = null;
+  }
+  if (state.stream) {
+    state.stream.getTracks().forEach((track) => track.stop());
+    state.stream = null;
+  }
+  if (state.encoder && state.encoder.state !== "closed") state.encoder.close();
+  state.encoder = null;
+  if (state.captureCtx) state.captureCtx.close();
+  state.captureCtx = null;
+  setPills();
+}
+
+function downsample(input, inRate, outRate) {
+  if (inRate === outRate) return input;
+  const ratio = inRate / outRate;
+  const length = Math.floor(input.length / ratio);
+  const output = new Float32Array(length);
+  for (let i = 0; i < length; i++) {
+    const position = i * ratio;
+    const left = Math.floor(position);
+    const right = Math.min(left + 1, input.length - 1);
+    const mix = position - left;
+    output[i] = input[left] * (1 - mix) + input[right] * mix;
+  }
+  return output;
+}
+
+function abortTurn() {
+  sendJson({ type: "abort", session_id: state.sessionId });
+  stopPlayback();
+  log("发送 abort");
+}
+
+function sendTyped() {
+  const text = $("typed").value.trim();
+  if (!text) return;
+  sendJson({ type: "listen", state: "detect", text, session_id: state.sessionId });
+  log("listen detect " + text);
+  $("typed").value = "";
+}
+
+$("connectBtn").onclick = connect;
+$("disconnectBtn").onclick = disconnect;
+$("talkBtn").onclick = () => toggleMic().catch((error) => log("麦克风不可用：" + error.message));
+$("abortBtn").onclick = abortTurn;
+$("sendTextBtn").onclick = sendTyped;
+$("typed").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") sendTyped();
+});
+setPills();
+</script>
+</body>
+</html>

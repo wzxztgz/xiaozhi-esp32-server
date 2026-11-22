@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
+import cn.hutool.json.JSONObject;
 import lombok.AllArgsConstructor;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
@@ -303,6 +304,14 @@ public class ConfigServiceImpl implements ConfigService {
 
         // 获取声纹信息
         buildVoiceprintConfig(agent.getId(), result);
+
+        String e2eProvider = agent.getE2eProvider();
+        if (StringUtils.isNotBlank(e2eProvider)) {
+            Map<String, Object> e2e = new HashMap<>();
+            e2e.put("provider", e2eProvider.trim().toLowerCase());
+            result.put("e2e", e2e);
+        }
+        appendEteProviderConfigs(result);
 
         // 构建模块配置
         buildModuleConfig(
@@ -688,6 +697,77 @@ public class ConfigServiceImpl implements ConfigService {
         queryWrapper.orderByAsc(AgentVoicePrintEntity::getCreateDate);
         List<AgentVoicePrintEntity> entities = agentVoicePrintDao.selectList(queryWrapper);
         return ConvertUtils.sourceToTarget(entities, AgentVoicePrintVO.class);
+    }
+
+    /**
+     * 把模型配置页「端到端语音模型」里已启用的密钥和男女声映射下发给语音服务。
+     * 空密钥不写入，语音服务继续用本地 config.yaml 兜底。
+     */
+    private void appendEteProviderConfigs(Map<String, Object> result) {
+        List<ModelConfigEntity> models = modelConfigService.getEnabledModelsByType("e2e");
+        if (models == null || models.isEmpty()) {
+            return;
+        }
+        Map<String, ModelConfigEntity> selected = new LinkedHashMap<>();
+        for (ModelConfigEntity model : models) {
+            if (model == null || model.getConfigJson() == null) {
+                continue;
+            }
+            String type = textValue(model.getConfigJson().get("type")).toLowerCase(Locale.ROOT);
+            if (!"tencent".equals(type) && !"doubao".equals(type) && !"qwen".equals(type)) {
+                continue;
+            }
+            ModelConfigEntity current = selected.get(type);
+            if (current == null || (Integer.valueOf(1).equals(model.getIsDefault())
+                    && !Integer.valueOf(1).equals(current.getIsDefault()))) {
+                selected.put(type, model);
+            }
+        }
+        for (Map.Entry<String, ModelConfigEntity> entry : selected.entrySet()) {
+            result.put(entry.getKey() + "_ete", toEteBlock(entry.getKey(), entry.getValue().getConfigJson()));
+        }
+    }
+
+    private Map<String, Object> toEteBlock(String provider, JSONObject json) {
+        Map<String, Object> block = new LinkedHashMap<>();
+        if ("tencent".equals(provider)) {
+            putText(block, "appid", json.get("appid"));
+            putText(block, "secret_id", json.get("secret_id"));
+            putText(block, "secret_key", json.get("secret_key"));
+            putText(block, "host", json.get("host"));
+            putText(block, "url", json.get("url"));
+            putText(block, "timeout_sec", json.get("timeout_sec"));
+            putText(block, "vad_silence_ms", json.get("vad_silence_ms"));
+            Map<String, Object> models = new LinkedHashMap<>();
+            putText(models, "female", json.get("female_model"));
+            putText(models, "male", json.get("male_model"));
+            if (!models.isEmpty()) {
+                block.put("models", models);
+            }
+            return block;
+        }
+        putText(block, "api_key", json.get("api_key"));
+        putText(block, "url", json.get("url"));
+        putText(block, "model", json.get("model"));
+        putText(block, "vad_silence_ms", json.get("vad_silence_ms"));
+        Map<String, Object> voices = new LinkedHashMap<>();
+        putText(voices, "female", json.get("female_voice"));
+        putText(voices, "male", json.get("male_voice"));
+        if (!voices.isEmpty()) {
+            block.put("voices", voices);
+        }
+        return block;
+    }
+
+    private static void putText(Map<String, Object> target, String key, Object value) {
+        String text = textValue(value);
+        if (StringUtils.isNotBlank(text)) {
+            target.put(key, text);
+        }
+    }
+
+    private static String textValue(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     /**

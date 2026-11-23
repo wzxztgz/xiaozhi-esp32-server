@@ -141,13 +141,13 @@ class JsonRealtimeSession:
         self._forcing = True
         await self._send_json({"type": "response.create", "response": {}})
 
-    async def speak_now(self, text: str):
+    async def speak_now(self, text: str, limit: int = 120):
         """马上把这句话交给模型念出来。不取消当前响应，避免丢掉还没回注的工具调用。"""
         spoken = " ".join((text or "").split())
         if not spoken or self._closed:
             return
-        if len(spoken) > 120:
-            spoken = spoken[:120]
+        if len(spoken) > limit:
+            spoken = spoken[:limit]
         self._forcing = True
         self._followup_gen += 1
         self._awaiting_audio = False

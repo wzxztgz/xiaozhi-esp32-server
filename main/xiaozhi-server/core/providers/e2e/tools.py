@@ -1,6 +1,7 @@
 """工具描述转换，以及是否进入探索模式的判断。"""
 
 import json
+import re
 
 from plugins_func.register import Action
 
@@ -131,6 +132,39 @@ def split_tools(functions) -> tuple:
             }
         )
     return flat, nested
+
+
+def spoken_tool_text(text: str) -> str:
+    """把工具交给模型的提示收成可以朗读的句子。
+
+    audio-s 会把 response.instructions 原样念出来。新闻提示里的说明不能念给用户。
+    """
+    raw = " ".join((text or "").split())
+    if not raw:
+        return "没有查到结果"
+    kept = []
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("根据下列数据"):
+            continue
+        if stripped[:1] in "(（":
+            continue
+        kept.append(stripped)
+    body = " ".join(kept).strip() or raw
+    title = re.search(r"新闻标题[:：]\s*(.+?)(?:\s+详细内容[:：]|$)", body)
+    if title:
+        headline = title.group(1).strip()
+        detail = ""
+        if "详细内容" in body:
+            detail = re.split(r"详细内容[:：]", body, maxsplit=1)[-1].strip()
+            if len(detail) > 220:
+                detail = detail[:220].rstrip("，,；; ") + "。"
+        if detail:
+            return f"{headline}。{detail}"
+        return f"{headline}。想听详细内容可以跟我说。"
+    if len(body) > 400:
+        body = body[:400].rstrip("，,；; ") + "。"
+    return body
 
 
 def tool_output_text(result) -> str:

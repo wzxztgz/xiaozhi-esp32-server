@@ -90,6 +90,7 @@ from core.providers.e2e.tools import (
     needs_spoken_rewrite,
     silence_pcm,
     should_enter,
+    spoken_tool_text,
     split_tools,
     tool_output_text,
 )
@@ -199,6 +200,17 @@ def test_structured_tool_text_needs_a_spoken_rewrite():
     assert needs_spoken_rewrite("lookup_order", '{"items":[1]}', ActionResponse(Action.REQLLM, "{}", None), mcp=True)
     assert not needs_spoken_rewrite("get_weather", "北京晴", ActionResponse(Action.REQLLM, "北京晴", None))
     assert not needs_spoken_rewrite("play_music", "正在播放", ActionResponse(Action.RESPONSE, None, "正在播放"))
+
+
+def test_spoken_tool_text_reads_the_headline_not_the_prompt():
+    raw = (
+        "根据下列数据，用zh_CN回应用户的新闻查询请求：\n\n"
+        "新闻标题: 今天上午有发布会\n"
+        "(请以自然、流畅的方式向用户播报这条新闻标题，提示用户可以要求获取详细内容。)"
+    )
+    assert spoken_tool_text(raw) == "今天上午有发布会。想听详细内容可以跟我说。"
+    assert spoken_tool_text("北京晴") == "北京晴"
+    assert spoken_tool_text("") == "没有查到结果"
 
 
 def test_tool_output_text_by_action():
@@ -516,7 +528,7 @@ def test_tool_ack_only_when_the_call_is_slow():
         def wants_response_followup(self):
             return True
 
-        async def speak_now(self, text):
+        async def speak_now(self, text, limit=120):
             self.spoken.append(text)
 
         async def submit_tool_result(self, call_id, text):
@@ -556,7 +568,8 @@ def test_tool_ack_only_when_the_call_is_slow():
         assert session.results == [("c1", "北京晴")]
         bridge._tool_ack_open = False
         await bridge._speak_pending_tool()
-        assert session.results == [("c1", "北京晴"), ("c2", "搜索结果")]
+        assert session.results == [("c1", "北京晴")]
+        assert session.spoken == ["请稍等，我查一下。", "搜索结果"]
 
     asyncio.run(scenario())
 

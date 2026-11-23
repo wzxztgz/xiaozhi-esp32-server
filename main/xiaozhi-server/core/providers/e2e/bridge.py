@@ -25,6 +25,7 @@ from core.providers.e2e.tools import (
     normalize_provider,
     normalize_voice,
     should_enter,
+    spoken_tool_text,
     tool_output_text,
 )
 from core.utils.dialogue import Message
@@ -58,6 +59,7 @@ class E2EBridge:
         self._reconnect_requested = False
         self._tool_ack_open = False
         self._tool_ack_gen = 0
+        self._ack_spoiled = False
         self._pending_tool_reply = None
         self._drop_downlink = False
         self._barge = BargeGate()
@@ -403,6 +405,9 @@ class E2EBridge:
         if generation != self._tool_ack_gen or self.session is None or self._pending_tool_reply is not None:
             return
         self._tool_ack_open = True
+        # 这句是带文字的 response.create，会把原来的工具轮结束掉。
+        # audio-s 之后不会因为空的 response.create 再开口。
+        self._ack_spoiled = True
         await self.session.speak_now("请稍等，我查一下。")
 
     async def _on_tool_call(self, event: ToolCall):
@@ -423,6 +428,10 @@ class E2EBridge:
         self._tool_ack_gen += 1
         if self.session is None:
             return
+        if getattr(self, "_ack_spoiled", False):
+            self._pending_tool_reply = (event.call_id, text, result)
+            await self._speak_pending_tool()
+            return
         if not ack or not self._tool_ack_open:
             await self.session.submit_tool_result(event.call_id, text)
             if result is not None and result.action == Action.RECORD:
@@ -436,11 +445,25 @@ class E2EBridge:
             return
         if self.session is None:
             return
-        call_id, text, result = self._pending_tool_reply
+        _call_id, text, result = self._pending_tool_reply
         self._pending_tool_reply = None
-        await self.session.submit_tool_result(call_id, text)
+        self._ack_spoiled = False
         if result is not None and result.action == Action.RECORD:
             await self.session.cancel()
+            return
+        spoken = spoken_tool_text(text)
+        set_playback = getattr(self.session, "set_playback", None)
+        if set_playback is not None:
+            await set_playback(True)
+        await self.session.speak_now(spoken, limit=400)
+        generation = self._tool_ack_gen
+        asyncio.create_task(self._unmute_if_unanswered(generation))
+
+    async def _unmute_if_unanswered(self, generation: int):
+        await asyncio.sleep(4)
+        if generation != self._tool_ack_gen or self._turn_open or self.session is None:
+            return
+        await self.session.set_playback(False)
 
     def _playing(self) -> bool:
         return self._turn_open or bool(getattr(self.conn, "client_is_speaking", False))

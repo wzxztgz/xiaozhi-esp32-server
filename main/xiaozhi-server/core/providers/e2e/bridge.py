@@ -42,6 +42,8 @@ def activation_in_progress(conn) -> bool:
 class E2EBridge:
     # 工具超过这个时间还没返回，才先说「请稍等」。
     _TOOL_ACK_AFTER = 0.6
+    # 连续这么多帧都像人声，才当成用户在打断，避开扬声器余音。
+    _BARGE_FRAMES = 5
 
     def __init__(self, conn):
         self.conn = conn
@@ -50,6 +52,7 @@ class E2EBridge:
         self._lock = asyncio.Lock()
         self._pcm_buffer = bytearray()
         self._user_text = ""
+        self._last_user_text = ""
         self._assistant_text = ""
         self._turn_open = False
         self._encoder = None
@@ -57,6 +60,9 @@ class E2EBridge:
         self._tool_ack_open = False
         self._tool_ack_gen = 0
         self._pending_tool_reply = None
+        self._drop_downlink = False
+        self._barge_frames = 0
+        self._preroll = []
 
     async def ensure_started(self):
         if self.conn.ete_active or getattr(self.conn, "ete_failed", False):
@@ -122,7 +128,21 @@ class E2EBridge:
                 del self._pcm_buffer[: len(self._pcm_buffer) - _PCM_BUFFER_LIMIT]
             return
         if self._playing() and not getattr(self.conn, "client_aec", False):
+            self._preroll.append(pcm)
+            if len(self._preroll) > 8:
+                del self._preroll[:-8]
+            if not self._heard_barge(pcm):
+                return
+            from core.handle.abortHandle import handleAbortMessage
+
+            frames = list(self._preroll)
+            self._preroll.clear()
+            await handleAbortMessage(self.conn)
+            for frame in frames:
+                await self.session.send_pcm(frame)
             return
+        self._preroll.clear()
+        self._barge_frames = 0
         await self.session.send_pcm(pcm)
 
     async def on_listen_start(self):
@@ -134,12 +154,19 @@ class E2EBridge:
             await self.session.listen_stop()
 
     async def on_device_abort(self):
+        """停掉正在播的这一轮，并重新打开麦克风。后面迟到的音频帧不再下发。"""
+        self._drop_downlink = True
         self._turn_open = False
+        self._barge_frames = 0
+        self.conn.client_is_speaking = False
         if self._encoder is not None:
             self._encoder.reset_state()
         if self.session is not None:
             await self.session.set_playback(False)
             await self.session.cancel()
+        generation = getattr(self, "_drop_gen", 0) + 1
+        self._drop_gen = generation
+        asyncio.create_task(self._release_drop(generation))
 
     def notify_tools_changed(self):
         if self.conn.ete_active and not self._reconnect_requested:
@@ -218,6 +245,7 @@ class E2EBridge:
         if event.final:
             text = event.text or self._user_text
             self._user_text = ""
+            self._last_user_text = text
             if not text:
                 return
             from core.handle.sendAudioHandle import send_stt_message
@@ -243,10 +271,17 @@ class E2EBridge:
         await send_tts_message(self.conn, "sentence_start", text)
 
     async def _on_audio(self, event):
+        if self._drop_downlink:
+            # 被打断的那轮后面还会掉几帧。新一轮 response.created 才重新开麦。
+            if not isinstance(event, ResponseStarted):
+                return
+            self._drop_downlink = False
+        self.conn.client_abort = False
         if not self._turn_open:
             self._turn_open = True
             self.conn.client_is_speaking = True
-            if self.session is not None:
+            # 开了回声消除才在播放时继续上送，上游才能听到用户插话。
+            if self.session is not None and not getattr(self.conn, "client_aec", False):
                 await self.session.set_playback(True)
             from core.handle.sendAudioHandle import send_tts_message
 
@@ -284,6 +319,16 @@ class E2EBridge:
 
     async def _finish_turn(self):
         self._stall_gen = getattr(self, "_stall_gen", 0) + 1
+        if self._drop_downlink:
+            # 丢掉标记留到下一轮 response.created 或超时，避免结束事件之后的残帧又播出来。
+            self._turn_open = False
+            self._pending_tool_reply = None
+            self._tool_ack_open = False
+            self._tool_ack_gen += 1
+            self.conn.client_is_speaking = False
+            if self.session is not None:
+                await self.session.set_playback(False)
+            return
         if self._assistant_text:
             await self._on_assistant_transcript(AssistantTranscript(self._assistant_text, True))
         if not self._turn_open:
@@ -316,11 +361,54 @@ class E2EBridge:
             asyncio.create_task(self.conn.close())
 
     async def _on_barge_in(self):
-        if not self._turn_open or not getattr(self.conn, "client_aec", False):
+        if self._drop_downlink or not (self._turn_open or self.conn.client_is_speaking):
             return
         from core.handle.abortHandle import handleAbortMessage
 
         await handleAbortMessage(self.conn)
+
+    def _is_mcp_tool(self, name: str) -> bool:
+        for attr in ("mcp_client", "mcp_endpoint_client"):
+            client = getattr(self.conn, attr, None)
+            has_tool = getattr(client, "has_tool", None)
+            if not callable(has_tool):
+                continue
+            try:
+                if has_tool(name):
+                    return True
+            except Exception:
+                continue
+        executor = getattr(getattr(self.conn, "func_handler", None), "server_mcp_executor", None)
+        manager = getattr(executor, "mcp_manager", None)
+        is_mcp = getattr(manager, "is_mcp_tool", None)
+        if not callable(is_mcp):
+            return False
+        try:
+            return bool(is_mcp(name))
+        except Exception:
+            return False
+
+    def _heard_barge(self, pcm: bytes) -> bool:
+        if getattr(self.conn, "client_listen_mode", "auto") == "manual":
+            return False
+        vad = getattr(self.conn, "vad", None)
+        if vad is None or not pcm:
+            return False
+        try:
+            heard = bool(vad.is_vad(self.conn, pcm))
+        except Exception:
+            return False
+        if not heard:
+            self._barge_frames = 0
+            return False
+        self._barge_frames += 1
+        return self._barge_frames >= self._BARGE_FRAMES
+
+    async def _release_drop(self, generation: int):
+        await asyncio.sleep(1.5)
+        if generation != getattr(self, "_drop_gen", 0) or not self._drop_downlink:
+            return
+        self._drop_downlink = False
 
     def _release_tool_ack(self):
         self._tool_ack_open = False

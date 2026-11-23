@@ -78,6 +78,7 @@ from core.providers.e2e.tencent import TencentSession
 from core.providers.e2e.tools import (
     merge_provider_block,
     model_or_voice,
+    needs_spoken_rewrite,
     silence_pcm,
     should_enter,
     split_tools,
@@ -181,6 +182,14 @@ def test_split_tools_drops_direct_answer_and_keeps_both_shapes():
     assert "direct_answer" not in names
     assert "不要调用" in flat[1]["description"]
     assert flat[1]["description"].count("不要调用") == 1
+
+
+def test_structured_tool_text_needs_a_spoken_rewrite():
+    raw = "【联网搜索结果】\n1. 标题：发布会\n   摘要：今天发布"
+    assert needs_spoken_rewrite("web_search", raw, ActionResponse(Action.REQLLM, raw, None))
+    assert needs_spoken_rewrite("lookup_order", '{"items":[1]}', ActionResponse(Action.REQLLM, "{}", None), mcp=True)
+    assert not needs_spoken_rewrite("get_weather", "北京晴", ActionResponse(Action.REQLLM, "北京晴", None))
+    assert not needs_spoken_rewrite("play_music", "正在播放", ActionResponse(Action.RESPONSE, None, "正在播放"))
 
 
 def test_tool_output_text_by_action():
@@ -299,6 +308,7 @@ def test_e2e_prompt_stays_short_spoken_persona():
     assert "你是豆皮，说话简短。" in short
     assert "不要先自我介绍" in short
     assert short.count("才调用联网搜索") == 1
+    assert short.count("不要朗读标题") == 1
 
 
 def test_create_session_builds_only_the_selected_provider():
@@ -542,6 +552,104 @@ def test_tool_ack_only_when_the_call_is_slow():
     asyncio.run(scenario())
 
 
+def test_abort_drops_leftover_audio_and_reopens_the_mic():
+    from core.providers.e2e.bridge import E2EBridge
+
+    class _MuteSession:
+        def __init__(self):
+            self.muted = True
+            self.cancelled = 0
+            self.sent = []
+
+        async def set_playback(self, playing):
+            self.muted = playing
+
+        async def cancel(self):
+            self.cancelled += 1
+
+        async def send_pcm(self, pcm):
+            self.sent.append(pcm)
+
+    async def scenario():
+        conn = _conn("tencent", "ws://127.0.0.1:1")
+        conn.ete_active = True
+        conn.client_abort = False
+        conn.client_listen_mode = "auto"
+        conn.tts_epoch = 0
+        conn.tts = None
+        conn.clear_queues = lambda: None
+        conn.clearSpeakStatus = lambda: setattr(conn, "client_is_speaking", False)
+        conn.vad = type("Vad", (), {"is_vad": lambda self, _conn, _pcm: True})()
+        session = _MuteSession()
+        bridge = E2EBridge(conn)
+        conn.e2e_bridge = bridge
+        bridge.session = session
+        bridge._turn_open = True
+        conn.client_is_speaking = True
+
+        await bridge.on_device_abort()
+        assert session.cancelled == 1
+        assert session.muted is False
+        await bridge._on_audio(AudioDelta(b"\x01\x00" * 100))
+        assert bridge._turn_open is False
+        assert conn.client_is_speaking is False
+        assert bridge._drop_downlink is True
+
+        from core.providers.e2e.events import ResponseStarted
+
+        await bridge._on_audio(ResponseStarted())
+        assert bridge._drop_downlink is False
+        assert bridge._turn_open is True
+        assert conn.client_abort is False
+        frame = b"\x02\x00" * 160
+        for _ in range(bridge._BARGE_FRAMES - 1):
+            await bridge.feed_pcm(frame)
+            assert session.sent == []
+        await bridge.feed_pcm(frame)
+        assert session.cancelled == 2
+        assert frame in session.sent
+        assert conn.client_abort is True
+
+    asyncio.run(scenario())
+
+
+def test_structured_search_is_rewritten_before_it_is_spoken():
+    from core.providers.e2e.bridge import E2EBridge
+
+    raw = "【联网搜索结果】\n1. 标题：发布会\n   摘要：今天上午发布"
+
+    class _Rewriter:
+        def response_no_stream(self, system, user):
+            assert "发布会" in user
+            return "今天上午有一场发布会。"
+
+    class _SearchHandler(_Handler):
+        async def handle_llm_function_call(self, conn, data):
+            return ActionResponse(Action.REQLLM, raw, None)
+
+    async def scenario():
+        conn = _conn("tencent", "ws://127.0.0.1:1")
+        conn.llm = _Rewriter()
+        conn.func_handler = _SearchHandler()
+        session = type("Session", (), {"results": []})()
+
+        def wants_response_followup():
+            return False
+
+        async def submit_tool_result(call_id, text):
+            session.results.append((call_id, text))
+
+        session.wants_response_followup = wants_response_followup
+        session.submit_tool_result = submit_tool_result
+        bridge = E2EBridge(conn)
+        bridge.session = session
+        bridge._last_user_text = "今天有什么新闻"
+        await bridge._on_tool_call(ToolCall("c1", "web_search", "{}"))
+        assert session.results == [("c1", raw)]
+
+    asyncio.run(scenario())
+
+
 def test_user_transcript_does_not_start_tts():
     async def scenario():
         conn = _conn("tencent", "ws://127.0.0.1:1")
@@ -654,8 +762,8 @@ def test_fake_upstream_runs_weather_and_search():
             assert all(item["item"]["type"] == "function_call_output" for item in captured["tools"])
             assert captured["tools"][0]["item"]["output"] == "北京晴"
             assert captured["tools"][1]["item"]["output"] == "搜索结果"
-            assert captured["followups"][0]["response"]["instructions"] == "北京晴"
-            assert all(not item["response"]["instructions"].startswith("请稍等") for item in captured["followups"])
+            assert captured["followups"][0]["response"] == {}
+            assert all("instructions" not in item.get("response", {}) for item in captured["followups"])
         assert sent_audio == [b"opus-frame"]
         assert encoders[-1].sample_rate == 24000
         assert len(encoders[-1].pcm) >= 24000 * 2 * 60 // 1000

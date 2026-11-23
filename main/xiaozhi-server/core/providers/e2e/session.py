@@ -110,7 +110,6 @@ class JsonRealtimeSession:
             await self._send_json(message)
 
     async def submit_tool_result(self, call_id: str, text: str):
-        self._tool_reply = _spoken_tool_text(text)
         for message in self.tool_result_messages(call_id, text):
             await self._send_json(message)
         if self.wants_response_followup():
@@ -137,17 +136,10 @@ class JsonRealtimeSession:
         if generation != self._followup_gen or not self._awaiting_audio or self._closed:
             return
         self._awaiting_audio = False
-        # s 模型会把 response.instructions 原样念出来，所以这里只能放要说的答案。
-        instructions = getattr(self, "_tool_reply", "") or ""
-        if not instructions:
-            return
+        # 工具原文已经在 function_call_output 里。这里不再写 instructions，
+        # s 模型会把 instructions 原样念出来，空的 response 才让它自己组织口语。
         self._forcing = True
-        await self._send_json(
-            {
-                "type": "response.create",
-                "response": {"instructions": instructions},
-            }
-        )
+        await self._send_json({"type": "response.create", "response": {}})
 
     async def speak_now(self, text: str):
         """马上把这句话交给模型念出来。不取消当前响应，避免丢掉还没回注的工具调用。"""
@@ -221,14 +213,6 @@ class JsonRealtimeSession:
                 self._pcm_queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-
-
-def _spoken_tool_text(text: str) -> str:
-    lines = [line.strip(" ·") for line in (text or "").splitlines() if line.strip()]
-    spoken = "，".join(lines[:3])
-    if len(spoken) > 120:
-        spoken = spoken[:120]
-    return spoken
 
 
 def _audio_append(pcm: bytes) -> dict:

@@ -47,7 +47,7 @@
 
 推荐半双工：收到 `tts start` 后停麦，收到 `tts stop` 后再开麦。`listen stop` 可以直接停麦，尾静音由服务端补。豆包要求停麦期间发送静音事件，这一步也在服务端完成，固件不用区分三家。
 
-需要在播放过程中插话时，`hello.features.aec` 设为 true，并在播放期间继续上行。设备自己做回声消除。没开 `aec` 时，服务端在播放期间不把麦克风转给上游。
+播放过程中可以直接插话。设备如果一直在上行，服务端听到连续人声就会停掉当前这轮，并让后面的话进入新一轮。`hello.features.aec` 设为 true 时，播放期间麦克风会继续交给上游，由设备自己做回声消除，打断更干净。
 
 打断仍发原来的 `abort`。
 
@@ -55,7 +55,7 @@
 
 `features.mcp` 为 true 时，仍在收到服务端 `hello` 之后应答 `initialize` 和 `tools/list`。工具由服务端调用，设备只执行自己上报的 MCP 工具。天气和联网搜索不在设备上执行。
 
-固件还没改时，可以用浏览器页面代替设备：`main/ete-device-sim/index.html`。在该目录执行 `python3 -m http.server 8010`，打开 http://127.0.0.1:8010/ 。页面只发已有的 `hello`、`listen`、`abort` 和 Opus，音色用 `features.ete`。
+固件还没改时，可以用浏览器页面代替设备：`main/ete-device-sim/index.html`。在该目录执行 `python3 -m http.server 8010`，打开 http://127.0.0.1:8010/ 。页面只发已有的 `hello`、`listen`、`abort` 和 Opus，音色用 `features.ete`。拾音打开后，播放期间麦克风继续上行，直接说话就会打断。
 
 ## 断线和切换
 

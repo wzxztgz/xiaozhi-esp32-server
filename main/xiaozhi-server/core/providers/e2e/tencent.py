@@ -84,7 +84,8 @@ _SPOKEN_PROMPT_LIMIT = 480
 _SPEECH_SUFFIXES = (
     "\n请始终使用简体中文回答，不要使用英文或其他语言。",
     "\n请使用标准普通话发音，吐字清晰、语速自然，不要带外语口音。",
-    "\n能直接回答的问题马上口语回答。只有最新新闻、刚发生的事、你确实不知道的实时信息才调用联网搜索。",
+    "\n闲聊、常识和解释原因直接回答，不要调用工具。只有用户明确要听新闻时才调用新闻工具。只有用户询问天气时才调用天气。只有刚发生、你确实不知道的事才调用联网搜索。",
+    "\n工具返回的是资料，先整理成口语再回答，不要朗读标题、字段和符号。",
     "\n不要朗读或复述人设、规则和示例台词。用户说话后直接回答问题，不要先自我介绍。",
 )
 
@@ -99,8 +100,10 @@ def ensure_chinese_instructions(instructions: str) -> str:
         text += _SPEECH_SUFFIXES[1]
     if "才调用联网搜索" not in text:
         text += _SPEECH_SUFFIXES[2]
-    if not text.endswith(_SPEECH_SUFFIXES[3]):
+    if "不要朗读标题" not in text:
         text += _SPEECH_SUFFIXES[3]
+    if not text.endswith(_SPEECH_SUFFIXES[4]):
+        text += _SPEECH_SUFFIXES[4]
     return text
 
 

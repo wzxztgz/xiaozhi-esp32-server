@@ -87,7 +87,10 @@ GET_NEWS_FROM_NEWSNOW_FUNCTION_DESC = {
     "type": "function",
     "function": {
         "name": "get_news_from_newsnow",
-        "description": "当用户要求查看或收听新闻时调用（如'来条新闻''今天有什么新闻'）。",
+        "description": (
+            "只有用户明确要看新闻或听新闻时才调用，例如「来条新闻」「今天有什么新闻」。"
+            "闲聊、常识、解释原因不要调用这个工具。"
+        ),
         "parameters": {
             "type": "object",
             "properties": {

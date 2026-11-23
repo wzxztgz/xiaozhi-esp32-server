@@ -150,6 +150,31 @@ def tool_output_text(result) -> str:
     return response_text or result_text or ""
 
 
+_REWRITE_TOOLS = {"web_search", "universal_content_search"}
+
+
+def needs_spoken_rewrite(name: str, text: str, result=None, mcp: bool = False) -> bool:
+    """搜索和 MCP 的资料要先整理成口语。短句和直接给用户的回复保持原样。"""
+    action = getattr(result, "action", None)
+    if action is not None and action != Action.REQLLM:
+        return False
+    body = (text or "").strip()
+    if not body:
+        return False
+    structured = _looks_structured(body)
+    if mcp or name in _REWRITE_TOOLS or str(name or "").startswith("mcp_"):
+        return structured or len(body) > 40
+    return structured
+
+
+def _looks_structured(body: str) -> bool:
+    if body[:1] in "{[":
+        return True
+    if "【" in body or body.count("\n") >= 2:
+        return True
+    return len(body) > 180
+
+
 def silence_pcm(duration_ms: int, sample_rate: int = 16000) -> bytes:
     samples = max(0, int(sample_rate * duration_ms / 1000))
     return b"\x00\x00" * samples

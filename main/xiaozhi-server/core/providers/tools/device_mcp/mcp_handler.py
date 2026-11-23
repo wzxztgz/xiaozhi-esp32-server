@@ -131,6 +131,9 @@ async def handle_mcp_message(
                     if hasattr(conn, "func_handler") and conn.func_handler:
                         conn.func_handler.tool_manager.refresh_tools()
                         conn.func_handler.current_support_functions()
+                    bridge = getattr(conn, "e2e_bridge", None)
+                    if bridge is not None:
+                        bridge.notify_tools_changed()
             return
 
     # Handle method calls (requests from the client)

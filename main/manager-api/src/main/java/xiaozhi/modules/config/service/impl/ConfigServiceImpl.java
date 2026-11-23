@@ -17,6 +17,7 @@ import org.springframework.stereotype.Service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
+import cn.hutool.json.JSONObject;
 import lombok.AllArgsConstructor;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
@@ -70,7 +71,7 @@ public class ConfigServiceImpl implements ConfigService {
 
     private static final String WEB_SEARCH_PLUGIN = "web_search";
     private static final String WEB_SEARCH_PARAM_PREFIX = "plugins.web_search.";
-    private static final String WEB_SEARCH_DEFAULT_DESCRIPTION = "联网搜索工具。当用户明确需要联网搜索问题时使用此工具。";
+    private static final String WEB_SEARCH_DEFAULT_DESCRIPTION = "仅当问题依赖你不知道的实时信息时才调用，例如最新新闻、刚发生的事、具体网页内容。闲聊、常识、计算、翻译和已经知道的事实直接回答，不要调用。";
     private static final Set<String> WEB_SEARCH_PROVIDERS = Set.of("metaso", "tavily", "serply");
     private static final Set<String> WEB_SEARCH_PLACEHOLDER_KEYS = Set.of("mk-xxxx", "mk-xxx", "你的api key");
     private static final String WEATHER_PLUGIN = "get_weather";
@@ -280,7 +281,9 @@ public class ConfigServiceImpl implements ConfigService {
                     pluginParams.put(pluginMapping.getProviderCode(), pluginMapping.getParamInfo());
                 }
             }
-            // 系统参数是联网搜索和天气的统一入口。角色没填自己的密钥时，用这份配置自动启用。
+            // 联网搜索只在智能体勾选了该插件时下发。没填密钥时用系统参数补齐。
+            // 总开关关掉后，共用配置不再下发，避免模型继续调用。
+            // 天气仍按系统开关默认开启，角色没填自己的密钥时用系统参数。
             applyWebSearchDefault(pluginParams);
             applyWeatherDefault(pluginParams);
             if (!pluginParams.isEmpty()) {
@@ -303,6 +306,14 @@ public class ConfigServiceImpl implements ConfigService {
 
         // 获取声纹信息
         buildVoiceprintConfig(agent.getId(), result);
+
+        String e2eProvider = agent.getE2eProvider();
+        if (StringUtils.isNotBlank(e2eProvider)) {
+            Map<String, Object> e2e = new HashMap<>();
+            e2e.put("provider", e2eProvider.trim().toLowerCase());
+            result.put("e2e", e2e);
+        }
+        appendEteProviderConfigs(result);
 
         // 构建模块配置
         buildModuleConfig(
@@ -440,18 +451,23 @@ public class ConfigServiceImpl implements ConfigService {
     }
 
     /**
-     * 把系统参数里的联网搜索配置合并进角色插件。
-     * 默认开启。角色已经填了可用 API Key 时保留角色自己的配置；没配或仍是占位符时改用系统默认。
+     * 智能体勾选了联网搜索、但没填可用密钥时，用系统参数补齐。
+     * 没勾选则不下发。总开关关掉或搜索源无效时，共用配置的角色也不再下发，
+     * 避免关掉之后模型仍能调用 web_search。角色填了自己的密钥时保留。
      *
      * @param pluginParams 角色插件参数，值是下发给 xiaozhi-server 的 JSON 字符串
      */
     private void applyWebSearchDefault(Map<String, Object> pluginParams) {
-        Map<String, Object> defaults = loadWebSearchDefault();
-        if (defaults == null) {
+        Object existing = pluginParams.get(WEB_SEARCH_PLUGIN);
+        if (hasConfiguredApiKey(parsePluginParam(existing).get("api_key"))) {
             return;
         }
-        Object existing = pluginParams.get(WEB_SEARCH_PLUGIN);
-        if (existing != null && hasConfiguredApiKey(parsePluginParam(existing).get("api_key"))) {
+        if (existing == null) {
+            return;
+        }
+        Map<String, Object> defaults = loadWebSearchDefault();
+        if (defaults == null) {
+            pluginParams.remove(WEB_SEARCH_PLUGIN);
             return;
         }
         pluginParams.put(WEB_SEARCH_PLUGIN, JsonUtils.toJsonString(defaults));
@@ -611,7 +627,7 @@ public class ConfigServiceImpl implements ConfigService {
         }
         if (raw instanceof String text && StringUtils.isNotBlank(text)) {
             try {
-                Map<String, Object> parsed = JsonUtils.toStringObjectMap(text);
+                Map<String, Object> parsed = JsonUtils.parseMap(text);
                 return parsed == null ? new HashMap<>() : parsed;
             } catch (RuntimeException ignored) {
                 return new HashMap<>();
@@ -688,6 +704,77 @@ public class ConfigServiceImpl implements ConfigService {
         queryWrapper.orderByAsc(AgentVoicePrintEntity::getCreateDate);
         List<AgentVoicePrintEntity> entities = agentVoicePrintDao.selectList(queryWrapper);
         return ConvertUtils.sourceToTarget(entities, AgentVoicePrintVO.class);
+    }
+
+    /**
+     * 把模型配置页「端到端语音模型」里已启用的密钥和男女声映射下发给语音服务。
+     * 空密钥不写入，语音服务继续用本地 config.yaml 兜底。
+     */
+    private void appendEteProviderConfigs(Map<String, Object> result) {
+        List<ModelConfigEntity> models = modelConfigService.getEnabledModelsByType("e2e");
+        if (models == null || models.isEmpty()) {
+            return;
+        }
+        Map<String, ModelConfigEntity> selected = new LinkedHashMap<>();
+        for (ModelConfigEntity model : models) {
+            if (model == null || model.getConfigJson() == null) {
+                continue;
+            }
+            String type = textValue(model.getConfigJson().get("type")).toLowerCase(Locale.ROOT);
+            if (!"tencent".equals(type) && !"doubao".equals(type) && !"qwen".equals(type)) {
+                continue;
+            }
+            ModelConfigEntity current = selected.get(type);
+            if (current == null || (Integer.valueOf(1).equals(model.getIsDefault())
+                    && !Integer.valueOf(1).equals(current.getIsDefault()))) {
+                selected.put(type, model);
+            }
+        }
+        for (Map.Entry<String, ModelConfigEntity> entry : selected.entrySet()) {
+            result.put(entry.getKey() + "_ete", toEteBlock(entry.getKey(), entry.getValue().getConfigJson()));
+        }
+    }
+
+    private Map<String, Object> toEteBlock(String provider, JSONObject json) {
+        Map<String, Object> block = new LinkedHashMap<>();
+        if ("tencent".equals(provider)) {
+            putText(block, "appid", json.get("appid"));
+            putText(block, "secret_id", json.get("secret_id"));
+            putText(block, "secret_key", json.get("secret_key"));
+            putText(block, "host", json.get("host"));
+            putText(block, "url", json.get("url"));
+            putText(block, "timeout_sec", json.get("timeout_sec"));
+            putText(block, "vad_silence_ms", json.get("vad_silence_ms"));
+            Map<String, Object> models = new LinkedHashMap<>();
+            putText(models, "female", json.get("female_model"));
+            putText(models, "male", json.get("male_model"));
+            if (!models.isEmpty()) {
+                block.put("models", models);
+            }
+            return block;
+        }
+        putText(block, "api_key", json.get("api_key"));
+        putText(block, "url", json.get("url"));
+        putText(block, "model", json.get("model"));
+        putText(block, "vad_silence_ms", json.get("vad_silence_ms"));
+        Map<String, Object> voices = new LinkedHashMap<>();
+        putText(voices, "female", json.get("female_voice"));
+        putText(voices, "male", json.get("male_voice"));
+        if (!voices.isEmpty()) {
+            block.put("voices", voices);
+        }
+        return block;
+    }
+
+    private static void putText(Map<String, Object> target, String key, Object value) {
+        String text = textValue(value);
+        if (StringUtils.isNotBlank(text)) {
+            target.put(key, text);
+        }
+    }
+
+    private static String textValue(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     /**

@@ -66,6 +66,9 @@ public class AgentUpdateDTO implements Serializable {
     @Schema(description = "意图模型标识", example = "intent_model_02", nullable = true)
     private String intentModelId;
 
+    @Schema(description = "端到端语音厂商：tencent、doubao、qwen，空字符串表示关闭", example = "tencent", nullable = true)
+    private String e2eProvider;
+
     @Schema(description = "插件函数信息", nullable = true)
     private List<FunctionInfo> functions;
 

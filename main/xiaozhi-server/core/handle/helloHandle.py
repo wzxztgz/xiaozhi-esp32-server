@@ -57,8 +57,28 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
         if features.get("aec"):
             conn.logger.bind(tag=TAG).debug("客户端启用了服务端AEC")
             conn.client_aec = True
+        from core.providers.e2e.tools import normalize_voice
+
+        ete_voice = normalize_voice(features.get("ete"))
+        if ete_voice:
+            conn.ete_voice = ete_voice
+            conn.sample_rate = 24000
+            conn.welcome_msg["audio_params"] = {
+                "format": "opus",
+                "sample_rate": 24000,
+                "channels": 1,
+                "frame_duration": 60,
+            }
+            conn.logger.bind(tag=TAG).info(f"设备请求端到端探索模式: {ete_voice}")
 
     await conn.websocket.send(json.dumps(conn.welcome_msg))
+
+    if getattr(conn, "ete_voice", None):
+        from core.providers.e2e.bridge import E2EBridge
+
+        if conn.e2e_bridge is None:
+            conn.e2e_bridge = E2EBridge(conn)
+        asyncio.create_task(conn.e2e_bridge.ensure_started())
 
     # The device waits for the server hello before processing MCP messages.
     if features and features.get("mcp"):

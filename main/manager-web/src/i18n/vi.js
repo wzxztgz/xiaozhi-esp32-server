@@ -1068,6 +1068,7 @@ export default {
   'modelConfig.tts': 'Văn bản thành giọng nói',
   'modelConfig.memory': 'Bộ nhớ',
   'modelConfig.rag': 'RAG',
+  'modelConfig.e2e': 'Giọng nói đầu cuối',
   'modelConfig.modelId': 'ID mô hình',
   'modelConfig.modelName': 'Tên mô hình',
   'modelConfig.provider': 'Loại giao diện',

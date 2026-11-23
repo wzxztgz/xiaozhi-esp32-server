@@ -189,6 +189,25 @@
                     </el-form-item>
                   </div>
                   <div class="form-column">
+                    <el-form-item class="model-item">
+                      <template #label>
+                        <el-tooltip :content="$t('roleConfig.tooltip.e2e')" placement="top" effect="light" popper-class="custom-tooltip">
+                          <span>{{ $t('roleConfig.e2e') }}</span>
+                        </el-tooltip>
+                      </template>
+                      <div class="model-select-wrapper">
+                        <el-select
+                          v-model="form.e2eProvider"
+                          class="form-select"
+                          :placeholder="$t('roleConfig.e2eOff')"
+                        >
+                          <el-option :label="$t('roleConfig.e2eOff')" value="" />
+                          <el-option :label="$t('roleConfig.e2eTencent')" value="tencent" />
+                          <el-option :label="$t('roleConfig.e2eDoubao')" value="doubao" />
+                          <el-option :label="$t('roleConfig.e2eQwen')" value="qwen" />
+                        </el-select>
+                      </div>
+                    </el-form-item>
                     <div class="model-row">
                       <el-form-item 
                         v-if="featureStatus.vad" 
@@ -525,6 +544,7 @@ export default {
         langCode: "",
         language: "",
         sort: "",
+        e2eProvider: "",
         model: {
           ttsModelId: "",
           vadModelId: "",
@@ -641,6 +661,7 @@ export default {
         chatHistoryConf: this.form.chatHistoryConf,
         memModelId: this.form.model.memModelId,
         intentModelId: this.form.model.intentModelId,
+        e2eProvider: this.form.e2eProvider || "",
         systemPrompt: this.form.systemPrompt,
         summaryMemory: this.form.summaryMemory,
         langCode: this.form.langCode,
@@ -993,6 +1014,7 @@ export default {
             this.form = {
               ...this.form,
               ...agentData,
+              e2eProvider: agentData.e2eProvider || "",
               model: {
                 ttsModelId: agentData.ttsModelId,
                 vadModelId: agentData.vadModelId,

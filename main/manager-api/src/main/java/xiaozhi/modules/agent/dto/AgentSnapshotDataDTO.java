@@ -26,6 +26,7 @@ public class AgentSnapshotDataDTO implements Serializable {
     private Integer ttsPitch;
     private String memModelId;
     private String intentModelId;
+    private String e2eProvider;
     private Integer chatHistoryConf;
     private String systemPrompt;
     private String summaryMemory;

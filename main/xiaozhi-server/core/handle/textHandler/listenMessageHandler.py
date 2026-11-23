@@ -32,6 +32,13 @@ class ListenTextMessageHandler(TextMessageHandler):
             conn.logger.bind(tag=TAG).debug(
                 f"客户端拾音模式：{conn.client_listen_mode}"
             )
+        if getattr(conn, "ete_active", False) and getattr(conn, "e2e_bridge", None) is not None:
+            if msg_json.get("state") == "start":
+                await conn.e2e_bridge.on_listen_start()
+            elif msg_json.get("state") == "stop":
+                await conn.e2e_bridge.on_listen_stop()
+                return
+
         if msg_json["state"] == "start":
             # 设备从播放模式切回录音模式,清除所有音频状态和缓冲区
             conn.reset_audio_states()

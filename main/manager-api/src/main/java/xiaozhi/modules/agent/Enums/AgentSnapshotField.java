@@ -42,6 +42,8 @@ public enum AgentSnapshotField {
             (agent, data) -> agent.setMemModelId(data.getMemModelId())),
     INTENT_MODEL_ID("intentModelId", AgentSnapshotDataDTO::getIntentModelId, AgentUpdateDTO::getIntentModelId,
             (agent, data) -> agent.setIntentModelId(data.getIntentModelId())),
+    E2E_PROVIDER("e2eProvider", AgentSnapshotDataDTO::getE2eProvider, AgentUpdateDTO::getE2eProvider,
+            (agent, data) -> agent.setE2eProvider(data.getE2eProvider())),
     CHAT_HISTORY_CONF("chatHistoryConf", AgentSnapshotDataDTO::getChatHistoryConf, AgentUpdateDTO::getChatHistoryConf,
             (agent, data) -> agent.setChatHistoryConf(data.getChatHistoryConf())),
     SYSTEM_PROMPT("systemPrompt", AgentSnapshotDataDTO::getSystemPrompt, AgentUpdateDTO::getSystemPrompt,

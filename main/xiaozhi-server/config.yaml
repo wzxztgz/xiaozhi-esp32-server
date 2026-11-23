@@ -96,6 +96,38 @@ xiaozhi:
     channels: 1
     frame_duration: 60
 
+# 端到端密钥和男女声映射优先用控制台「模型配置 → 端到端语音模型」。
+# 这里只在控制台对应项还是空的时候兜底。当前用哪一家在智能体角色配置的
+# 「端到端语音」里选，设备重连后生效，不用重启服务。一条连接只连选中的那一家。
+tencent_ete:
+  appid: ""
+  secret_id: ""
+  secret_key: ""
+  host: mps.cloud.tencent.com
+  models:
+    female: audio-s-realtime-3.0
+    male: audio-gg-3.8-live
+  timeout_sec: 60
+  vad_silence_ms: 300
+
+doubao_ete:
+  api_key: ""
+  url: wss://openspeech.bytedance.com/api/v3/realtime
+  model: "1.3.0.0"
+  voices:
+    female: zh_female_vv_jupiter_bigtts
+    male: zh_male_yunzhou_jupiter_bigtts
+  vad_silence_ms: 300
+
+qwen_ete:
+  api_key: ""
+  url: wss://cn-beijing.maas.qianwenaiapi.com/api-ws/v1/realtime
+  model: qwen3.8-omni-flash-realtime
+  voices:
+    female: Tina
+    male: Ethan
+  vad_silence_ms: 300
+
 # 模块测试配置
 module_test:
   test_sentences:
@@ -180,7 +212,7 @@ plugins:
     # 搜索源：metaso / tavily / serply
     provider: "metaso"
     # 工具描述，用于告知LLM何时调用此工具，可根据需要自定义
-    description: "联网搜索工具。当用户明确需要联网搜索问题时使用此工具。"
+    description: "仅当问题依赖你不知道的实时信息时才调用，例如最新新闻、刚发生的事、具体网页内容。闲聊、常识、计算、翻译和已经知道的事实直接回答，不要调用。"
     # 返回结果数量（默认5）
     max_results: 5
     # 秘塔API Key（mk-前缀） / Tavily API Key（tvly-前缀） / Serply API Key

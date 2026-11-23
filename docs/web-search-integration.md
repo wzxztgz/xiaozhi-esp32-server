@@ -72,7 +72,7 @@ plugins:
 plugins:
   web_search:
     provider: "metaso"
-    description: "联网搜索工具。当用户明确需要联网搜索问题时使用此工具。"
+    description: "仅当问题依赖你不知道的实时信息时才调用，例如最新新闻、刚发生的事、具体网页内容。闲聊、常识、计算、翻译和已经知道的事实直接回答，不要调用。"
     max_results: 5
     api_key: "你的API Key"
 ```

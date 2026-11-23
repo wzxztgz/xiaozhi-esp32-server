@@ -1068,6 +1068,7 @@ export default {
   'modelConfig.tts': 'Text-zu-Sprache',
   'modelConfig.memory': 'Speicher',
   'modelConfig.rag': 'RAG',
+  'modelConfig.e2e': 'Ende-zu-Ende-Sprache',
   'modelConfig.modelId': 'Modell-ID',
   'modelConfig.modelName': 'Modellname',
   'modelConfig.provider': 'Schnittstellentyp',

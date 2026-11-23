@@ -24,6 +24,7 @@
         <result column="ttsPitch" property="ttsPitch"/>
         <result column="memModelId" property="memModelId"/>
         <result column="intentModelId" property="intentModelId"/>
+        <result column="e2eProvider" property="e2eProvider"/>
 
         <result column="chatHistoryConf" property="chatHistoryConf"/>
         <result column="systemPrompt" property="systemPrompt"/>
@@ -62,6 +63,7 @@
                a.tts_pitch         AS ttsPitch,
                a.mem_model_id      AS memModelId,
                a.intent_model_id   AS intentModelId,
+               a.e2e_provider      AS e2eProvider,
                a.chat_history_conf AS chatHistoryConf,
                a.system_prompt     AS systemPrompt,
                a.summary_memory    AS summaryMemory,
@@ -106,6 +108,7 @@
             tts_pitch = #{agent.ttsPitch,jdbcType=INTEGER},
             mem_model_id = #{agent.memModelId,jdbcType=VARCHAR},
             intent_model_id = #{agent.intentModelId,jdbcType=VARCHAR},
+            e2e_provider = #{agent.e2eProvider,jdbcType=VARCHAR},
             chat_history_conf = #{agent.chatHistoryConf,jdbcType=INTEGER},
             system_prompt = #{agent.systemPrompt,jdbcType=LONGVARCHAR},
             summary_memory = #{agent.summaryMemory,jdbcType=LONGVARCHAR},

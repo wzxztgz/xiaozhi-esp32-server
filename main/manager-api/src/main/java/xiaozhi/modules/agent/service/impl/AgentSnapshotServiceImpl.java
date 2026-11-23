@@ -343,6 +343,7 @@ public class AgentSnapshotServiceImpl extends BaseServiceImpl<AgentSnapshotDao, 
         data.setTtsPitch(agent.getTtsPitch());
         data.setMemModelId(agent.getMemModelId());
         data.setIntentModelId(agent.getIntentModelId());
+        data.setE2eProvider(agent.getE2eProvider());
         data.setChatHistoryConf(agent.getChatHistoryConf());
         data.setSystemPrompt(agent.getSystemPrompt());
         data.setSummaryMemory(agent.getSummaryMemory());

@@ -76,14 +76,15 @@ class ConfigServiceImplTest {
     void webSearchSystemDefaultIsAddedWhenRoleHasNoOwnKey() {
         ConfigServiceImpl service = webSearchService("Tavily", "tvly-real", "", "");
         Map<String, Object> plugins = new HashMap<>();
+        plugins.put("web_search", "{\"provider\":\"metaso\",\"api_key\":\"\"}");
 
         ReflectionTestUtils.invokeMethod(service, "applyWebSearchDefault", plugins);
 
-        Map<String, Object> config = JsonUtils.toStringObjectMap(plugins.get("web_search"));
+        Map<String, Object> config = JsonUtils.parseMap(String.valueOf(plugins.get("web_search")));
         assertEquals("tavily", config.get("provider"));
         assertEquals("tvly-real", config.get("api_key"));
         assertEquals(5, ((Number) config.get("max_results")).intValue());
-        assertEquals("联网搜索工具。当用户明确需要联网搜索问题时使用此工具。", config.get("description"));
+        assertEquals("仅当问题依赖你不知道的实时信息时才调用，例如最新新闻、刚发生的事、具体网页内容。闲聊、常识、计算、翻译和已经知道的事实直接回答，不要调用。", config.get("description"));
     }
 
     @Test
@@ -106,7 +107,7 @@ class ConfigServiceImplTest {
 
         ReflectionTestUtils.invokeMethod(service, "applyWebSearchDefault", plugins);
 
-        Map<String, Object> config = JsonUtils.toStringObjectMap(plugins.get("web_search"));
+        Map<String, Object> config = JsonUtils.parseMap(String.valueOf(plugins.get("web_search")));
         assertEquals("serply", config.get("provider"));
         assertEquals("serply-key", config.get("api_key"));
         assertEquals(3, ((Number) config.get("max_results")).intValue());
@@ -114,12 +115,22 @@ class ConfigServiceImplTest {
     }
 
     @Test
-    void webSearchIsEnabledByDefaultEvenWhenApiKeyIsStillPlaceholder() {
+    void webSearchIsNotAddedWhenTheAgentDidNotEnableIt() {
         Map<String, Object> plugins = new HashMap<>();
+        ReflectionTestUtils.invokeMethod(
+                webSearchService("metaso", "mk-real", "5", "描述"), "applyWebSearchDefault", plugins);
+
+        assertFalse(plugins.containsKey("web_search"));
+    }
+
+    @Test
+    void webSearchPlaceholderOnEnabledPluginFallsBackEvenIfSystemKeyIsPlaceholder() {
+        Map<String, Object> plugins = new HashMap<>();
+        plugins.put("web_search", "{\"api_key\":\"mk-XXXX\"}");
         ReflectionTestUtils.invokeMethod(
                 webSearchService("metaso", "mk-XXXX", "5", "描述"), "applyWebSearchDefault", plugins);
 
-        Map<String, Object> config = JsonUtils.toStringObjectMap(plugins.get("web_search"));
+        Map<String, Object> config = JsonUtils.parseMap(String.valueOf(plugins.get("web_search")));
         assertEquals("metaso", config.get("provider"));
         assertEquals("mk-XXXX", config.get("api_key"));
     }
@@ -141,6 +152,19 @@ class ConfigServiceImplTest {
         ReflectionTestUtils.invokeMethod(
                 webSearchService("bing", "real-key", "5", "描述"), "applyWebSearchDefault", unknownProvider);
         assertFalse(unknownProvider.containsKey("web_search"));
+
+        Map<String, Object> disabledButChecked = new HashMap<>();
+        disabledButChecked.put("web_search", "{\"provider\":\"metaso\",\"api_key\":\"mk-XXXX\"}");
+        ReflectionTestUtils.invokeMethod(
+                newService(disabledParams, mock(RedisUtils.class)), "applyWebSearchDefault", disabledButChecked);
+        assertFalse(disabledButChecked.containsKey("web_search"));
+
+        String roleConfig = "{\"api_key\":\"role-key\"}";
+        Map<String, Object> custom = new HashMap<>();
+        custom.put("web_search", roleConfig);
+        ReflectionTestUtils.invokeMethod(
+                newService(disabledParams, mock(RedisUtils.class)), "applyWebSearchDefault", custom);
+        assertSame(roleConfig, custom.get("web_search"));
     }
 
     @Test

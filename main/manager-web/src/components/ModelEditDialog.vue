@@ -131,6 +131,7 @@ export default {
         "secret",
         "access_key_secret",
         "secret_key",
+        "secret_id",
       ],
       originalValues: {}, // 存储原始值，用于失焦时恢复
       form: {

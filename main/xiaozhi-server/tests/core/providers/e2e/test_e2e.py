@@ -179,6 +179,8 @@ def test_split_tools_drops_direct_answer_and_keeps_both_shapes():
     assert names == ["get_weather", "web_search"]
     assert nested[0]["function"]["name"] == "get_weather"
     assert "direct_answer" not in names
+    assert "不要调用" in flat[1]["description"]
+    assert flat[1]["description"].count("不要调用") == 1
 
 
 def test_tool_output_text_by_action():
@@ -296,6 +298,7 @@ def test_e2e_prompt_stays_short_spoken_persona():
     short = ensure_chinese_instructions("你是豆皮，说话简短。")
     assert "你是豆皮，说话简短。" in short
     assert "不要先自我介绍" in short
+    assert short.count("才调用联网搜索") == 1
 
 
 def test_create_session_builds_only_the_selected_provider():

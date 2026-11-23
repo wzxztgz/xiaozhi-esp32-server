@@ -71,7 +71,7 @@ public class ConfigServiceImpl implements ConfigService {
 
     private static final String WEB_SEARCH_PLUGIN = "web_search";
     private static final String WEB_SEARCH_PARAM_PREFIX = "plugins.web_search.";
-    private static final String WEB_SEARCH_DEFAULT_DESCRIPTION = "联网搜索工具。当用户明确需要联网搜索问题时使用此工具。";
+    private static final String WEB_SEARCH_DEFAULT_DESCRIPTION = "仅当问题依赖你不知道的实时信息时才调用，例如最新新闻、刚发生的事、具体网页内容。闲聊、常识、计算、翻译和已经知道的事实直接回答，不要调用。";
     private static final Set<String> WEB_SEARCH_PROVIDERS = Set.of("metaso", "tavily", "serply");
     private static final Set<String> WEB_SEARCH_PLACEHOLDER_KEYS = Set.of("mk-xxxx", "mk-xxx", "你的api key");
     private static final String WEATHER_PLUGIN = "get_weather";
@@ -282,6 +282,7 @@ public class ConfigServiceImpl implements ConfigService {
                 }
             }
             // 联网搜索只在智能体勾选了该插件时下发。没填密钥时用系统参数补齐。
+            // 总开关关掉后，共用配置不再下发，避免模型继续调用。
             // 天气仍按系统开关默认开启，角色没填自己的密钥时用系统参数。
             applyWebSearchDefault(pluginParams);
             applyWeatherDefault(pluginParams);
@@ -451,20 +452,22 @@ public class ConfigServiceImpl implements ConfigService {
 
     /**
      * 智能体勾选了联网搜索、但没填可用密钥时，用系统参数补齐。
-     * 没勾选则不下发，避免模型去调用一个未开通的 web_search。
+     * 没勾选则不下发。总开关关掉或搜索源无效时，共用配置的角色也不再下发，
+     * 避免关掉之后模型仍能调用 web_search。角色填了自己的密钥时保留。
      *
      * @param pluginParams 角色插件参数，值是下发给 xiaozhi-server 的 JSON 字符串
      */
     private void applyWebSearchDefault(Map<String, Object> pluginParams) {
         Object existing = pluginParams.get(WEB_SEARCH_PLUGIN);
+        if (hasConfiguredApiKey(parsePluginParam(existing).get("api_key"))) {
+            return;
+        }
         if (existing == null) {
             return;
         }
         Map<String, Object> defaults = loadWebSearchDefault();
         if (defaults == null) {
-            return;
-        }
-        if (hasConfiguredApiKey(parsePluginParam(existing).get("api_key"))) {
+            pluginParams.remove(WEB_SEARCH_PLUGIN);
             return;
         }
         pluginParams.put(WEB_SEARCH_PLUGIN, JsonUtils.toJsonString(defaults));

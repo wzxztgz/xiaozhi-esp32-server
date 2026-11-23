@@ -84,7 +84,7 @@ class ConfigServiceImplTest {
         assertEquals("tavily", config.get("provider"));
         assertEquals("tvly-real", config.get("api_key"));
         assertEquals(5, ((Number) config.get("max_results")).intValue());
-        assertEquals("联网搜索工具。当用户明确需要联网搜索问题时使用此工具。", config.get("description"));
+        assertEquals("仅当问题依赖你不知道的实时信息时才调用，例如最新新闻、刚发生的事、具体网页内容。闲聊、常识、计算、翻译和已经知道的事实直接回答，不要调用。", config.get("description"));
     }
 
     @Test
@@ -152,6 +152,19 @@ class ConfigServiceImplTest {
         ReflectionTestUtils.invokeMethod(
                 webSearchService("bing", "real-key", "5", "描述"), "applyWebSearchDefault", unknownProvider);
         assertFalse(unknownProvider.containsKey("web_search"));
+
+        Map<String, Object> disabledButChecked = new HashMap<>();
+        disabledButChecked.put("web_search", "{\"provider\":\"metaso\",\"api_key\":\"mk-XXXX\"}");
+        ReflectionTestUtils.invokeMethod(
+                newService(disabledParams, mock(RedisUtils.class)), "applyWebSearchDefault", disabledButChecked);
+        assertFalse(disabledButChecked.containsKey("web_search"));
+
+        String roleConfig = "{\"api_key\":\"role-key\"}";
+        Map<String, Object> custom = new HashMap<>();
+        custom.put("web_search", roleConfig);
+        ReflectionTestUtils.invokeMethod(
+                newService(disabledParams, mock(RedisUtils.class)), "applyWebSearchDefault", custom);
+        assertSame(roleConfig, custom.get("web_search"));
     }
 
     @Test

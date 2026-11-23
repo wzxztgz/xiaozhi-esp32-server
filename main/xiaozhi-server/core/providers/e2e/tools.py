@@ -93,6 +93,12 @@ def merge_provider_block(current, incoming) -> dict:
     return merged
 
 
+_WEB_SEARCH_RESTRAINT = (
+    "能直接回答的问题不要调用这个工具。"
+    "只有最新新闻、刚发生的事、你确实不知道的实时信息才搜索。"
+)
+
+
 def split_tools(functions) -> tuple:
     """返回 (扁平工具, OpenAI 嵌套工具)。不包含 direct_answer。"""
     flat = []
@@ -105,7 +111,7 @@ def split_tools(functions) -> tuple:
         if not name or name == "direct_answer":
             continue
         parameters = function.get("parameters") or {"type": "object", "properties": {}}
-        description = function.get("description") or ""
+        description = _restrain_web_search(name, function.get("description") or "")
         flat.append(
             {
                 "type": "function",
@@ -147,6 +153,17 @@ def tool_output_text(result) -> str:
 def silence_pcm(duration_ms: int, sample_rate: int = 16000) -> bytes:
     samples = max(0, int(sample_rate * duration_ms / 1000))
     return b"\x00\x00" * samples
+
+
+def _restrain_web_search(name: str, description: str) -> str:
+    """端到端没有 direct_answer，搜索描述上再补一句：能答就别搜。"""
+    if name != "web_search":
+        return description
+    if "不要调用" in description:
+        return description
+    if description:
+        return description.rstrip("。") + "。" + _WEB_SEARCH_RESTRAINT
+    return _WEB_SEARCH_RESTRAINT
 
 
 def _as_text(value) -> str:

@@ -16,15 +16,24 @@ RUN mvn clean package -Dmaven.test.skip=true
 # 第三阶段：构建最终镜像
 FROM bellsoft/liberica-runtime-container:jre-21-glibc
 
-# 安装Nginx和字体库
-RUN apk update && \
-    apk add --no-cache --no-scripts \
-        nginx \
-        bash \
-        fontconfig \
-        ttf-dejavu \
-    && rm -rf /var/cache/apk/* \
-    && mkdir -p /run/nginx /var/log/nginx /var/tmp/nginx /etc/nginx/conf.d
+# 安装 Nginx 和字体。BellSoft 源偶发 DNS 短暂失败（EAI_AGAIN），失败后重试。
+RUN set -eu; \
+    retry() { \
+      n=1; \
+      until "$@"; do \
+        if [ "$n" -ge 5 ]; then \
+          echo "命令连续失败: $*"; \
+          return 1; \
+        fi; \
+        echo "命令失败（第 ${n} 次），3 秒后重试: $*"; \
+        n=$((n + 1)); \
+        sleep 3; \
+      done; \
+    }; \
+    retry apk update; \
+    retry apk add --no-cache --no-scripts nginx bash fontconfig ttf-dejavu; \
+    rm -rf /var/cache/apk/*; \
+    mkdir -p /run/nginx /var/log/nginx /var/tmp/nginx /etc/nginx/conf.d
 
 # 复制项目自带的中文字体
 COPY main/manager-web/public/generator/static/fonts/*.ttf /usr/share/fonts/

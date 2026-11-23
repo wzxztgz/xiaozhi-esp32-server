@@ -134,7 +134,7 @@
     </div>
     <div class="checks">
       <label><input id="mcp" type="checkbox" checked> 声明 MCP</label>
-      <label><input id="aec" type="checkbox"> 已做回声消除，播放时把麦交给上游（aec）</label>
+      <label><input id="aec" type="checkbox"> 设备已做回声消除（aec）</label>
     </div>
     <div class="row" style="margin-top:14px">
       <button id="connectBtn" class="primary" type="button">连接</button>
@@ -156,7 +156,7 @@
       <button id="talkBtn" type="button" disabled>开始拾音</button>
       <button id="abortBtn" type="button" disabled>打断</button>
     </div>
-    <p class="hint">拾音开着时，播放中直接说话就会打断。不勾选 aec 时由服务端听人声；勾选后麦克风在播放期间交给上游。</p>
+    <p class="hint">拾音开着时，播放中要说完一个短句才会打断，不会一出声就停。勾选 aec 表示麦已经做过回声消除。按钮打断仍然立刻停。</p>
     <div style="margin-top:12px">
       <label for="typed">用文字代替开口，走现有 listen detect</label>
       <div class="row">

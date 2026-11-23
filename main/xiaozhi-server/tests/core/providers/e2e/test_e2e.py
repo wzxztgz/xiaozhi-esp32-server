@@ -12,6 +12,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 
+def _tone(freq, ms, amp, rate=16000):
+    import numpy as np
+
+    count = int(rate * ms / 1000)
+    timeline = np.arange(count, dtype=np.float32) / rate
+    wave = np.sin(2 * np.pi * freq * timeline) * amp
+    return wave.astype(np.int16).tobytes()
+
+
 def _allow_import_without_libopus():
     try:
         import opuslib_next  # noqa: F401
@@ -579,7 +588,6 @@ def test_abort_drops_leftover_audio_and_reopens_the_mic():
         conn.tts = None
         conn.clear_queues = lambda: None
         conn.clearSpeakStatus = lambda: setattr(conn, "client_is_speaking", False)
-        conn.vad = type("Vad", (), {"is_vad": lambda self, _conn, _pcm: True})()
         session = _MuteSession()
         bridge = E2EBridge(conn)
         conn.e2e_bridge = bridge
@@ -601,16 +609,66 @@ def test_abort_drops_leftover_audio_and_reopens_the_mic():
         assert bridge._drop_downlink is False
         assert bridge._turn_open is True
         assert conn.client_abort is False
-        frame = b"\x02\x00" * 160
-        for _ in range(bridge._BARGE_FRAMES - 1):
-            await bridge.feed_pcm(frame)
-            assert session.sent == []
-        await bridge.feed_pcm(frame)
+        bridge._barge.warmup_ms = 0
+        bridge._barge.warmup_left = 0
+        quiet = _tone(300, 60, 180)
+        for _ in range(12):
+            await bridge.feed_pcm(quiet)
+        assert session.cancelled == 1
+        assert session.sent == []
+        speech = _tone(300, 60, 8000)
+        for _ in range(9):
+            await bridge.feed_pcm(speech)
+            assert session.cancelled == 1
+        for _ in range(8):
+            await bridge.feed_pcm(quiet)
         assert session.cancelled == 2
-        assert frame in session.sent
+        assert speech in session.sent
         assert conn.client_abort is True
 
     asyncio.run(scenario())
+
+
+def test_barge_gate_rejects_echo_noise_and_short_bursts():
+    from core.providers.e2e.barge import BargeGate
+
+    gate = BargeGate()
+    gate.warmup_ms = 0
+
+    gate.begin_playback()
+    gate.warmup_left = 0
+    for _ in range(12):
+        assert gate.feed(_tone(180, 60, 180)) is None
+    assert gate.armed is False
+
+    gate.begin_playback()
+    gate.warmup_left = 0
+    for _ in range(4):
+        assert gate.feed(_tone(300, 60, 8000)) is None
+    for _ in range(8):
+        assert gate.feed(_tone(180, 60, 180)) is None
+    assert gate.armed is False
+
+    gate.begin_playback()
+    gate.warmup_left = 0
+    played = _tone(440, 60, 7000)
+    for _ in range(10):
+        gate.note_playback(played)
+    for _ in range(16):
+        assert gate.feed(played) is None
+    assert gate.armed is False
+
+    heard = None
+    for _ in range(10):
+        heard = gate.feed(_tone(900, 60, 8000))
+    assert heard is None
+    for _ in range(8):
+        heard = gate.feed(_tone(180, 60, 180))
+        if heard:
+            break
+    assert heard
+    assert played not in heard
+    assert _tone(900, 60, 8000) in heard
 
 
 def test_structured_search_is_rewritten_before_it_is_spoken():

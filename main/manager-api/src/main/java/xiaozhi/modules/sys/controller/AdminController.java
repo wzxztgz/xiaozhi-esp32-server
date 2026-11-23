@@ -6,6 +6,7 @@ import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -24,6 +25,8 @@ import xiaozhi.common.validator.ValidatorUtils;
 import xiaozhi.modules.device.dto.DevicePageUserDTO;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.device.vo.UserShowDeviceListVO;
+import xiaozhi.modules.sys.dto.AdminChangeRoleDTO;
+import xiaozhi.modules.sys.dto.AdminCreateUserDTO;
 import xiaozhi.modules.sys.dto.AdminPageUserDTO;
 import xiaozhi.modules.sys.service.SysUserService;
 import xiaozhi.modules.sys.vo.AdminPageUserVO;
@@ -62,6 +65,15 @@ public class AdminController {
         return new Result<PageData<AdminPageUserVO>>().ok(page);
     }
 
+    @PostMapping("/users")
+    @Operation(summary = "创建用户并指定角色")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<Void> create(@RequestBody AdminCreateUserDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        sysUserService.createByAdmin(dto.getUsername(), dto.getPassword(), dto.getRoleType());
+        return new Result<>();
+    }
+
     @PutMapping("/users/{id}")
     @Operation(summary = "重置密码")
     @RequiresPermissions("sys:role:superAdmin")
@@ -69,6 +81,15 @@ public class AdminController {
             @PathVariable Long id) {
         String password = sysUserService.resetPassword(id);
         return new Result<String>().ok(password);
+    }
+
+    @PutMapping("/users/{id}/role")
+    @Operation(summary = "修改用户角色")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<Void> changeRole(@PathVariable Long id, @RequestBody AdminChangeRoleDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        sysUserService.changeRole(id, dto.getRoleType());
+        return new Result<>();
     }
 
     @DeleteMapping("/users/{id}")

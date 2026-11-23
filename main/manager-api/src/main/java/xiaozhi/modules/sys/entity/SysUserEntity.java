@@ -26,9 +26,13 @@ public class SysUserEntity extends BaseEntity {
      */
     private String password;
     /**
-     * 超级管理员 0：否 1：是
+     * 超级管理员 0：否 1：是。仅 roleType=1 时为 1。
      */
     private Integer superAdmin;
+    /**
+     * 角色 0：普通用户 1：超级管理员 2：普通管理员
+     */
+    private Integer roleType;
     /**
      * 状态 0：停用 1：正常
      */

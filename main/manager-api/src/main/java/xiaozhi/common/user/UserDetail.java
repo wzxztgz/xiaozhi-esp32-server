@@ -14,6 +14,10 @@ public class UserDetail implements Serializable {
     private Long id;
     private String username;
     private Integer superAdmin;
+    /**
+     * 角色 0：普通用户 1：超级管理员 2：普通管理员
+     */
+    private Integer roleType;
     private String token;
     private Integer status;
 }

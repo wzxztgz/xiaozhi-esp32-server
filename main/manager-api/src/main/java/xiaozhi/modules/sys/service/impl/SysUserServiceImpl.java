@@ -24,12 +24,14 @@ import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.security.password.PasswordUtils;
+import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.dao.SysUserDao;
 import xiaozhi.modules.sys.dto.AdminPageUserDTO;
 import xiaozhi.modules.sys.dto.PasswordDTO;
 import xiaozhi.modules.sys.dto.SysUserDTO;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserService;
 import xiaozhi.modules.sys.vo.AdminPageUserVO;
@@ -85,8 +87,10 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         Long userCount = getUserCount();
         if (userCount == 0) {
             entity.setSuperAdmin(SuperAdminEnum.YES.value());
+            entity.setRoleType(UserRoleTypeEnum.SUPER_ADMIN.value());
         } else {
             entity.setSuperAdmin(SuperAdminEnum.NO.value());
+            entity.setRoleType(UserRoleTypeEnum.USER.value());
         }
         entity.setStatus(1);
 
@@ -96,6 +100,10 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteById(Long id) {
+        SysUserEntity user = baseDao.selectById(id);
+        if (user != null && isSuperAdmin(user) && countSuperAdmins() <= 1) {
+            throw new RenException(ErrorCode.CANNOT_DELETE_SUPER_ADMIN);
+        }
         // 删除用户
         baseDao.deleteById(id);
         // 删除设备
@@ -174,6 +182,7 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             adminPageUserVO.setDeviceCount(deviceCount);
             adminPageUserVO.setStatus(user.getStatus());
             adminPageUserVO.setCreateDate(user.getCreateDate());
+            adminPageUserVO.setRoleType(resolveRoleType(user));
             return adminPageUserVO;
         }).toList();
         return new PageData<>(list, page.getTotal());
@@ -227,12 +236,109 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void changeStatus(Integer status, String[] userIds) {
+        if (status != null && status == 0 && userIds != null && userIds.length > 0) {
+            int disablingSuperAdmins = 0;
+            for (String userId : userIds) {
+                SysUserEntity user = baseDao.selectById(Long.parseLong(userId));
+                if (user != null && isSuperAdmin(user)) {
+                    disablingSuperAdmins++;
+                }
+            }
+            if (countSuperAdmins() - disablingSuperAdmins < 1) {
+                throw new RenException(ErrorCode.CANNOT_DISABLE_SUPER_ADMIN);
+            }
+        }
         for (String userId : userIds) {
             SysUserEntity entity = new SysUserEntity();
             entity.setId(Long.parseLong(userId));
             entity.setStatus(status);
             updateById(entity);
         }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changeRole(Long userId, Integer roleType) {
+        if (!UserRoleTypeEnum.isValid(roleType)) {
+            throw new RenException(ErrorCode.INVALID_ROLE_TYPE);
+        }
+        SysUserEntity user = sysUserDao.selectById(userId);
+        if (user == null) {
+            throw new RenException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        Integer currentRole = resolveRoleType(user);
+        if (currentRole.equals(roleType)) {
+            return;
+        }
+        Long operatorId = SecurityUser.getUserId();
+        if (operatorId != null && operatorId.equals(userId)) {
+            throw new RenException(ErrorCode.CANNOT_CHANGE_OWN_ROLE);
+        }
+        // 调用方本身已是超级管理员，再指定一位就会出现第二个
+        if (roleType == UserRoleTypeEnum.SUPER_ADMIN.value()) {
+            throw new RenException(ErrorCode.SECOND_SUPER_ADMIN);
+        }
+        if (isSuperAdmin(user) && countSuperAdmins() <= 1) {
+            throw new RenException(ErrorCode.LAST_SUPER_ADMIN);
+        }
+        SysUserEntity update = new SysUserEntity();
+        update.setId(userId);
+        update.setRoleType(roleType);
+        update.setSuperAdmin(SuperAdminEnum.NO.value());
+        updateById(update);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void createByAdmin(String username, String password, Integer roleType) {
+        if (!UserRoleTypeEnum.isValid(roleType)) {
+            throw new RenException(ErrorCode.INVALID_ROLE_TYPE);
+        }
+        if (roleType == UserRoleTypeEnum.SUPER_ADMIN.value()) {
+            throw new RenException(ErrorCode.SECOND_SUPER_ADMIN);
+        }
+        String name = StringUtils.trimToEmpty(username);
+        if (StringUtils.isBlank(name) || name.length() > 50) {
+            throw new RenException(ErrorCode.NOT_NULL);
+        }
+        if (getByUsername(name) != null) {
+            throw new RenException(ErrorCode.PHONE_ALREADY_REGISTERED);
+        }
+        if (!isStrongPassword(password)) {
+            throw new RenException(ErrorCode.PASSWORD_WEAK_ERROR);
+        }
+        SysUserEntity entity = new SysUserEntity();
+        entity.setUsername(name);
+        entity.setPassword(PasswordUtils.encode(password));
+        entity.setStatus(1);
+        entity.setRoleType(roleType);
+        entity.setSuperAdmin(SuperAdminEnum.NO.value());
+        insert(entity);
+    }
+
+    private long countSuperAdmins() {
+        Long count = baseDao.selectCount(new QueryWrapper<SysUserEntity>()
+                .eq("super_admin", SuperAdminEnum.YES.value())
+                .or()
+                .eq("role_type", UserRoleTypeEnum.SUPER_ADMIN.value()));
+        return count == null ? 0 : count;
+    }
+
+    private boolean isSuperAdmin(SysUserEntity user) {
+        if (user.getSuperAdmin() != null && user.getSuperAdmin() == SuperAdminEnum.YES.value()) {
+            return true;
+        }
+        return user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.SUPER_ADMIN.value();
+    }
+
+    private Integer resolveRoleType(SysUserEntity user) {
+        if (user.getRoleType() != null) {
+            return user.getRoleType();
+        }
+        if (user.getSuperAdmin() != null && user.getSuperAdmin() == SuperAdminEnum.YES.value()) {
+            return UserRoleTypeEnum.SUPER_ADMIN.value();
+        }
+        return UserRoleTypeEnum.USER.value();
     }
 
     @Override

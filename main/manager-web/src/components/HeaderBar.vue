@@ -92,6 +92,13 @@
           }" />
           <span class="nav-text">{{ $t("header.addressBook") }}</span>
         </div>
+        <div v-if="canViewServerLog" class="equipment-management"
+          :class="{ 'active-tab': $route.path === '/server-log' }" @click="handleRouter('serverLog')">
+          <img loading="lazy" alt="" src="@/assets/header/param_management.png" :style="{
+            filter: $route.path === '/server-log' ? 'brightness(0) invert(1)' : 'None',
+          }" />
+          <span class="nav-text">{{ $t("header.serverLog") }}</span>
+        </div>
         <el-dropdown v-if="userInfo.superAdmin" trigger="click" class="equipment-management more-dropdown" :class="{
           'active-tab':
             $route.path === '/dict-management' ||
@@ -101,6 +108,7 @@
             $route.path === '/agent-template-management' ||
             $route.path === '/ota-management' ||
             $route.path === '/user-management' ||
+            $route.path === '/role-management' ||
             $route.path === '/feature-management' ||
             $route.path === '/replacement-word-management'
         }" @visible-change="handleParamDropdownVisibleChange">
@@ -114,6 +122,7 @@
                   $route.path === '/agent-template-management' ||
                   $route.path === '/ota-management' ||
                   $route.path === '/user-management' ||
+                  $route.path === '/role-management' ||
                   $route.path === '/feature-management' ||
                   $route.path === '/replacement-word-management'
                   ? 'brightness(0) invert(1)'
@@ -128,6 +137,9 @@
             </el-dropdown-item>
             <el-dropdown-item @click.native="handleRouter('userManagement')">
               {{ $t("header.userManagement") }}
+            </el-dropdown-item>
+            <el-dropdown-item @click.native="handleRouter('roleManagement')">
+              {{ $t("header.roleManagement") }}
             </el-dropdown-item>
             <el-dropdown-item @click.native="handleRouter('otaManagement')">
               {{ $t("header.otaManagement") }}
@@ -213,6 +225,8 @@ export default {
         voiceResourceManagement: "/voice-resource-management",
         paramManagement: "/params-management",
         userManagement: "/user-management",
+        roleManagement: "/role-management",
+        serverLog: "/server-log",
         otaManagement: "/ota-management",
         dictManagement: "/dict-management",
         providerManagement: "/provider-management",
@@ -232,6 +246,9 @@ export default {
       }),
       userInfo: (state) => state.userInfo,
     }),
+    canViewServerLog() {
+      return !!(this.userInfo.superAdmin || this.userInfo.roleType === 2);
+    },
     // 获取当前语言
     currentLanguage() {
       return i18n.locale || "zh_CN";

@@ -45,6 +45,7 @@ nav {
 }
 </style>
 <script>
+import Api from '@/apis/api';
 import CacheViewer from '@/components/CacheViewer.vue';
 import { logCacheStatus } from '@/utils/cacheViewer';
 
@@ -63,6 +64,7 @@ export default {
     // 挂载 store 状态
     this.$store.commit('setUserInfo', JSON.parse(localStorage.getItem('userInfo') || '{}'));
     this.$store.commit('setPubConfig', JSON.parse(localStorage.getItem('pubConfig') || '{}'));
+    this.refreshUserInfo();
   },
   mounted() {
     // 检测是否为移动设备且VUE_APP_H5_URL不为空，如果两个条件都满足则跳转到H5页面
@@ -106,6 +108,16 @@ export default {
     }
   },
   methods: {
+    refreshUserInfo() {
+      if (!localStorage.getItem('token')) {
+        return;
+      }
+      Api.user.getUserInfo(({ data }) => {
+        if (data && data.code === 0 && data.data) {
+          this.$store.commit('setUserInfo', data.data);
+        }
+      });
+    },
     handleKeyDown(e) {
       // Alt+C 快捷键
       if (e.altKey && e.key === 'c') {

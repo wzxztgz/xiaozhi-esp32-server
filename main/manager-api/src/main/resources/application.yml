@@ -79,3 +79,6 @@ xiaozhi:
     cache-hours: 3
     # 同一基站并发查询去重锁的有效期（秒）
     inflight-seconds: 30
+  # xiaozhi-server 日志目录。参数 server.log_dir 优先；留空且未设置环境变量时日志查询会提示未配置。
+  server-log:
+    dir: "${XIAOZHI_SERVER_LOG_DIR:}"

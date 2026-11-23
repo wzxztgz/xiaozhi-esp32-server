@@ -26,7 +26,7 @@ class QwenSession(JsonRealtimeSession):
     def start_messages(self) -> list:
         session = {
             "model": self.model,
-            "modalities": ["text", "audio"],
+            "modalities": ["audio"],
             "voice": self.voice,
             "instructions": ensure_chinese_instructions(self.instructions),
             "input_audio_format": "pcm",

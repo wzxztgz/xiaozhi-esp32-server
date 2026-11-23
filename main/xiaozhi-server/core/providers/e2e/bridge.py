@@ -223,7 +223,7 @@ class E2EBridge:
             from core.handle.sendAudioHandle import send_stt_message
 
             self.conn.dialogue.put(Message(role="user", content=text))
-            await send_stt_message(self.conn, text)
+            await send_stt_message(self.conn, text, start_tts=False)
             return
         self._user_text += event.text
 
@@ -233,19 +233,17 @@ class E2EBridge:
             self._assistant_text = ""
         else:
             self._assistant_text += event.text
-            text = ""
-            self._arm_speak_watchdog(self._assistant_text)
+            return
         if not text:
             return
-        self._arm_speak_watchdog(text)
         from core.handle.sendAudioHandle import send_tts_message
 
+        # 转写只做字幕。声音来自上游的音频帧，不再把文本交回模型或本地 TTS 去念。
         self.conn.dialogue.put(Message(role="assistant", content=text))
         await send_tts_message(self.conn, "sentence_start", text)
 
     async def _on_audio(self, event):
         if not self._turn_open:
-            self._speak_gen = getattr(self, "_speak_gen", 0) + 1
             self._turn_open = True
             self.conn.client_is_speaking = True
             if self.session is not None:
@@ -267,20 +265,6 @@ class E2EBridge:
             await sendAudio(self.conn, frame)
         self._arm_stall_watchdog()
 
-    def _arm_speak_watchdog(self, text: str):
-        spoken = " ".join((text or "").split())
-        if not spoken or self._turn_open or self.session is None:
-            return
-        self._speak_gen = getattr(self, "_speak_gen", 0) + 1
-        generation = self._speak_gen
-        asyncio.create_task(self._speak_if_silent(generation, spoken))
-
-    async def _speak_if_silent(self, generation: int, text: str):
-        await asyncio.sleep(1.5)
-        if generation != getattr(self, "_speak_gen", 0) or self._turn_open or self.session is None:
-            return
-        await self.session.force_speak(text)
-
     def _arm_stall_watchdog(self):
         if not self._turn_open or self.session is None:
             return
@@ -299,7 +283,6 @@ class E2EBridge:
         asyncio.create_task(self._reconnect())
 
     async def _finish_turn(self):
-        self._speak_gen = getattr(self, "_speak_gen", 0) + 1
         self._stall_gen = getattr(self, "_stall_gen", 0) + 1
         if self._assistant_text:
             await self._on_assistant_transcript(AssistantTranscript(self._assistant_text, True))

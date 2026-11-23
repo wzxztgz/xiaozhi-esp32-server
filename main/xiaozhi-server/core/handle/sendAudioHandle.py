@@ -332,11 +332,16 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
     await conn.websocket.send(json.dumps(message))
 
 
-async def send_stt_message(conn: "ConnectionHandler", text):
-    """发送 STT 状态消息"""
+async def send_stt_message(conn: "ConnectionHandler", text, start_tts=True):
+    """发送 STT 状态消息。
+
+    start_tts 只给三段式用：识别结束后立刻进入播报。端到端的转写已经由上游出声音，
+    这里不能再发 tts start，否则设备会停麦，服务端也会把后续上行丢掉。
+    """
     end_prompt_str = conn.config.get("end_prompt", {}).get("prompt")
     if end_prompt_str and end_prompt_str == text:
-        await send_tts_message(conn, "start")
+        if start_tts:
+            await send_tts_message(conn, "start")
         return
 
     # 解析JSON格式，提取实际的用户说话内容
@@ -358,6 +363,8 @@ async def send_stt_message(conn: "ConnectionHandler", text):
     await conn.websocket.send(
         json.dumps({"type": "stt", "text": stt_text, "session_id": conn.session_id})
     )
+    if not start_tts:
+        return
     await send_tts_message(conn, "start")
     # 发送start消息后客户端状态会处于说话中状态，同步服务端状态
     conn.client_is_speaking = True

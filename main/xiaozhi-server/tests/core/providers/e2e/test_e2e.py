@@ -276,6 +276,9 @@ def test_session_fields_and_tool_result_shape():
     qwen_start = qwen.start_messages()[0]["session"]
     assert qwen_start["tools"][0]["function"]["name"] == "get_weather"
     assert qwen_start["voice"] == "Tina"
+    assert qwen_start["modalities"] == ["audio"]
+    assert qwen_start["input_audio_format"] == "pcm"
+    assert qwen_start["output_audio_format"] == "pcm"
     assert "enable_search" not in json.dumps(qwen_start)
     assert qwen.tool_result_messages("c1", "北京晴")[0]["item"]["type"] == "function_call_output"
 
@@ -532,6 +535,22 @@ def test_tool_ack_only_when_the_call_is_slow():
         bridge._tool_ack_open = False
         await bridge._speak_pending_tool()
         assert session.results == [("c1", "北京晴"), ("c2", "搜索结果")]
+
+    asyncio.run(scenario())
+
+
+def test_user_transcript_does_not_start_tts():
+    async def scenario():
+        conn = _conn("tencent", "ws://127.0.0.1:1")
+        conn.dialogue = type("Dialogue", (), {"items": [], "put": lambda self, message: self.items.append(message)})()
+        from core.providers.e2e.bridge import E2EBridge
+
+        bridge = E2EBridge(conn)
+        await bridge._on_user_transcript(UserTranscript("今天天气怎么样", True))
+        sent = [json.loads(item) for item in conn.websocket.sent]
+        assert sent == [{"type": "stt", "text": "今天天气怎么样", "session_id": "s1"}]
+        assert conn.client_is_speaking is False
+        assert conn.dialogue.items[0].role == "user"
 
     asyncio.run(scenario())
 

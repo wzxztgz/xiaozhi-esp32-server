@@ -166,23 +166,6 @@ class JsonRealtimeSession:
             }
         )
 
-    async def force_speak(self, text: str):
-        spoken = " ".join((text or "").split())
-        if not spoken or self._closed or getattr(self, "_forcing", False):
-            return
-        if len(spoken) > 120:
-            spoken = spoken[:120]
-        self._forcing = True
-        self._followup_gen += 1
-        self._awaiting_audio = False
-        await self._send_json({"type": "response.cancel"})
-        await self._send_json(
-            {
-                "type": "response.create",
-                "response": {"instructions": spoken},
-            }
-        )
-
     async def _pace_audio(self):
         while not self._closed:
             if self._muted:

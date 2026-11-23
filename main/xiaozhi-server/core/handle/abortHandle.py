@@ -6,6 +6,20 @@ if TYPE_CHECKING:
 TAG = __name__
 
 
+def isBargeInAllowed(conn: "ConnectionHandler") -> bool:
+    """Return whether an external user/device abort may stop current playback."""
+    handler = getattr(conn, "voice_activation_handler", None)
+    if handler is None:
+        return True
+    allow = getattr(handler, "_allow_barge_in", None)
+    if not callable(allow):
+        return False
+    try:
+        return bool(allow())
+    except Exception:
+        return False
+
+
 async def handleAbortMessage(conn: "ConnectionHandler"):
     conn.logger.bind(tag=TAG).info("Abort message received")
     # 设置成打断状态，会自动打断llm、tts任务

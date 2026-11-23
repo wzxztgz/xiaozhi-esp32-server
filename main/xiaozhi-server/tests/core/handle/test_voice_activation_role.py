@@ -1605,6 +1605,43 @@ def test_phone_prompt_is_not_treated_as_barge_in():
     asyncio.run(_run())
 
 
+def test_all_voice_onboarding_stages_disable_barge_in():
+    session = VoiceActivationSession.__new__(VoiceActivationSession)
+    for state in (
+        VoiceActivationSession.GREET,
+        VoiceActivationSession.CONFIRM_GREET,
+        VoiceActivationSession.ASK_PHONE,
+        VoiceActivationSession.CONFIRM_PHONE,
+        VoiceActivationSession.ASK_CODE,
+        VoiceActivationSession.ASK_NICKNAME,
+        VoiceActivationSession.CONFIRM_NICKNAME,
+        VoiceActivationSession.ASK_AUTH_CONSENT,
+        VoiceActivationSession.ASK_PERSONA,
+        VoiceActivationSession.CONFIRM_PERSONA,
+        VoiceActivationSession.ASK_SUPPLEMENT,
+        VoiceActivationSession.CONFIRM_SUPPLEMENT,
+        VoiceActivationSession.RETRY_SKILLS,
+        VoiceActivationSession.ASK_AUTH_CODE,
+        VoiceActivationSession.ASK_AUTH_OAUTH,
+    ):
+        session.state = state
+        assert session._allow_barge_in() is False
+
+
+def test_external_abort_is_blocked_during_voice_onboarding():
+    from core.handle.abortHandle import isBargeInAllowed
+
+    class _Handler:
+        def _allow_barge_in(self):
+            return False
+
+    conn = type("Conn", (), {"voice_activation_handler": _Handler()})()
+    assert isBargeInAllowed(conn) is False
+
+    conn.voice_activation_handler = None
+    assert isBargeInAllowed(conn) is True
+
+
 def test_aborted_tts_audio_is_not_queued():
     import queue
 

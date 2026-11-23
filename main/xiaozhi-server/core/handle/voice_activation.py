@@ -1050,7 +1050,9 @@ class VoiceActivationSession:
         await self._repeat_prompt()
 
     def _allow_barge_in(self):
-        return self.state not in (self.ASK_PHONE, self.ASK_CODE, self.ASK_AUTH_CODE)
+        # 首次语音配置按固定播报、完整收听、再回答的节奏推进。
+        # 所有阶段都禁止用户语音打断，避免播报尾音、回声或重复报码让状态提前跳转。
+        return False
 
     async def handle_text(self, text):
         if self._busy or self._giving_up:
@@ -1058,8 +1060,7 @@ class VoiceActivationSession:
         # 已播报「即将重启」，等待下发重启工具期间不再处理任何输入。
         if self.state == self.REBOOTING:
             return
-        # 报号、报验证码时不接收，避免提示音和中间停顿被当成新的一句话。
-        # 确认类问题（对不对、有没有补充）允许打断，否则「对」会在播报尾巴里被丢掉。
+        # 首次语音配置播报期间不接收用户输入。等播报完整结束、设备重新进入聆听后再回答。
         if self._playback_active() or getattr(self.conn, "client_is_speaking", False):
             if not self._allow_barge_in():
                 return

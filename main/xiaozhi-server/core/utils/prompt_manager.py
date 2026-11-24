@@ -11,6 +11,7 @@ from typing import Dict, Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from config.logger import setup_logging
+from core.utils.device_location import configured_default_location, usable_city
 from jinja2 import Template
 
 TAG = __name__
@@ -200,10 +201,15 @@ class PromptManager:
                 f"基站定位不可用，回退IP定位（粗略/城市级）: reason={fallback_reason}"
             )
 
+            if not client_ip:
+                return self._use_default_city("无客户端IP")
+
             # 基站定位不可用，保留原有 IP 定位链路
-            cached_location = self.cache_manager.get(self.CacheType.LOCATION, client_ip)
-            if cached_location is not None:
-                self.weather_location = str(cached_location)
+            cached_location = usable_city(
+                self.cache_manager.get(self.CacheType.LOCATION, client_ip)
+            )
+            if cached_location:
+                self.weather_location = cached_location
                 self.logger.bind(tag=TAG).info(
                     f"位置信息命中缓存: ip={client_ip}, location={cached_location}"
                 )
@@ -212,20 +218,31 @@ class PromptManager:
             # 缓存未命中，调用API获取
             from core.utils.util import get_ip_info
 
-            ip_info = get_ip_info(client_ip, self.logger)
-            ip_city = ip_info.get("city", "未知位置")
-            location = f"{ip_city}"
-            self.weather_location = location
+            ip_info = get_ip_info(client_ip, self.logger) or {}
+            if not isinstance(ip_info, dict):
+                ip_info = {}
+            ip_city = usable_city(ip_info.get("city"))
+            if not ip_city:
+                return self._use_default_city("IP未解析出城市")
+            self.weather_location = ip_city
             self.logger.bind(tag=TAG).info(
                 f"位置信息解析完成(IP定位，粗略): ip={client_ip}, city={ip_city}"
             )
 
-            # 存入缓存
-            self.cache_manager.set(self.CacheType.LOCATION, client_ip, location)
-            return location
+            # 存入缓存。默认城市不写入，避免以后把配置城市当成这个 IP 的定位结果
+            self.cache_manager.set(self.CacheType.LOCATION, client_ip, ip_city)
+            return ip_city
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"获取位置信息失败: {e}")
-            return "未知位置"
+            return self._use_default_city("定位失败")
+
+    def _use_default_city(self, reason: str) -> str:
+        location = configured_default_location(self.config)
+        self.weather_location = location
+        self.logger.bind(tag=TAG).info(
+            f"使用默认城市: location={location}, reason={reason}"
+        )
+        return location
 
     def _get_weather_info(self, conn: "ConnectionHandler", location: str) -> str:
         """获取天气信息"""
@@ -276,16 +293,15 @@ class PromptManager:
         """同步更新上下文信息"""
         try:
             local_address = ""
-            if (
-                client_ip
-                and self.base_prompt_template
-                and (
-                    "local_address" in self.base_prompt_template
-                    or "weather_info" in self.base_prompt_template
-                )
-            ):
-                # 获取位置信息（使用全局缓存）：优先基站定位，回退 IP 定位
-                local_address = self._get_location_info(conn, client_ip)
+            wants_location = self.base_prompt_template and (
+                "local_address" in self.base_prompt_template
+                or "weather_info" in self.base_prompt_template
+            )
+            if wants_location:
+                # 获取位置信息（使用全局缓存）：优先基站定位，回退 IP，再回退默认城市
+                local_address = self._get_location_info(conn, client_ip or "")
+            # 天气页面可能要几秒。城市已经确定，端到端不必再等。
+            conn.location_ready = True
 
             if (
                 self.base_prompt_template
@@ -306,10 +322,12 @@ class PromptManager:
                 else:
                     self.context_data = ""
 
-            self.logger.bind(tag=TAG).debug(f"上下文信息更新完成")
+            self.logger.bind(tag=TAG).debug("上下文信息更新完成")
 
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"更新上下文信息失败: {e}")
+        finally:
+            conn.location_ready = True
 
     def build_enhanced_prompt(
         self, user_prompt: str, device_id: str, client_ip: str = None, *args, **kwargs

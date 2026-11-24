@@ -20,6 +20,7 @@ from core.providers.e2e.events import (
 )
 from core.providers.e2e.factory import create_session
 from core.providers.e2e.tencent import ensure_chinese_instructions
+from core.utils.device_location import city_from_cell, resolve_device_city
 from core.providers.e2e.tools import (
     credentials_ready,
     normalize_provider,
@@ -86,8 +87,13 @@ class E2EBridge:
                 return
             self.starting = True
         try:
-            tools = await self._wait_tools()
-            instructions = ensure_chinese_instructions(self.conn.prompt or self.conn.config.get("prompt") or "")
+            tools, _ = await asyncio.gather(self._wait_tools(), self._wait_location())
+            city, source = resolve_device_city(self.conn)
+            self.conn.logger.bind(tag=__name__).info(f"端到端定位: city={city}, source={source}")
+            instructions = ensure_chinese_instructions(
+                self.conn.prompt or self.conn.config.get("prompt") or "",
+                location=city,
+            )
             session = create_session(
                 self.conn.config,
                 provider,
@@ -208,6 +214,19 @@ class E2EBridge:
                 await old.close()
         self.conn.ete_failed = False
         await self.ensure_started()
+
+    async def _wait_location(self):
+        """等提示词把城市定下来。基站城市已经在建连时拿到，不必等 IP。"""
+        if getattr(self.conn, "prompt_manager", None) is None:
+            return
+        if getattr(self.conn, "location_ready", False) or city_from_cell(
+            getattr(self.conn, "cell_location", None)
+        ):
+            return
+        for _ in range(50):
+            if getattr(self.conn, "location_ready", False):
+                return
+            await asyncio.sleep(0.1)
 
     async def _wait_tools(self):
         for _ in range(50):

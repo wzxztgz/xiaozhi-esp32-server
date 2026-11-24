@@ -122,6 +122,8 @@ class ConnectionHandler:
         self.client_ip = None
         # 设备在 OTA 上报基站信息后得到的粗略位置；无结果时为 None，走 IP 定位
         self.cell_location = None
+        # 提示词里的城市（基站、IP 或默认城市）已经决定。端到端开场前会等它。
+        self.location_ready = False
         self.prompt = None
         self.welcome_msg = None
         self.max_output_size = 0
@@ -723,6 +725,12 @@ class ConnectionHandler:
                 else:
                     asyncio.run_coroutine_threadsafe(
                         self._failover_missing_module("ASR"), self.loop
+                    )
+                if self.llm is None or not hasattr(self.llm, "response_no_stream"):
+                    # 未绑定设备不走智能体模型初始化，只带着进程级 LLM。
+                    # 它建不起来时要在开场前就去候选池里找，不能等用户说话才发现没有模型。
+                    asyncio.run_coroutine_threadsafe(
+                        self._failover_missing_module("LLM"), self.loop
                     )
                 self.bind_completed_event.set()
                 asyncio.run_coroutine_threadsafe(

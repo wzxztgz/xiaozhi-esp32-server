@@ -281,6 +281,118 @@ def test_admin_fixed_provider_config_is_retried():
     assert conn._failover_state["LLM"]["active"] == "SimpleHttpLLM"
 
 
+def test_exhausted_round_uses_llm_added_while_candidate_cache_is_warm():
+    """全部模型都失败后，管理员才配上新 LLM。旧候选缓存不能把新模型挡住。"""
+    import time
+
+    import config.config_loader as cl
+    import config.manage_api_client as mac
+
+    config = {
+        "LLM": {"LLM_DeepSeekLLM": {"type": "openai", "api_key": "dead"}},
+        "selected_module": {"LLM": "LLM_DeepSeekLLM"},
+    }
+    conn = _FakeConn(config, _FakeLLM(RuntimeError("500")), read_from_api=True)
+    primary = {"LLM": {"LLM_DeepSeekLLM": {"type": "openai", "api_key": "dead"}}}
+    providers = {"LLM_DeepSeekLLM": {"type": "openai", "api_key": "dead"}}
+
+    async def fetch(model_type):
+        assert model_type == "LLM"
+        return {"modelType": model_type, "providers": dict(providers)}
+
+    async def rebuild(_conn, _module, name):
+        return _FakeLLM(RuntimeError(f"{name} 挂了"))
+
+    pf._candidate_cache.clear()
+    with mock.patch.object(pf, "rebuild_provider", rebuild), mock.patch.object(
+        cl, "get_private_config_from_api", _rescue_async(lambda: primary)
+    ), mock.patch.object(mac, "get_model_candidates", fetch):
+        assert asyncio.run(_ask_llm_json(conn, "sys", "用户", "提取昵称")) is None
+
+    cached = pf._candidate_cache.get("LLM")
+    assert cached is not None
+    pf._candidate_cache["LLM"] = (time.monotonic() + 3600, cached[1])
+    providers["LLM_Rescue"] = {"type": "openai", "api_key": "live"}
+    tried = []
+
+    async def rebuild2(_conn, _module, name):
+        tried.append(name)
+        if name == "LLM_Rescue":
+            return _FakeLLM('{"intent":"answer"}')
+        return _FakeLLM(RuntimeError(f"{name} 仍挂"))
+
+    with mock.patch.object(pf, "rebuild_provider", rebuild2), mock.patch.object(
+        cl, "get_private_config_from_api", _rescue_async(lambda: primary)
+    ), mock.patch.object(mac, "get_model_candidates", fetch):
+        data = asyncio.run(_ask_llm_json(conn, "sys", "用户", "提取昵称"))
+
+    assert data == {"intent": "answer"}
+    assert tried[0] == "LLM_Rescue"
+    assert conn._failover_state["LLM"]["active"] == "LLM_Rescue"
+
+
+def test_fixing_the_only_llm_is_rebuilt_after_total_failure():
+    """一个都不可用时，把当前 LLM 的密钥改好，下一次要按新配置重建，而不是跳过它。"""
+    import config.config_loader as cl
+    import config.manage_api_client as mac
+
+    config = {
+        "LLM": {"LLM_DeepSeekLLM": {"type": "openai", "api_key": "dead"}},
+        "selected_module": {"LLM": "LLM_DeepSeekLLM"},
+    }
+    conn = _FakeConn(config, _FakeLLM(RuntimeError("500")), read_from_api=True)
+    current = {"api_key": "dead"}
+
+    async def fetch(model_type):
+        return {
+            "modelType": model_type,
+            "providers": {"LLM_DeepSeekLLM": {"type": "openai", "api_key": current["api_key"]}},
+        }
+
+    async def primary(*_args, **_kwargs):
+        return {"LLM": {"LLM_DeepSeekLLM": {"type": "openai", "api_key": current["api_key"]}}}
+
+    async def rebuild(_conn, _module, name):
+        return _FakeLLM(RuntimeError(f"{name} 挂了"))
+
+    pf._candidate_cache.clear()
+    with mock.patch.object(pf, "rebuild_provider", rebuild), mock.patch.object(
+        cl, "get_private_config_from_api", primary
+    ), mock.patch.object(mac, "get_model_candidates", fetch):
+        assert asyncio.run(_ask_llm_json(conn, "sys", "用户", "提取昵称")) is None
+
+    current["api_key"] = "live"
+    seen = {}
+
+    async def rebuild2(conn_, _module, name):
+        seen["name"] = name
+        seen["api_key"] = conn_.config["LLM"][name]["api_key"]
+        return _FakeLLM('{"intent":"answer"}')
+
+    with mock.patch.object(pf, "rebuild_provider", rebuild2), mock.patch.object(
+        cl, "get_private_config_from_api", primary
+    ), mock.patch.object(mac, "get_model_candidates", fetch):
+        data = asyncio.run(_ask_llm_json(conn, "sys", "用户", "提取昵称"))
+
+    assert data == {"intent": "answer"}
+    assert seen == {"name": "LLM_DeepSeekLLM", "api_key": "live"}
+
+
+def test_missing_llm_instance_still_failovers():
+    """语音激活还没有对话模型实例时，不能直接放弃，要去候选里建一个。"""
+    conn = _FakeConn(_llm_config(), None)
+
+    async def rebuild(_conn, _module, name):
+        assert name == "DeepSeekLLM"
+        return _FakeLLM('{"intent":"answer"}')
+
+    with mock.patch.object(pf, "rebuild_provider", rebuild):
+        data = asyncio.run(_ask_llm_json(conn, "sys", "用户", "提取昵称"))
+
+    assert data == {"intent": "answer"}
+    assert conn._failover_state["LLM"]["active"] == "DeepSeekLLM"
+
+
 def test_asr_failure_swaps_to_non_stream_provider():
     config = {
         "ASR": {

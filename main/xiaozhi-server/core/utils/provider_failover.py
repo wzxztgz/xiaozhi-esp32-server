@@ -5,7 +5,8 @@
 占位的直接跳过；剩下的按优先级逐个做带超时的连接验证，连不上就试下一个，
 直到找到能用的为止。候选池来自三处：连接时快照、智能体/服务器配置、
 以及管理端「同类型全部启用中的模型配置」——管理员在控制台新增或改用
-某个 provider 后，下一次失败即可被选中。
+某个 provider 后，下一次失败会优先试这个新配置。上一轮已经全部失败时
+会绕过候选缓存，避免语音激活刚配上的模型被 20 秒内的旧列表挡住。
 
 三个 provider 都是连接级实例（conn.asr / conn.tts / conn.llm），可在
 运行时热替换，无需重连设备：
@@ -422,49 +423,75 @@ _candidate_cache = {}  # module_type -> (expire_at, providers)
 _REFRESH_TIMEOUT = 5.0
 
 
-async def _fetch_model_candidates(conn, module_type):
+async def _fetch_model_candidates(conn, module_type, force=False):
     """从管理端拉同类型所有启用中的模型配置，作为候选池。
 
     管理端 /config/agent-models 只返回智能体选中的那一个 provider，
     单靠它永远只有一个候选；候选池必须来自模型配置列表。
+    上一轮已经全部失败时必须绕过缓存：管理员往往在这次失败之后才把新
+    模型配上，20 秒内的旧列表会让新模型一直看不见。
     """
     now = time.monotonic()
     cached = _candidate_cache.get(module_type)
-    if cached is not None and cached[0] > now:
-        return cached[1]
+    if not force and cached is not None and cached[0] > now:
+        return cached[1], True
     try:
         from config.manage_api_client import get_model_candidates
 
         data = await get_model_candidates(module_type)
     except Exception as exc:
         _log(conn, "debug", f"获取{module_type}候选模型失败: {exc}")
-        return {}
+        return {}, False
     providers = data.get("providers") if isinstance(data, dict) else None
     providers = providers if isinstance(providers, dict) else {}
     if providers:
         _candidate_cache[module_type] = (now + _CANDIDATE_TTL, providers)
-    return providers
+    return providers, False
 
 
-async def refresh_module_providers(conn, module_type):
+def _provider_hashes(block):
+    hashes = {}
+    if not isinstance(block, dict):
+        return hashes
+    for name, conf in block.items():
+        if isinstance(conf, dict) and conf:
+            hashes[name] = provider_conf_hash(conf)
+    return hashes
+
+
+def _merge_provider_conf(current, incoming):
+    """后来的配置覆盖同名字段，保留当前配置里多出来的字段（如 TTS 音色）。"""
+    if not isinstance(incoming, dict) or not incoming:
+        return current
+    if not isinstance(current, dict) or not current:
+        return dict(incoming)
+    merged = dict(current)
+    merged.update(incoming)
+    return merged
+
+
+async def refresh_module_providers(conn, module_type, force=False):
     """实时重读该模块的 provider 配置（管理员救场入口）。
 
     合并三路来源，后写覆盖先写，但都不删除已有条目：
     1. conn.config 里已有的 provider（连接建立时的快照、上一轮切换结果）；
     2. 智能体/服务器配置里的主用 provider（管理员刚改过的配置）；
-    3. 管理端同类型全部启用中的模型配置（新增的备用 provider 立即成为候选）。
+    3. 管理端同类型全部启用中的模型配置。新增的直接成为候选；
+       已有同名配置用最新字段覆盖，密钥改过就能重新建实例。
 
+    返回这一轮配置发生了变化的 provider 名（新增或字段变化）。
     任一路失败都保持已有内容（旧配置仍可作为候选）。本地 config.yaml 模式
     没有实时来源，维持连接时的快照。
     """
     if not getattr(conn, "read_config_from_api", False):
-        return
+        return []
     if not isinstance(getattr(conn, "config", None), dict):
-        return
+        return []
 
     cfg = conn.config
     block = cfg.get(module_type)
     merged = dict(block) if isinstance(block, dict) else {}
+    before = _provider_hashes(merged)
 
     primary = None
     try:
@@ -474,26 +501,37 @@ async def refresh_module_providers(conn, module_type):
     except Exception as exc:
         _log(conn, "debug", f"刷新{module_type}主用配置超时或失败: {exc}")
     if isinstance(primary, dict) and primary:
-        merged.update(primary)
+        for name, conf in primary.items():
+            if isinstance(conf, dict) and conf:
+                merged[name] = _merge_provider_conf(merged.get(name), conf)
 
+    from_cache = False
     try:
-        candidates = await asyncio.wait_for(
-            _fetch_model_candidates(conn, module_type), timeout=_REFRESH_TIMEOUT
+        candidates, from_cache = await asyncio.wait_for(
+            _fetch_model_candidates(conn, module_type, force=force),
+            timeout=_REFRESH_TIMEOUT,
         )
     except Exception:
         candidates = {}
-    added = [name for name in candidates if name not in merged]
-    for name in added:
-        merged[name] = candidates[name]
+    for name, conf in candidates.items():
+        # 缓存里的旧配置不能把主配置刚刷新的密钥盖回去。
+        # 缓存未命中或本轮强制重拉时，模型列表才是最新事实，同名配置要更新。
+        if from_cache and name in before:
+            continue
+        if isinstance(conf, dict) and conf:
+            merged[name] = _merge_provider_conf(merged.get(name), conf)
 
     if not merged:
-        return
+        return []
     cfg[module_type] = merged
+    after = _provider_hashes(merged)
+    changed = [name for name, digest in after.items() if before.get(name) != digest]
     _log(
         conn, "info",
         f"{module_type} 候选provider已刷新: 共{len(merged)}个"
-        f"（新增{len(added)}个），当前={active_provider_name(conn, module_type)}",
+        f"（变化{len(changed)}个），当前={active_provider_name(conn, module_type)}",
     )
+    return changed
 
 
 async def _fetch_primary_block(conn, module_type):
@@ -553,11 +591,22 @@ async def rebuild_provider(conn, module_type, provider_name):
     return None
 
 
-def _ranked_candidates(conn, module_type, block, active, state=None):
+def _instance_missing(conn, module_type):
+    """选中的 provider 还没有可用实例。语音激活没初始化成功时 LLM 就是这种情况。"""
+    if module_type == "LLM":
+        llm = getattr(conn, "llm", None)
+        return llm is None or not hasattr(llm, "response_no_stream")
+    attr = module_type.lower()
+    return getattr(conn, attr, None) is None
+
+
+def _ranked_candidates(conn, module_type, block, active, state=None, fresh=None):
     """全局扫描：只留下配置齐全的 provider，按优先级排序。
 
-    排序：failover_priority 显式指定 > 云端地址 > 本机地址，同分按配置顺序。
-    跳过：当前 active、必填字段缺失/空密钥/模板占位的 provider。
+    排序：本轮新增或改过配置的 > failover_priority 显式指定 > 云端地址 >
+    本机地址，同分按配置顺序。跳过：当前 active、必填字段缺失/空密钥/
+    模板占位的 provider。管理员刚救场的那个不能排到一串已经失败的后面，
+    否则语音激活会先把每个死掉的模型等满超时。
     不做失败黑名单、不做 TTL、默认不限制数量——每个留下的候选都会在
     切换流程里做一次带超时的连接验证，连不上就试下一个。
     """
@@ -568,18 +617,24 @@ def _ranked_candidates(conn, module_type, block, active, state=None):
     unordered = len(prio_index) + len(block) + 1
 
     tried = (state or {}).get("tried") or set()
+    fresh_set = set(fresh or ())
     unconfigured = []
     scored = []
     for order, (name, conf) in enumerate(block.items()):
         if not isinstance(conf, dict) or not conf:
             continue
-        if name == active or name in tried:
+        if name == active or (name in tried and name not in fresh_set):
             continue  # 当前实例、本轮已经试过且连不上的，直接跳过
         if not provider_is_configured(conf):
             missing = _missing_required_keys(conf)
             unconfigured.append(f"{name}({','.join(missing) or '缺密钥'})")
             continue
-        score = (prio_index.get(name, unordered), 1 if _is_local_endpoint(conf) else 0, order)
+        score = (
+            0 if name in fresh_set else 1,
+            prio_index.get(name, unordered),
+            1 if _is_local_endpoint(conf) else 0,
+            order,
+        )
         scored.append((score, name))
     if unconfigured:
         _log(
@@ -900,16 +955,30 @@ async def _swap_locked(conn, module_type, expect_active):
         )
         return current
 
-    await refresh_module_providers(conn, module_type)
+    # 上一轮已经一个都没连上，或者根本还没有实例：不能再吃 20 秒前的候选缓存。
+    # 语音激活阶段设备未绑定，服务器配置又写死了原来的 LLM，新模型只会出现在
+    # 这份候选列表里。
+    force = bool(state.pop("exhausted", False)) or _instance_missing(conn, module_type)
+    fresh = await refresh_module_providers(conn, module_type, force=force)
     cfg = conn_config(conn)
     block = cfg.get(module_type) or {}
     active = active_provider_name(conn, module_type)
     state["active"] = active
+    fresh_set = set(fresh or ())
+    tried = state.get("tried")
+    if fresh_set and isinstance(tried, set):
+        tried.difference_update(fresh_set)
+    # 还没有实例时，选中的名字只是配置，不是一个已经失败的活实例，要允许重建。
+    rank_active = None if (_instance_missing(conn, module_type) or active in fresh_set) else active
 
-    candidates = _ranked_candidates(conn, module_type, block, active, state)
+    candidates = _ranked_candidates(
+        conn, module_type, block, rank_active, state, fresh=fresh_set
+    )
     if not candidates:
-        # 一轮走完：清空游标，下一次新的故障重新全局扫描
+        # 一轮走完：清空游标，并记住「已经耗尽」。下一次失败强制重拉候选，
+        # 这样管理员随后配上的新模型不会被这次的缓存挡住。
         state["tried"] = set()
+        state["exhausted"] = True
         _log(
             conn, "warning",
             f"{module_type} 没有可再试的备用provider（当前={active}，"
@@ -919,7 +988,10 @@ async def _swap_locked(conn, module_type, expect_active):
 
     tried = state.setdefault("tried", set())
     if module_type == "TTS":
-        return await _swap_tts_candidates(conn, state, candidates, tried)
+        swapped = await _swap_tts_candidates(conn, state, candidates, tried)
+        if not swapped:
+            state["exhausted"] = True
+        return swapped
 
     for name in candidates:
         # 无论实例化/建连成功与否，本轮都算「试过」，避免下一轮又回头试它
@@ -972,6 +1044,7 @@ async def _swap_locked(conn, module_type, expect_active):
         return name
 
     state["tried"] = set()
+    state["exhausted"] = True
     _log(conn, "warning", f"{module_type} 已配置候选全部连不上: {candidates}")
     return None
 

@@ -580,8 +580,15 @@ async def _ask_llm_json(conn, system_prompt, user_text, label):
     while True:
         llm = getattr(conn, "llm", None)
         if llm is None or not hasattr(llm, "response_no_stream"):
-            _log_guide(conn, "warning", f"{label}时没有可用的对话模型")
-            return None
+            # 语音激活可能还没有对话模型（初始化失败，或选中的那个根本建不起来）。
+            # 这里直接返回的话，管理员随后配上的新模型永远不会被拉进来。
+            _log_guide(conn, "warning", f"{label}时没有可用的对话模型，尝试加载备用provider")
+            if not await _swap_to_fallback(conn, "LLM"):
+                return None
+            llm = getattr(conn, "llm", None)
+            if llm is None or not hasattr(llm, "response_no_stream"):
+                return None
+            continue
         try:
             reply = await asyncio.wait_for(
                 asyncio.to_thread(llm.response_no_stream, system_prompt, user_text),

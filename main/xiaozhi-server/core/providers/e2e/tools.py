@@ -100,6 +100,24 @@ _WEB_SEARCH_RESTRAINT = (
 )
 
 
+_WEATHER_LOCAL = "用户没指定城市时也要调用本工具，location 留空，服务端会用设备定位或默认城市。"
+
+
+def _prepare_tool_description(name: str, description: str) -> str:
+    description = _restrain_web_search(name, description or "")
+    if name != "get_weather":
+        return description
+    kept = []
+    for part in re.split(r"(?<=[。！])", description):
+        if "不要调用" in part:
+            continue
+        kept.append(part)
+    text = "".join(kept).strip()
+    if "留空" not in text:
+        text = (text.rstrip("。") + "。" if text else "") + _WEATHER_LOCAL
+    return text
+
+
 def split_tools(functions) -> tuple:
     """返回 (扁平工具, OpenAI 嵌套工具)。不包含 direct_answer。"""
     flat = []
@@ -112,7 +130,7 @@ def split_tools(functions) -> tuple:
         if not name or name == "direct_answer":
             continue
         parameters = function.get("parameters") or {"type": "object", "properties": {}}
-        description = _restrain_web_search(name, function.get("description") or "")
+        description = _prepare_tool_description(name, function.get("description") or "")
         flat.append(
             {
                 "type": "function",

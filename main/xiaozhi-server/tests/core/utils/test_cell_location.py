@@ -266,6 +266,84 @@ def test_explicit_location_does_not_fallback_to_cell_city(monkeypatch):
     assert "火星" in result.result
 
 
+def test_missing_ip_and_cell_uses_configured_default(prompt_manager):
+    prompt_manager.config = {"plugins": {"get_weather": {"default_location": "杭州"}}}
+
+    assert prompt_manager._get_location_info(_conn(None), "") == "杭州"
+    assert prompt_manager.weather_location == "杭州"
+    prompt_manager.cache_manager.get.assert_not_called()
+    prompt_manager.cache_manager.set.assert_not_called()
+
+
+def test_unusable_ip_city_uses_default_without_caching(monkeypatch, prompt_manager):
+    import core.utils.util as util
+
+    monkeypatch.setattr(util, "get_ip_info", lambda ip, logger: {"city": ""})
+    prompt_manager.config = {"plugins": {"get_weather": {"default_location": "杭州"}}}
+    prompt_manager.cache_manager.get.return_value = None
+
+    assert prompt_manager._get_location_info(_conn(None), "1.2.3.4") == "杭州"
+    assert prompt_manager.weather_location == "杭州"
+    prompt_manager.cache_manager.set.assert_not_called()
+
+
+def test_blank_default_location_falls_back_to_shanghai(prompt_manager):
+    prompt_manager.config = {"plugins": {"get_weather": {"default_location": "  "}}}
+
+    assert prompt_manager._get_location_info(_conn(None), "") == "上海"
+
+
+def test_location_ready_is_set_before_weather_fetch(prompt_manager):
+    prompt_manager.config = {"plugins": {"get_weather": {"default_location": "杭州"}}}
+    prompt_manager.base_prompt_template = "{{local_address}}|{{weather_info}}"
+    prompt_manager.context_data = ""
+    seen = {}
+
+    def fake_weather(conn, location):
+        seen["ready"] = conn.location_ready
+        seen["location"] = location
+        return "晴"
+
+    prompt_manager._get_weather_info = fake_weather
+    conn = SimpleNamespace(cell_location=None, location_ready=False, device_id=None)
+
+    prompt_manager.update_context_info(conn, "")
+
+    assert seen == {"ready": True, "location": "杭州"}
+    assert conn.location_ready is True
+
+
+def test_resolve_device_city_uses_ready_result_or_default():
+    from core.utils.device_location import resolve_device_city
+
+    ready = SimpleNamespace(
+        location_ready=True,
+        prompt_manager=SimpleNamespace(weather_location="杭州市"),
+        cell_location={"city": "北京市"},
+        client_ip=None,
+        config={"plugins": {"get_weather": {"default_location": "上海"}}},
+    )
+    assert resolve_device_city(ready) == ("杭州市", "resolved")
+
+    cell = SimpleNamespace(
+        location_ready=False,
+        prompt_manager=None,
+        cell_location={"city": "上海市"},
+        client_ip=None,
+        config={},
+    )
+    assert resolve_device_city(cell) == ("上海市", "cell")
+
+    fallback = SimpleNamespace(
+        location_ready=False,
+        prompt_manager=SimpleNamespace(weather_location=""),
+        cell_location=None,
+        client_ip=None,
+        config={"plugins": {"get_weather": {"default_location": "杭州"}}},
+    )
+    assert resolve_device_city(fallback) == ("杭州", "default")
+
+
 def test_weather_falls_back_to_ip_when_no_cell_location(monkeypatch):
     from plugins_func.functions.get_weather import get_weather
 
@@ -285,3 +363,35 @@ def test_weather_falls_back_to_ip_when_no_cell_location(monkeypatch):
 
     assert result.result == "已缓存天气"
     assert "广州市" in seen["key"]
+
+
+def test_weather_placeholder_location_uses_default_city(monkeypatch):
+    import importlib
+
+    weather_module = importlib.import_module("plugins_func.functions.get_weather")
+    calls = []
+
+    async def fake_fetch(location, api_key, api_host):
+        calls.append(location)
+        return None
+
+    monkeypatch.setattr(cache_manager, "get", lambda cache_type, key: None)
+    monkeypatch.setattr(weather_module, "fetch_city_info", fake_fetch)
+    conn = SimpleNamespace(
+        config={
+            "plugins": {
+                "get_weather": {
+                    "default_location": "杭州",
+                    "api_host": "h",
+                    "api_key": "k",
+                }
+            }
+        },
+        client_ip=None,
+        cell_location=None,
+    )
+
+    result = asyncio.run(weather_module.get_weather(conn, location="这里"))
+
+    assert calls == ["杭州"]
+    assert "杭州" in result.result

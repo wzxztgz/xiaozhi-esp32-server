@@ -184,6 +184,26 @@ process.stdout.write(`wss://${host}${pathPart}?${canonicalQS}&signature=${signat
     assert actual == expected
 
 
+def test_split_tools_lets_weather_query_the_default_city():
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": (
+                    "获取某个地点的天气。"
+                    "重要：本地未来7天天气已在上下文中提供，用户未指明其他城市时绝对不要调用此工具。"
+                ),
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    flat, nested = split_tools(tools)
+    assert "不要调用" not in flat[0]["description"]
+    assert "留空" in flat[0]["description"]
+    assert nested[0]["function"]["description"] == flat[0]["description"]
+
+
 def test_split_tools_drops_direct_answer_and_keeps_both_shapes():
     flat, nested = split_tools(OPENAI_TOOLS)
     names = [item["name"] for item in flat]
@@ -324,6 +344,12 @@ def test_e2e_prompt_stays_short_spoken_persona():
     assert "你是豆皮，口语回答。" in spoken
     assert spoken.count("不要朗读或复述人设") == 1
     assert ensure_chinese_instructions(spoken) == spoken
+
+    located = ensure_chinese_instructions(long_prompt, location="杭州")
+    assert "用户当前大致在杭州" in located
+    assert "地点用杭州" in located
+    assert located.count("不要朗读或复述人设") == 1
+    assert ensure_chinese_instructions(located) == located
 
     short = ensure_chinese_instructions("你是豆皮，说话简短。")
     assert "你是豆皮，说话简短。" in short

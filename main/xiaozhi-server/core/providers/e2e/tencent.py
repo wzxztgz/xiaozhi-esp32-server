@@ -90,9 +90,36 @@ _SPEECH_SUFFIXES = (
 )
 
 
-def ensure_chinese_instructions(instructions: str) -> str:
-    """端到端只带短口语人设。完整提示词仍留给三段式。"""
-    text = _strip_speech_suffixes(instructions or "")
+_LOCATION_PREFIX = "\n用户当前大致在"
+
+
+def location_clause(city: str) -> str:
+    """加在截短之后，避免默认城市被 480 字的人设截掉。"""
+    name = str(city or "").strip()
+    if not name:
+        return ""
+    return (
+        f"{_LOCATION_PREFIX}{name}，这是粗略定位，仅供参考。不要主动报位置。"
+        f"用户问在哪里、本地，或没说城市时，用{name}。"
+        f"问天气时调用天气工具，地点用{name}。"
+    )
+
+
+def _split_location_clause(text: str) -> tuple:
+    index = text.rfind(_LOCATION_PREFIX)
+    if index < 0:
+        return text, ""
+    return text[:index].rstrip(), text[index:]
+
+
+def ensure_chinese_instructions(instructions: str, location: str = "") -> str:
+    """端到端只带短口语人设。完整提示词仍留给三段式。
+
+    location 在截短和固定后缀之后追加。再调用一次时保留这句，避免会话
+    启动时第二次整理把城市裁掉。
+    """
+    body, existing_location = _split_location_clause(instructions or "")
+    text = _strip_speech_suffixes(body)
     text = _shorten_spoken_prompt(text)
     if not any(token in text for token in ("中文", "简体", "Chinese")):
         text += _SPEECH_SUFFIXES[0]
@@ -104,6 +131,9 @@ def ensure_chinese_instructions(instructions: str) -> str:
         text += _SPEECH_SUFFIXES[3]
     if not text.endswith(_SPEECH_SUFFIXES[4]):
         text += _SPEECH_SUFFIXES[4]
+    clause = location_clause(location) if str(location or "").strip() else existing_location
+    if clause:
+        text += clause if clause.startswith("\n") else "\n" + clause
     return text
 
 

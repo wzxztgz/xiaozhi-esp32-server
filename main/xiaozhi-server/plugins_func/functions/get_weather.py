@@ -2,6 +2,11 @@ import httpx
 from bs4 import BeautifulSoup
 from config.logger import setup_logging
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
+from core.utils.device_location import (
+    configured_default_location,
+    is_unspecified_location,
+    usable_city,
+)
 from core.utils.util import get_ip_info
 from typing import TYPE_CHECKING
 
@@ -168,17 +173,16 @@ async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str
     weather_config = conn.config.get("plugins", {}).get("get_weather", {})
     api_host = weather_config.get("api_host", "km67cdhc9g.re.qweatherapi.com")
     api_key = weather_config.get("api_key", "e8c3b5eb33e54c698e7a05012948f7ce")
-    default_location = weather_config.get("default_location", "上海")
+    default_location = configured_default_location(getattr(conn, "config", None))
     client_ip = conn.client_ip
     requested_location = location
     location_source = "调用方传入"
+    # 「这里 / 本地 / 默认」不是城市名。端到端没拿到城市时经常这样传。
+    if is_unspecified_location(location):
+        location = None
 
     cell_location = getattr(conn, "cell_location", None)
-    cell_city = (
-        str(cell_location["city"]).strip()
-        if isinstance(cell_location, dict) and cell_location.get("city")
-        else ""
-    )
+    cell_city = usable_city(cell_location.get("city")) if isinstance(cell_location, dict) else ""
 
     # 优先使用用户提供的location参数
     if not location:
@@ -191,14 +195,14 @@ async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str
             # 先从缓存获取IP对应的城市信息
             cached_ip_info = cache_manager.get(CacheType.IP_INFO, client_ip)
             if cached_ip_info:
-                location = cached_ip_info.get("city")
+                location = usable_city(cached_ip_info.get("city") if isinstance(cached_ip_info, dict) else None)
                 location_source = "IP缓存"
             else:
                 # 缓存未命中，调用API获取
                 ip_info = get_ip_info(client_ip, logger)
                 if ip_info:
                     cache_manager.set(CacheType.IP_INFO, client_ip, ip_info)
-                    location = ip_info.get("city")
+                    location = usable_city(ip_info.get("city") if isinstance(ip_info, dict) else None)
                     location_source = "IP解析"
 
             if not location:

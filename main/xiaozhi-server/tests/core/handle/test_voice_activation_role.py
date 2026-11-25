@@ -16,6 +16,7 @@ from core.handle.voice_activation import (
     persona_menu,
     resolve_auth_reply,
     resolve_persona,
+    match_skill_command,
     resolve_skill_retry,
     resolve_skills_request,
     resolve_supplement_confirm,
@@ -612,6 +613,28 @@ def test_skill_command_ignores_negation_and_questions():
     unrelated = _FakeConn('{"intent":"none"}')
     assert asyncio.run(resolve_skills_request(unrelated, "今天天气不错")) is None
     assert unrelated.calls
+
+
+def test_finished_chat_matches_skill_keywords_without_llm():
+    refused = _FakeConn('{"intent":"none"}')
+    assert match_skill_command(refused, "不要绑定技能") is None
+    assert match_skill_command(refused, "绑定技能是什么意思") is None
+    assert match_skill_command(refused, "能不绑定吗") is None
+    assert match_skill_command(refused, "先别开通") is None
+    assert not refused.calls
+
+    bare = _FakeConn('{"intent":"bind"}')
+    assert match_skill_command(bare, "绑定技能。") == ("bind", [])
+    assert match_skill_command(bare, "帮我绑定一下技能") == ("bind", [])
+    assert match_skill_command(bare, "重新绑定技能") == ("rebind", [])
+    assert match_skill_command(bare, "重新绑定瑞幸") == ("rebind", ["luckin"])
+    assert not bare.calls
+
+    named = _FakeConn('{"intent":"none"}')
+    assert match_skill_command(named, "绑定瑞幸和特斯拉") == ("bind", ["luckin"])
+    assert match_skill_command(named, "绑定特斯拉") == ("blocked", [])
+    assert match_skill_command(named, "今天天气不错") is None
+    assert not named.calls
 
 
 def test_retry_negation_does_not_retry():

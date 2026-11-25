@@ -117,16 +117,20 @@ async def startToChat(conn: "ConnectionHandler", text):
         return
 
     from core.handle.voice_activation import (
+        match_skill_command,
         resolve_skills_request,
         say_blocked_skill,
         start_skills_onboarding,
     )
 
     onboarding = getattr(conn, "voice_onboarding", None)
-    # 昵称和角色设定进行中不抢「绑定技能」。其余时候整句口令直接进入，带否定或反问的先问模型。
+    # 昵称和角色设定进行中不抢口令。首次绑定仍问模型。
+    # 绑定完成、进入正常聊天后，只认「绑定技能 / 重新绑定」关键字，不再做意图判断。
     skill_request = None
-    if onboarding not in ("nickname", "role"):
+    if onboarding in ("skills", "skills_quiet"):
         skill_request = await resolve_skills_request(conn, actual_text)
+    elif onboarding not in ("nickname", "role"):
+        skill_request = match_skill_command(conn, actual_text)
 
     # 唤醒后的静默重试还没挂上会话时，用户已经说了绑定技能，不能把这句话丢掉。
     if onboarding in ("skills", "skills_quiet") and skill_request:

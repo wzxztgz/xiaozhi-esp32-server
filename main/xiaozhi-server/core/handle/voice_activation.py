@@ -249,6 +249,31 @@ _SKILL_REQUEST_PROMPT = (
     "none：提问、否定、闲聊或反问。例如「不要绑定技能」「绑定技能是什么意思」「能不绑定吗」「先别开通」。\n"
     "出现「绑定技能」「重新绑定」不等于要执行。"
 )
+# 绑定完成后的日常对话不再问模型。特斯拉即使暂时不能开通也要能认出来。
+_AUTH_SERVICE_ALIASES = (
+    ("luckin", ("瑞幸咖啡", "瑞幸")),
+    ("didi", ("滴滴出行", "滴滴")),
+    ("tesla", ("特斯拉",)),
+)
+_REBIND_COMMAND = re.compile(r"重新绑定|重新开通|再绑一次|再绑定一次|重绑")
+_BIND_COMMAND = re.compile(r"绑定(?:一下|下|个)?技能|技能绑定")
+_NAMED_BIND_COMMAND = re.compile(r"绑定")
+_SKILL_NEGATION = re.compile(
+    r"(?:不要|别|先别|不用|不想|先不|暂不|取消|能不|可不|并不|没有|勿)"
+    r"(?:重新|再)?"
+    r"(?:绑定|开通)"
+)
+_SKILL_QUESTION_MARKERS = (
+    "什么意思",
+    "是什么",
+    "为什么",
+    "为何",
+    "怎么",
+    "如何",
+    "是不是",
+    "能不能",
+    "吗",
+)
 _RETRY_PROMPT = (
     "技能绑定失败了。用户可以现在重试，也可以稍后再说。"
     "只输出一个 JSON 对象，不要解释，不要使用 markdown。"
@@ -381,7 +406,7 @@ async def confirm_intent(conn, text, subject):
 
 
 async def resolve_skills_request(conn, text):
-    """每句话都问模型是不是在要求绑定。问不出来就不绑定。"""
+    """首次绑定仍问模型。问不出来就不绑定。"""
     raw = unwrap_user_text(text).strip()
     if not compact_text(raw):
         return None
@@ -397,6 +422,26 @@ async def resolve_skills_request(conn, text):
     return None
 
 
+def match_skill_command(conn, text):
+    """绑定完成后的日常对话只认关键字，避免每句话都做一次意图判断。"""
+    raw = unwrap_user_text(text).strip()
+    compact = compact_text(raw)
+    if not compact:
+        return None
+    requested = _mentioned_auth_services(compact)
+    intent = _skill_command_intent(compact, requested)
+    if intent is None:
+        return None
+    if _skill_command_rejected(compact):
+        _log_guide(conn, "info", f"技能指令: {raw} -> 关键字忽略")
+        return None
+    services = _named_auth_services({"services": requested})
+    _log_guide(conn, "info", f"技能指令: {raw} -> {intent} {services}")
+    if requested and not services:
+        return "blocked", []
+    return intent, services
+
+
 def _skill_request_prompt():
     pairs = VoiceActivationSession.DIRECT_AUTH
     allowed = "、".join(service for service, _ in pairs)
@@ -409,6 +454,37 @@ def _skill_request_prompt():
         + f"当前可点名的只有 {allowed}。{mapping}。\n"
         + blocked
     )
+
+
+def _mentioned_auth_services(compact):
+    hits = []
+    for service, labels in _AUTH_SERVICE_ALIASES:
+        for label in labels:
+            index = compact.find(label)
+            if index >= 0:
+                hits.append((index, service))
+                break
+    services = []
+    for _, service in sorted(hits):
+        if service not in services:
+            services.append(service)
+    return services
+
+
+def _skill_command_intent(compact, services):
+    if _REBIND_COMMAND.search(compact):
+        return "rebind"
+    if _BIND_COMMAND.search(compact):
+        return "bind"
+    if services and _NAMED_BIND_COMMAND.search(compact):
+        return "bind"
+    return None
+
+
+def _skill_command_rejected(compact):
+    if _SKILL_NEGATION.search(compact):
+        return True
+    return any(marker in compact for marker in _SKILL_QUESTION_MARKERS)
 
 
 def _requested_auth_services(data):

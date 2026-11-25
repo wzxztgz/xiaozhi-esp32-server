@@ -455,9 +455,15 @@ public class VoiceActivationService {
         try {
             JsonNode result = callPortalJson(portal.baseUrl, portal.bindToken, null,
                     HttpMethod.POST, "/api/device/unbind", body);
-            // 空的 200 不能当成解绑成功。必须看到 portal 删掉的那台设备。
-            if (!result.path("ok").asBoolean(false) || StringUtils.isBlank(textOrNull(result, "device_id"))) {
+            boolean alreadyGone = result.path("already_gone").asBoolean(false);
+            // 设备还在时必须带回被删掉的 device_id。已经不在则 already_gone，继续解本地设备。
+            if (!alreadyGone
+                    && (!result.path("ok").asBoolean(false)
+                            || StringUtils.isBlank(textOrNull(result, "device_id")))) {
                 throw new RenException("解绑失败");
+            }
+            if (alreadyGone) {
+                log.info("portal device already gone, continue unbind: mac={}", mac);
             }
         } catch (RuntimeException e) {
             if (statusChanged) {

@@ -654,6 +654,9 @@ def test_unbind_keyword_asks_before_deleting():
     session = VoiceActivationSession(conn, stage="skills")
     session.state = session.RETRY_SKILLS
     conn.voice_activation_handler = session
+    codes = iter(["1608", "9527", "3341"])
+    original_code = voice_activation._new_unbind_code
+    voice_activation._new_unbind_code = lambda: next(codes)
 
     async def _post(path, payload):
         posts.append((path, payload))
@@ -671,22 +674,33 @@ def test_unbind_keyword_asks_before_deleting():
     session._say = _say
     session._send_recognized_text = _send
     session._reboot_device = _reboot
-    asyncio.run(session.handle_text("帮我解绑"))
-    assert posts == []
-    assert rebooted == []
-    assert session.state == session.CONFIRM_UNBIND
-    assert said == ["解绑会删除技能绑定，设备也会重启。确认的话请说确认。"]
+    try:
+        asyncio.run(session.handle_text("帮我解绑"))
+        assert posts == []
+        assert rebooted == []
+        assert session.state == session.CONFIRM_UNBIND
+        assert said == ["解绑会删除技能绑定，设备也会重启。请复述验证码：1，6，0，8。"]
 
-    asyncio.run(session.handle_text("好的"))
-    assert posts == []
-    assert said[-1] == "请说确认，或者说取消。"
+        asyncio.run(session.handle_text("确认"))
+        assert posts == []
+        assert said[-1] == "验证码不正确。请复述新的验证码：9，5，2，7。"
 
-    asyncio.run(session.handle_text("确认"))
-    assert posts == [("/device/voice-activation/unbind", {"macAddress": "aa:bb"})]
-    assert said[-1] == "解绑成功。设备即将重启。"
-    assert rebooted == ["自动重启没成功，请手动重启设备。"]
-    assert session.state == session.REBOOTING
-    assert conn.voice_onboarding is None
+        asyncio.run(session.handle_text("再说一遍"))
+        assert posts == []
+        assert said[-1] == "解绑会删除技能绑定，设备也会重启。请复述验证码：9，5，2，7。"
+
+        asyncio.run(session.handle_text("1608"))
+        assert posts == []
+        assert said[-1].startswith("验证码不正确。")
+
+        asyncio.run(session.handle_text(session._unbind_code))
+        assert posts == [("/device/voice-activation/unbind", {"macAddress": "aa:bb"})]
+        assert said[-1] == "解绑成功。设备即将重启。"
+        assert rebooted == ["自动重启没成功，请手动重启设备。"]
+        assert session.state == session.REBOOTING
+        assert conn.voice_onboarding is None
+    finally:
+        voice_activation._new_unbind_code = original_code
 
 
 def test_unbind_cancel_returns_to_the_previous_step():

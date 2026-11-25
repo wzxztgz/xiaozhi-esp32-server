@@ -2,6 +2,7 @@ import asyncio
 import json
 import math
 import re
+import secrets
 import time
 import uuid
 from functools import partial
@@ -265,13 +266,9 @@ _SKILL_NEGATION = re.compile(
     r"(?:解除绑定|解绑|绑定|开通)"
 )
 # 正式上线前改为 True，并在 _verify_unbind_sms 里接上验证码对话。
-# 当前关闭：二次确认后直接删除设备和智能体。
+# 当前关闭：用户复述对 4 位验证码后直接删除设备和智能体。
 UNBIND_SMS_VERIFY_ENABLED = False
-_UNBIND_CONFIRM_PROMPT = "解绑会删除技能绑定，设备也会重启。确认的话请说确认。"
 _UNBIND_CONFIRM_NO = re.compile(r"不要|别解绑|不用|不想|取消|算了|先不|不确认|不解绑|先别")
-_UNBIND_CONFIRM_YES = re.compile(
-    r"^(?:我|请|帮我)?(?:确认|确定|同意)(?:一下|下)?(?:吧|啊|呀)?(?:解绑|解除绑定)?$"
-)
 _UNBIND_CONFIRM_REPEAT = re.compile(r"没听清|再说一遍|刚才说什么|你再说")
 _SKILL_QUESTION_MARKERS = (
     "什么意思",
@@ -496,8 +493,27 @@ def _keyword_unbind(conn, text):
     return bool(command) and command[0] == "unbind"
 
 
+def _new_unbind_code():
+    return f"{secrets.randbelow(10000):04d}"
+
+
+def _unbind_challenge_prompt(code, incorrect=False):
+    spoken = spoken_digits(code)
+    if incorrect:
+        return f"验证码不正确。请复述新的验证码：{spoken}。"
+    return f"解绑会删除技能绑定，设备也会重启。请复述验证码：{spoken}。"
+
+
+def _unbind_repeated_code(text):
+    """整句就是 4 位验证码时返回数字。夹了别的话不算复述。"""
+    code = isolated_code(text)
+    if code and len(code) == 4:
+        return code
+    return None
+
+
 def _unbind_confirm_decision(text):
-    """二次确认只认关键字。确认才执行，取消就停，其余再问一遍。"""
+    """取消就停，没听清就再念一遍当前验证码。对错由复述的 4 位数字决定。"""
     compact = compact_text(unwrap_user_text(text))
     if not compact:
         return "unclear"
@@ -505,8 +521,6 @@ def _unbind_confirm_decision(text):
         return "decline"
     if _UNBIND_CONFIRM_REPEAT.search(compact):
         return "repeat"
-    if _UNBIND_CONFIRM_YES.fullmatch(compact):
-        return "accept"
     return "unclear"
 
 
@@ -958,7 +972,7 @@ async def dispatch_skill_keyword(conn, command):
 
 
 async def start_unbind(conn):
-    """用户说「解绑」后先二次确认。昵称和角色设定进行中不从这里进入。"""
+    """用户说「解绑」后播报 4 位验证码，复述正确才删除。昵称和角色设定进行中不从这里进入。"""
     handler = getattr(conn, "voice_activation_handler", None)
     if isinstance(handler, VoiceActivationSession) and getattr(handler, "stage", None) == "skills":
         await handler.ask_unbind_confirm()
@@ -1169,6 +1183,7 @@ class VoiceActivationSession:
         # 日常对话里临时拉起的解绑。取消或失败后卸掉，避免停在技能引导里。
         self._unbind_standalone = False
         self._state_before_unbind = None
+        self._unbind_code = None
 
     async def start(self):
         self._start_idle_watch()
@@ -2564,22 +2579,33 @@ class VoiceActivationSession:
         await self._repeat_prompt()
 
     async def ask_unbind_confirm(self):
-        """先问一声。只有接下来明确说确认，才会删除绑定。"""
+        """播报一组 4 位验证码。已经在等复述时，再念同一组。"""
         if self.state != self.CONFIRM_UNBIND:
             self._state_before_unbind = self.state
+            self._unbind_code = _new_unbind_code()
+        elif not self._unbind_code:
+            self._unbind_code = _new_unbind_code()
         self.state = self.CONFIRM_UNBIND
-        await self._say(_UNBIND_CONFIRM_PROMPT)
+        await self._say(_unbind_challenge_prompt(self._unbind_code))
 
     async def _on_confirm_unbind(self, text):
         decision = _unbind_confirm_decision(text)
-        _log_guide(self.conn, "info", f"解绑确认: {unwrap_user_text(text)} -> {decision}")
-        if decision == "accept":
-            await self.perform_unbind()
-            return
+        heard = _unbind_repeated_code(text)
+        _log_guide(
+            self.conn, "info",
+            f"解绑确认: {unwrap_user_text(text)} -> {decision} code={heard or ''}",
+        )
         if decision == "decline":
             await self._cancel_unbind()
             return
-        await self._say(_UNBIND_CONFIRM_PROMPT if decision == "repeat" else "请说确认，或者说取消。")
+        if decision == "repeat":
+            await self._say(_unbind_challenge_prompt(self._unbind_code))
+            return
+        if heard and heard == self._unbind_code:
+            await self.perform_unbind()
+            return
+        self._unbind_code = _new_unbind_code()
+        await self._say(_unbind_challenge_prompt(self._unbind_code, incorrect=True))
 
     async def _cancel_unbind(self):
         await self._say("好的，那先不解绑。")
@@ -2771,7 +2797,9 @@ class VoiceActivationSession:
         elif self.state == self.RETRY_SKILLS_COMPLETE:
             await self._say("刚才没能保存技能配置进度，要我再试一次吗？")
         elif self.state == self.CONFIRM_UNBIND:
-            await self._say(_UNBIND_CONFIRM_PROMPT)
+            if not self._unbind_code:
+                self._unbind_code = _new_unbind_code()
+            await self._say(_unbind_challenge_prompt(self._unbind_code))
         elif self.state == self.RETRY_AUTH_SUMMARY:
             failed = "、".join(self.auth_failed)
             done = "、".join(self.auth_done)
@@ -2867,7 +2895,7 @@ class VoiceActivationSession:
                 "auth_task_id", "auth_done", "auth_succeeded", "auth_failed", "auth_skipped",
                 "include_auth", "rebind_auth", "ask_auth_consent", "_named_services",
                 "_reboot_after_complete", "_reboot_after_general", "_completion_prefix",
-                "_auth_status_after_code", "_state_before_unbind",
+                "_auth_status_after_code", "_state_before_unbind", "_unbind_code",
             )
             snapshot = {field: getattr(self, field) for field in fields}
             if self.stage == "bind":

@@ -763,6 +763,107 @@ def test_user_transcript_does_not_start_tts():
     asyncio.run(scenario())
 
 
+def test_e2e_rebind_and_unbind_take_over_locally():
+    import core.handle.voice_activation as voice
+
+    calls = []
+
+    async def fake_unbind(conn):
+        calls.append(("unbind",))
+        conn.voice_activation_handler = object()
+
+    async def fake_skills(conn, announce=None, rebind=False, services=None):
+        calls.append(("skills", announce, rebind, tuple(services or [])))
+        conn.voice_activation_handler = object()
+
+    original_unbind = voice.start_unbind
+    original_skills = voice.start_skills_onboarding
+    voice.start_unbind = fake_unbind
+    voice.start_skills_onboarding = fake_skills
+
+    class _Session:
+        def __init__(self):
+            self.cancelled = 0
+
+        async def set_playback(self, playing):
+            return None
+
+        async def cancel(self):
+            self.cancelled += 1
+
+        async def listen_stop(self):
+            self.listen_stops = getattr(self, "listen_stops", 0) + 1
+
+    async def scenario():
+        from core.providers.e2e.bridge import E2EBridge
+
+        conn = _conn("tencent", "ws://127.0.0.1:1")
+        conn.dialogue = type(
+            "Dialogue", (), {"items": [], "put": lambda self, message: self.items.append(message)}
+        )()
+        conn.clear_queues = lambda: None
+        conn.clearSpeakStatus = lambda: setattr(conn, "client_is_speaking", False)
+        conn.tts_epoch = 0
+        session = _Session()
+        bridge = E2EBridge(conn)
+        bridge.session = session
+
+        await bridge._on_user_transcript(UserTranscript("帮我重新绑定", True))
+        assert calls == [("skills", "好的，重新绑定授权技能。", True, ())]
+        assert session.cancelled == 1
+        sent = [json.loads(item) for item in conn.websocket.sent]
+        assert sent == [
+            {"type": "stt", "text": "帮我重新绑定", "session_id": "s1"},
+            {"type": "tts", "state": "stop", "session_id": "s1"},
+        ]
+        assert conn.client_is_speaking is False
+
+        before = len(conn.websocket.sent)
+        await bridge._on_audio(ResponseStarted())
+        await bridge._on_audio(AudioDelta(b"\x01\x00" * 40))
+        assert len(conn.websocket.sent) == before
+        assert bridge._drop_downlink is True
+
+        from core.handle.textHandler.listenMessageHandler import ListenTextMessageHandler
+        from core.providers.asr.dto.dto import InterfaceType
+
+        conn.asr = type("ASR", (), {"interface_type": InterfaceType.STREAM})()
+        conn.client_listen_mode = "auto"
+        conn.ete_active = True
+        conn.e2e_bridge = bridge
+        await ListenTextMessageHandler().handle(conn, {"state": "stop"})
+        assert getattr(session, "listen_stops", 0) == 0
+        assert conn.client_voice_stop is True
+
+        conn.voice_activation_handler = None
+        await bridge._on_user_transcript(UserTranscript("解", False))
+        assert len(calls) == 1
+        assert session.cancelled == 1
+        await bridge._on_user_transcript(UserTranscript("绑", False))
+        assert len(calls) == 1
+        assert session.cancelled == 2
+
+        await bridge._on_user_transcript(UserTranscript("解绑", True))
+        assert calls[-1] == ("unbind",)
+        assert session.cancelled == 3
+
+        conn.voice_activation_handler = None
+        await bridge._on_user_transcript(UserTranscript("不要解绑", True))
+        assert len(calls) == 2
+        assert session.cancelled == 3
+
+        conn.voice_activation_handler = None
+        await bridge._on_user_transcript(UserTranscript("绑定技能", True))
+        assert calls[-1] == ("skills", "好的，开始绑定技能。", False, ())
+        assert session.cancelled == 4
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        voice.start_unbind = original_unbind
+        voice.start_skills_onboarding = original_skills
+
+
 def test_fake_upstream_runs_weather_and_search():
     import websockets
     import core.handle.sendAudioHandle as send_audio_handle

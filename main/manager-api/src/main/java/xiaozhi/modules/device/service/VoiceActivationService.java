@@ -453,8 +453,12 @@ public class VoiceActivationService {
         Map<String, Object> body = new HashMap<>();
         body.put("mac_address", mac);
         try {
-            callPortalJson(portal.baseUrl, portal.bindToken, null,
+            JsonNode result = callPortalJson(portal.baseUrl, portal.bindToken, null,
                     HttpMethod.POST, "/api/device/unbind", body);
+            // 空的 200 不能当成解绑成功。必须看到 portal 删掉的那台设备。
+            if (!result.path("ok").asBoolean(false) || StringUtils.isBlank(textOrNull(result, "device_id"))) {
+                throw new RenException("解绑失败");
+            }
         } catch (RuntimeException e) {
             if (statusChanged) {
                 device.setOnboardingStatus(previousStatus);
@@ -465,6 +469,11 @@ public class VoiceActivationService {
                 }
             }
             throw e;
+        }
+        // 技能绑定已经去掉。再把这台设备从账号里删掉，智能体和其他设备保留。
+        // 删不掉就不能报成功，否则只会听到「解绑成功」，设备还在。
+        if (!deviceService.releaseActivatedDevice(device.getId())) {
+            throw new RenException("解绑失败");
         }
         try {
             redisUtils.delete(RedisKeys.getVoicePortalInviteKey(mac));

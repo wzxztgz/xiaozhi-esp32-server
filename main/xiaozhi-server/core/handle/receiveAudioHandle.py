@@ -118,6 +118,7 @@ async def startToChat(conn: "ConnectionHandler", text):
 
     from core.handle.voice_activation import (
         decline_unbind,
+        dispatch_skill_keyword,
         match_skill_command,
         mentions_unbind,
         resolve_skills_request,
@@ -185,17 +186,7 @@ async def startToChat(conn: "ConnectionHandler", text):
         await handleAbortMessage(conn)
 
     # 引导失败或稍后后，用户可主动说「绑定技能」重新进入（接口会校验 onboarding_status）
-    if skill_request:
-        intent, services = skill_request
-        if intent == "blocked":
-            await say_blocked_skill(conn)
-            return
-        await start_skills_onboarding(
-            conn,
-            announce="好的，重新绑定授权技能。" if intent == "rebind" else "好的，开始绑定技能。",
-            rebind=intent == "rebind",
-            services=services,
-        )
+    if await dispatch_skill_keyword(conn, skill_request):
         return
 
     # 首先进行意图分析，使用实际文本内容

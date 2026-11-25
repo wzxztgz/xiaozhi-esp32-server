@@ -2,6 +2,7 @@ package xiaozhi.modules.device.service.impl;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
@@ -137,6 +138,23 @@ class DeviceServiceImplTest {
 
         verify(dao, never()).delete(any(UpdateWrapper.class));
         verify(addressBookService, never()).deleteByMacAddresses(anyList());
+    }
+
+    @Test
+    @DisplayName("语音解绑按设备 id 删除，并清掉同一 MAC 的通讯录")
+    void releaseActivatedDeviceRemovesTheDeviceAndAddressBook() {
+        DeviceDao dao = mock(DeviceDao.class);
+        DeviceEntity entity = device(USER_ID, "device-1");
+        when(dao.selectById("device-1")).thenReturn(entity);
+        when(dao.selectList(any())).thenReturn(List.of(entity));
+        when(dao.delete(any(UpdateWrapper.class))).thenReturn(1);
+        DeviceAddressBookService addressBookService = mock(DeviceAddressBookService.class);
+        DeviceServiceImpl service = serviceWithDao(dao, addressBookService);
+
+        assertTrue(service.releaseActivatedDevice("device-1"));
+
+        verify(dao).delete(any(UpdateWrapper.class));
+        verify(addressBookService).deleteByMacAddresses(List.of(MAC));
     }
 
     private DeviceServiceImpl serviceWithDao(DeviceDao dao, DeviceAddressBookService addressBookService) {

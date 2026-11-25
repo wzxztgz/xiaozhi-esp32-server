@@ -262,18 +262,50 @@ class E2EBridge:
             await self._on_tool_call(event)
 
     async def _on_user_transcript(self, event: UserTranscript):
-        if event.final:
-            text = event.text or self._user_text
-            self._user_text = ""
-            self._last_user_text = text
-            if not text:
-                return
-            from core.handle.sendAudioHandle import send_stt_message
-
-            self.conn.dialogue.put(Message(role="user", content=text))
-            await send_stt_message(self.conn, text, start_tts=False)
+        if not event.final:
+            self._user_text += event.text or ""
+            # 最终识别出来之前，上游可能已经在说「解绑成功」。先把这句掐掉。
+            await self._stop_upstream_if_skill_command(self._user_text)
             return
-        self._user_text += event.text
+        text = event.text or self._user_text
+        self._user_text = ""
+        self._skill_hold = False
+        self._last_user_text = text
+        if not text:
+            return
+        from core.handle.sendAudioHandle import send_stt_message
+
+        self.conn.dialogue.put(Message(role="user", content=text))
+        await send_stt_message(self.conn, text, start_tts=False)
+        if await self._take_skill_keyword(text):
+            return
+
+    async def _stop_upstream_if_skill_command(self, text) -> None:
+        from core.handle.voice_activation import match_skill_command
+
+        if getattr(self, "_skill_hold", False) or not match_skill_command(self.conn, text):
+            return
+        self._skill_hold = True
+        await self._stop_upstream_reply()
+
+    async def _stop_upstream_reply(self) -> None:
+        if getattr(self.conn, "e2e_bridge", None) is None:
+            self.conn.e2e_bridge = self
+        from core.handle.abortHandle import handleAbortMessage
+
+        await handleAbortMessage(self.conn)
+
+    async def _take_skill_keyword(self, text) -> bool:
+        """端到端没有本地意图识别。重新绑定、解绑和绑定技能仍走原来的关键字。"""
+        from core.handle.voice_activation import dispatch_skill_keyword, match_skill_command
+
+        command = match_skill_command(self.conn, text)
+        if not command:
+            return False
+        # 上游已经听到这句话。先停掉设备和它正在说的内容，再把话筒交回本地引导。
+        await self._stop_upstream_reply()
+        await dispatch_skill_keyword(self.conn, command)
+        return True
 
     async def _on_assistant_transcript(self, event: AssistantTranscript):
         if event.final:
@@ -291,9 +323,10 @@ class E2EBridge:
         await send_tts_message(self.conn, "sentence_start", text)
 
     async def _on_audio(self, event):
-        if self._drop_downlink:
-            # 被打断的那轮后面还会掉几帧。新一轮 response.created 才重新开麦。
-            if not isinstance(event, ResponseStarted):
+        # 重新绑定或解绑交给本地引导时，上游迟到的声音不能再播出来。
+        if self._drop_downlink or activation_in_progress(self.conn):
+            # 被打断的那轮后面还会掉几帧。本地引导没结束前，新一轮也不要开麦。
+            if activation_in_progress(self.conn) or not isinstance(event, ResponseStarted):
                 return
             self._drop_downlink = False
         self.conn.client_abort = False
@@ -410,6 +443,10 @@ class E2EBridge:
     async def _release_drop(self, generation: int):
         await asyncio.sleep(1.5)
         if generation != getattr(self, "_drop_gen", 0) or not self._drop_downlink:
+            return
+        if activation_in_progress(self.conn):
+            # 重新绑定或解绑还在本地引导里，继续丢掉上游迟到的声音。
+            asyncio.create_task(self._release_drop(generation))
             return
         self._drop_downlink = False
 

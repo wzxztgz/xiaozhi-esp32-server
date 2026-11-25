@@ -935,6 +935,28 @@ async def decline_unbind(conn):
     await VoiceActivationSession(conn, stage="skills")._say("好的，那先不解绑。")
 
 
+async def dispatch_skill_keyword(conn, command):
+    """绑定完成后的口令已经匹配好了。命中就进入对应流程并返回 True。"""
+    if not command:
+        return False
+    intent, services = command
+    if intent == "unbind":
+        await start_unbind(conn)
+        return True
+    if intent == "blocked":
+        await say_blocked_skill(conn)
+        return True
+    if intent in ("bind", "rebind"):
+        await start_skills_onboarding(
+            conn,
+            announce="好的，重新绑定授权技能。" if intent == "rebind" else "好的，开始绑定技能。",
+            rebind=intent == "rebind",
+            services=services,
+        )
+        return True
+    return False
+
+
 async def start_unbind(conn):
     """用户说「解绑」后先二次确认。昵称和角色设定进行中不从这里进入。"""
     handler = getattr(conn, "voice_activation_handler", None)
@@ -2573,7 +2595,7 @@ class VoiceActivationSession:
             self.conn.voice_activation_handler = None
 
     async def perform_unbind(self):
-        """删除 portal 里的智能体、技能和设备。两步都成功后再重启。"""
+        """删掉 portal 里的智能体、技能、设备，再从账号里去掉这台设备。都成功后才重启。"""
         self._busy = True
         try:
             if not await _verify_unbind_sms(self):

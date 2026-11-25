@@ -240,7 +240,7 @@
 
 短信验证码先不打通。开关是 `UNBIND_SMS_VERIFY_ENABLED`（`core/handle/voice_activation.py` 里的 `_verify_unbind_sms`）。用户说解绑后先二次确认，只有再说「确认」或「确定」才删除；说「取消」就停。确认也只认关键字。正式上线前把开关打开，并在 `_verify_unbind_sms` 里接上：播报绑定手机号、发验证码、校验通过后再删除。
 
-解绑调用 `POST /device/voice-activation/unbind`，由 portal 在同一个事务里先删智能体和技能、再删设备。两步都成功后播报「解绑成功。设备即将重启。」并调设备 MCP `self.qiniu.custom.restart`。任一步失败则整笔回滚，播报「解绑失败，已恢复原来的绑定。」若当时还在技能引导，成功后把引导状态改成 `done`，避免重启后又自动绑回去。
+解绑调用 `POST /device/voice-activation/unbind`。portal 在同一个事务里先删智能体和技能、再删设备；接口必须返回被删掉的 `device_id`。接着把这台设备从账号里删掉（通讯录一起清），小智智能体和同一账号的其他设备保留。两步都确认完成后才播报「解绑成功。设备即将重启。」并调设备 MCP `self.qiniu.custom.restart`。重启后这台设备需要重新绑定。任一步失败则播报「解绑失败，已恢复原来的绑定。」portal 还没删掉时会把引导状态改回去。端到端一听到「重新绑定」「绑定技能」或「解绑」就停掉上游应答，避免它抢先说解绑成功；引导期间麦克风回到原来的语音识别。
 
 ## 第三阶段（方案 B）
 

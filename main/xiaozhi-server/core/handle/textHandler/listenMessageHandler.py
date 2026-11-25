@@ -13,6 +13,7 @@ from core.handle.reportHandle import enqueue_asr_report
 from core.handle.sendAudioHandle import send_stt_message, send_tts_message
 from core.handle.textMessageHandler import TextMessageHandler
 from core.handle.textMessageType import TextMessageType
+from core.providers.e2e.bridge import activation_in_progress
 from core.utils.util import remove_punctuation_and_length
 from core.providers.tts.dto.dto import ContentType, TTSMessageDTO, SentenceType
 
@@ -32,7 +33,12 @@ class ListenTextMessageHandler(TextMessageHandler):
             conn.logger.bind(tag=TAG).debug(
                 f"客户端拾音模式：{conn.client_listen_mode}"
             )
-        if getattr(conn, "ete_active", False) and getattr(conn, "e2e_bridge", None) is not None:
+        # 重新绑定或解绑期间，听写起停要回到原来的语音识别，不能再被端到端吞掉。
+        if (
+            getattr(conn, "ete_active", False)
+            and getattr(conn, "e2e_bridge", None) is not None
+            and not activation_in_progress(conn)
+        ):
             if msg_json.get("state") == "start":
                 await conn.e2e_bridge.on_listen_start()
             elif msg_json.get("state") == "stop":

@@ -52,6 +52,12 @@ public interface DeviceService extends BaseService<DeviceEntity> {
     void unbindDevice(Long userId, String deviceId);
 
     /**
+     * 语音解绑使用。按设备 id 删掉这台设备及其通讯录，不校验当前登录用户。
+     * 智能体保留，同一账号下的其他设备不动。返回是否删掉了设备。
+     */
+    boolean releaseActivatedDevice(String deviceId);
+
+    /**
      * 设备激活
      */
     Boolean deviceActivation(String agentId, String activationCode);

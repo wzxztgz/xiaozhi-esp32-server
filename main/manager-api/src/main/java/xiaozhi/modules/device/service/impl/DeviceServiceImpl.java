@@ -395,6 +395,49 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     }
 
     @Override
+    public boolean releaseActivatedDevice(String deviceId) {
+        if (StringUtils.isBlank(deviceId)) {
+            return false;
+        }
+        DeviceEntity device = baseDao.selectById(deviceId);
+        if (device == null) {
+            return false;
+        }
+        List<DeviceEntity> rows = new ArrayList<>();
+        if (StringUtils.isNotBlank(device.getMacAddress())) {
+            QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
+            wrapper.apply("lower(mac_address) = {0}", device.getMacAddress().trim().toLowerCase());
+            List<DeviceEntity> matched = baseDao.selectList(wrapper);
+            if (matched != null && !matched.isEmpty()) {
+                rows = matched;
+            }
+        }
+        if (rows.isEmpty()) {
+            rows.add(device);
+        }
+        List<String> macs = new ArrayList<>();
+        int removed = 0;
+        for (DeviceEntity item : rows) {
+            if (item == null || StringUtils.isBlank(item.getId())) {
+                continue;
+            }
+            if (StringUtils.isNotBlank(item.getAgentId())) {
+                redisUtils.delete(RedisKeys.getAgentDeviceCountById(item.getAgentId()));
+            }
+            if (StringUtils.isNotBlank(item.getMacAddress()) && !macs.contains(item.getMacAddress())) {
+                macs.add(item.getMacAddress());
+            }
+            UpdateWrapper<DeviceEntity> delete = new UpdateWrapper<>();
+            delete.eq("id", item.getId());
+            removed += baseDao.delete(delete);
+        }
+        if (!macs.isEmpty()) {
+            deviceAddressBookService.deleteByMacAddresses(macs);
+        }
+        return removed > 0;
+    }
+
+    @Override
     public void deleteByUserId(Long userId) {
         UpdateWrapper<DeviceEntity> wrapper = new UpdateWrapper<>();
         wrapper.eq("user_id", userId);

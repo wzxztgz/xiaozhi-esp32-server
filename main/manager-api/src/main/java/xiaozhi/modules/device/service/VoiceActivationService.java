@@ -431,6 +431,48 @@ public class VoiceActivationService {
         redisUtils.delete(RedisKeys.getVoicePortalInviteKey(mac));
     }
 
+    /**
+     * 删除 portal 里该 MAC 的智能体、技能和设备。
+     * 短信验证码还没接入，开关在语音侧 {@code UNBIND_SMS_VERIFY_ENABLED}，通过后才会调到这里。
+     */
+    public void unbind(String macAddress) {
+        String mac = requireMac(macAddress);
+        DeviceEntity device = deviceService.getDeviceByMacAddress(mac);
+        if (device == null) {
+            throw new RenException(ErrorCode.DEVICE_NOT_EXIST);
+        }
+        // 还停在技能引导时，重启后会按 skills 再绑一次。先改成完成；portal 失败再改回去。
+        String previousStatus = device.getOnboardingStatus();
+        boolean statusChanged = false;
+        if (isSkillsOnboarding(previousStatus)) {
+            device.setOnboardingStatus(ONBOARDING_DONE);
+            deviceService.updateById(device);
+            statusChanged = true;
+        }
+        PortalConfig portal = requirePortalConfig();
+        Map<String, Object> body = new HashMap<>();
+        body.put("mac_address", mac);
+        try {
+            callPortalJson(portal.baseUrl, portal.bindToken, null,
+                    HttpMethod.POST, "/api/device/unbind", body);
+        } catch (RuntimeException e) {
+            if (statusChanged) {
+                device.setOnboardingStatus(previousStatus);
+                try {
+                    deviceService.updateById(device);
+                } catch (Exception restoreError) {
+                    log.warn("unbind status restore failed: mac={} err={}", mac, restoreError.getMessage());
+                }
+            }
+            throw e;
+        }
+        try {
+            redisUtils.delete(RedisKeys.getVoicePortalInviteKey(mac));
+        } catch (Exception e) {
+            log.info("clear portal invite cache skipped: mac={} err={}", mac, e.getMessage());
+        }
+    }
+
     private void finishPortalInvite(String mac) {
         PortalInvite invite = loadPortalInvite(mac);
         if (invite == null || StringUtils.isBlank(invite.token)) {

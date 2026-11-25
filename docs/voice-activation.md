@@ -234,9 +234,13 @@
 - Tesla 地区由 portal-lite 环境变量 `TESLA_REGION`（CN / NA / EU）决定，语音侧不强制中国区。
 - 运营商会改写未报备的 `auth.tesla.cn` / `auth.tesla.com` 长链（`https` 变成 `*`、域名点号变空格）。短信仍发 Tesla 授权页，不做 302 短跳转；运营商需报备该域名。服务端日志打印完整授权链接，便于对照短信内容。
 
-## 后续操作（本次不实现）
+## 后续操作
 
-升级、更换手机号、解绑也走语音：先播报当前绑定手机号请用户确认，确认后发送短信，验证码通过后再执行变更。设备上的 `phone` 和本地验证码校验就是为这些操作留的。本次只保存手机号并完成激活校验，不提供上述三条对话。
+升级、更换手机号仍不提供对话。解绑已经可以走语音：绑定完成后只认「解绑」「解除绑定」关键字，不走意图识别。否定和提问不执行。
+
+短信验证码先不打通。开关是 `UNBIND_SMS_VERIFY_ENABLED`（`core/handle/voice_activation.py` 里的 `_verify_unbind_sms`）。用户说解绑后先二次确认，只有再说「确认」或「确定」才删除；说「取消」就停。确认也只认关键字。正式上线前把开关打开，并在 `_verify_unbind_sms` 里接上：播报绑定手机号、发验证码、校验通过后再删除。
+
+解绑调用 `POST /device/voice-activation/unbind`，由 portal 在同一个事务里先删智能体和技能、再删设备。两步都成功后播报「解绑成功。设备即将重启。」并调设备 MCP `self.qiniu.custom.restart`。任一步失败则整笔回滚，播报「解绑失败，已恢复原来的绑定。」若当时还在技能引导，成功后把引导状态改成 `done`，避免重启后又自动绑回去。
 
 ## 第三阶段（方案 B）
 
@@ -279,6 +283,7 @@
 | 交验证码 | `POST /api/automation/code` `{task_id, code}` | — |
 | 取消 | `POST /api/automation/cancel` `{task_id}` | — |
 | 结束邀请 | `POST /api/portal/finish` `{token}` | invite `token` |
+| 解绑 | `POST /api/device/unbind` `{mac_address}` | `X-Bind-Token` |
 
 **通用绑定** body：`device_name`、`mac_address`、`agent_name`、`endpoint_url`、`phone`。返回含 `device_id`。
 

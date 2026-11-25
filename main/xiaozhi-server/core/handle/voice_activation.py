@@ -256,13 +256,23 @@ _AUTH_SERVICE_ALIASES = (
     ("tesla", ("特斯拉",)),
 )
 _REBIND_COMMAND = re.compile(r"重新绑定|重新开通|再绑一次|再绑定一次|重绑")
+_UNBIND_COMMAND = re.compile(r"解除绑定|解绑")
 _BIND_COMMAND = re.compile(r"绑定(?:一下|下|个)?技能|技能绑定")
 _NAMED_BIND_COMMAND = re.compile(r"绑定")
 _SKILL_NEGATION = re.compile(
     r"(?:不要|别|先别|不用|不想|先不|暂不|取消|能不|可不|并不|没有|勿)"
     r"(?:重新|再)?"
-    r"(?:绑定|开通)"
+    r"(?:解除绑定|解绑|绑定|开通)"
 )
+# 正式上线前改为 True，并在 _verify_unbind_sms 里接上验证码对话。
+# 当前关闭：二次确认后直接删除设备和智能体。
+UNBIND_SMS_VERIFY_ENABLED = False
+_UNBIND_CONFIRM_PROMPT = "解绑会删除技能绑定，设备也会重启。确认的话请说确认。"
+_UNBIND_CONFIRM_NO = re.compile(r"不要|别解绑|不用|不想|取消|算了|先不|不确认|不解绑|先别")
+_UNBIND_CONFIRM_YES = re.compile(
+    r"^(?:我|请|帮我)?(?:确认|确定|同意)(?:一下|下)?(?:吧|啊|呀)?(?:解绑|解除绑定)?$"
+)
+_UNBIND_CONFIRM_REPEAT = re.compile(r"没听清|再说一遍|刚才说什么|你再说")
 _SKILL_QUESTION_MARKERS = (
     "什么意思",
     "是什么",
@@ -435,6 +445,9 @@ def match_skill_command(conn, text):
     if _skill_command_rejected(compact):
         _log_guide(conn, "info", f"技能指令: {raw} -> 关键字忽略")
         return None
+    if intent == "unbind":
+        _log_guide(conn, "info", f"技能指令: {raw} -> unbind")
+        return "unbind", []
     services = _named_auth_services({"services": requested})
     _log_guide(conn, "info", f"技能指令: {raw} -> {intent} {services}")
     if requested and not services:
@@ -471,7 +484,35 @@ def _mentioned_auth_services(compact):
     return services
 
 
+def mentions_unbind(text):
+    """这句话在说解绑。否定和疑问也算，用来避开意图识别。"""
+    compact = compact_text(unwrap_user_text(text))
+    return bool(compact) and _UNBIND_COMMAND.search(compact) is not None
+
+
+def _keyword_unbind(conn, text):
+    """这句话是不是明确要解绑。否定和疑问返回 False。"""
+    command = match_skill_command(conn, text)
+    return bool(command) and command[0] == "unbind"
+
+
+def _unbind_confirm_decision(text):
+    """二次确认只认关键字。确认才执行，取消就停，其余再问一遍。"""
+    compact = compact_text(unwrap_user_text(text))
+    if not compact:
+        return "unclear"
+    if _UNBIND_CONFIRM_NO.search(compact):
+        return "decline"
+    if _UNBIND_CONFIRM_REPEAT.search(compact):
+        return "repeat"
+    if _UNBIND_CONFIRM_YES.fullmatch(compact):
+        return "accept"
+    return "unclear"
+
+
 def _skill_command_intent(compact, services):
+    if _UNBIND_COMMAND.search(compact):
+        return "unbind"
     if _REBIND_COMMAND.search(compact):
         return "rebind"
     if _BIND_COMMAND.search(compact):
@@ -872,6 +913,43 @@ def spoken_digits(number):
     return "，".join(list(number))
 
 
+async def _verify_unbind_sms(session):
+    """解绑前的短信验证码口子。关闭时直接放行。
+
+    正式上线前把 UNBIND_SMS_VERIFY_ENABLED 设为 True，并在这里接上：
+    播报当前绑定手机号、发送验证码、校验通过后返回 True。
+    用户放弃、验证失败，或这段对话还没接上时返回 False，不能删除绑定。
+    """
+    if not UNBIND_SMS_VERIFY_ENABLED:
+        return True
+    await session._say("解绑前需要短信验证，这项校验还没开放。")
+    return False
+
+
+async def decline_unbind(conn):
+    """说了解绑，但是否定或在提问。不执行，也不再做意图识别。"""
+    handler = getattr(conn, "voice_activation_handler", None)
+    if handler is not None and hasattr(handler, "_say"):
+        await handler._say("好的，那先不解绑。")
+        return
+    await VoiceActivationSession(conn, stage="skills")._say("好的，那先不解绑。")
+
+
+async def start_unbind(conn):
+    """用户说「解绑」后先二次确认。昵称和角色设定进行中不从这里进入。"""
+    handler = getattr(conn, "voice_activation_handler", None)
+    if isinstance(handler, VoiceActivationSession) and getattr(handler, "stage", None) == "skills":
+        await handler.ask_unbind_confirm()
+        return
+    if handler is not None and hasattr(handler, "_say"):
+        await handler._say("当前还在完成其他设置，请稍后再试。")
+        return
+    session = VoiceActivationSession(conn, stage="skills")
+    session._unbind_standalone = True
+    conn.voice_activation_handler = session
+    await session.ask_unbind_confirm()
+
+
 async def say_blocked_skill(conn):
     """点名了当前关闭的技能，例如特斯拉。不进入授权。"""
     handler = getattr(conn, "voice_activation_handler", None)
@@ -984,6 +1062,7 @@ class VoiceActivationSession:
     RETRY_SMS = "retry_sms"
     RETRY_AUTH_SUMMARY = "retry_auth_summary"
     RETRY_SKILLS_COMPLETE = "retry_skills_complete"
+    CONFIRM_UNBIND = "confirm_unbind"
     REBOOTING = "rebooting"
 
     # 方案 B：默认依次开通；瑞幸先于滴滴（滴滴常需实名/免密支付），再特斯拉网页授权。
@@ -1065,6 +1144,9 @@ class VoiceActivationSession:
         self.ask_auth_consent = ask_auth_consent
         # 用户说「重新绑定」时，已开通的授权技能也再走一遍。
         self.rebind_auth = rebind_auth
+        # 日常对话里临时拉起的解绑。取消或失败后卸掉，避免停在技能引导里。
+        self._unbind_standalone = False
+        self._state_before_unbind = None
 
     async def start(self):
         self._start_idle_watch()
@@ -1156,6 +1238,16 @@ class VoiceActivationSession:
         self._busy = True
         try:
             await self._send_recognized_text(content)
+            if self.state == self.CONFIRM_UNBIND:
+                await self._on_confirm_unbind(content)
+                return
+            # 技能引导进行中说「解绑」只认关键字，先问一次，不把这句话送去意图识别。
+            if self.stage == "skills" and mentions_unbind(content):
+                if _keyword_unbind(self.conn, content):
+                    await self.ask_unbind_confirm()
+                else:
+                    await self._say("好的，那先不解绑。")
+                return
             if await self._speak_if_user_requests_skills(content):
                 return
             wakeup_words = self.conn.config.get("wakeup_words") or []
@@ -1243,6 +1335,8 @@ class VoiceActivationSession:
             await self._on_auth_code(text)
         elif self.state == self.ASK_AUTH_OAUTH:
             await self._on_auth_oauth(text)
+        elif self.state == self.CONFIRM_UNBIND:
+            await self._on_confirm_unbind(text)
 
     def _invalidate_phone_wait(self):
         self._phone_epoch += 1
@@ -2447,7 +2541,64 @@ class VoiceActivationSession:
             return
         await self._repeat_prompt()
 
-    async def _reboot_device(self):
+    async def ask_unbind_confirm(self):
+        """先问一声。只有接下来明确说确认，才会删除绑定。"""
+        if self.state != self.CONFIRM_UNBIND:
+            self._state_before_unbind = self.state
+        self.state = self.CONFIRM_UNBIND
+        await self._say(_UNBIND_CONFIRM_PROMPT)
+
+    async def _on_confirm_unbind(self, text):
+        decision = _unbind_confirm_decision(text)
+        _log_guide(self.conn, "info", f"解绑确认: {unwrap_user_text(text)} -> {decision}")
+        if decision == "accept":
+            await self.perform_unbind()
+            return
+        if decision == "decline":
+            await self._cancel_unbind()
+            return
+        await self._say(_UNBIND_CONFIRM_PROMPT if decision == "repeat" else "请说确认，或者说取消。")
+
+    async def _cancel_unbind(self):
+        await self._say("好的，那先不解绑。")
+        if self._unbind_standalone:
+            self._drop_standalone_unbind()
+            return
+        self.state = self._state_before_unbind or self.RETRY_SKILLS
+
+    def _drop_standalone_unbind(self):
+        if not self._unbind_standalone:
+            return
+        if getattr(self.conn, "voice_activation_handler", None) is self:
+            self.conn.voice_activation_handler = None
+
+    async def perform_unbind(self):
+        """删除 portal 里的智能体、技能和设备。两步都成功后再重启。"""
+        self._busy = True
+        try:
+            if not await _verify_unbind_sms(self):
+                self._drop_standalone_unbind()
+                return
+            try:
+                await self._post(
+                    "/device/voice-activation/unbind",
+                    {"macAddress": self._mac()},
+                )
+            except Exception as exc:
+                self.conn.logger.bind(tag=TAG).warning(f"解绑失败: {exc}")
+                await self._say("解绑失败，已恢复原来的绑定。")
+                self._drop_standalone_unbind()
+                return
+            self.state = self.REBOOTING
+            self.conn.voice_onboarding = None
+            self.conn.skills_pending = False
+            await self._say("解绑成功。设备即将重启。")
+            await self._reboot_device(failure_prompt="自动重启没成功，请手动重启设备。")
+        finally:
+            if self.state != self.REBOOTING:
+                self._busy = False
+
+    async def _reboot_device(self, failure_prompt=None):
         # 等「配置完毕，设备即将重启」播完再下发，别把提示音掐掉。
         await self._wait_spoken()
         # 工具列表可能还在异步拉取，稍等再匹配
@@ -2470,7 +2621,7 @@ class VoiceActivationSession:
             self.conn.voice_activation_handler = None
             self.conn.voice_onboarding = None
             self.conn.skills_pending = False
-            await self._say("自动重启没成功，请手动重启设备，否则技能用不了。")
+            await self._say(failure_prompt or "自动重启没成功，请手动重启设备，否则技能用不了。")
             return
         try:
             from core.providers.tools.device_mcp.mcp_handler import call_mcp_tool
@@ -2597,6 +2748,8 @@ class VoiceActivationSession:
             await self._say("刚才没连上技能服务，要我再试一次吗？")
         elif self.state == self.RETRY_SKILLS_COMPLETE:
             await self._say("刚才没能保存技能配置进度，要我再试一次吗？")
+        elif self.state == self.CONFIRM_UNBIND:
+            await self._say(_UNBIND_CONFIRM_PROMPT)
         elif self.state == self.RETRY_AUTH_SUMMARY:
             failed = "、".join(self.auth_failed)
             done = "、".join(self.auth_done)
@@ -2692,7 +2845,7 @@ class VoiceActivationSession:
                 "auth_task_id", "auth_done", "auth_succeeded", "auth_failed", "auth_skipped",
                 "include_auth", "rebind_auth", "ask_auth_consent", "_named_services",
                 "_reboot_after_complete", "_reboot_after_general", "_completion_prefix",
-                "_auth_status_after_code",
+                "_auth_status_after_code", "_state_before_unbind",
             )
             snapshot = {field: getattr(self, field) for field in fields}
             if self.stage == "bind":

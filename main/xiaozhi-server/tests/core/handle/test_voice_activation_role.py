@@ -11,17 +11,18 @@ from core.handle.voice_activation import (
     confirm_intent,
     extract_nickname,
     extract_owner_title,
+    match_skill_command,
     parse_nickname_reply,
     parse_persona_catalog,
     persona_menu,
     resolve_auth_reply,
     resolve_persona,
-    match_skill_command,
     resolve_skill_retry,
     resolve_skills_request,
     resolve_supplement_confirm,
     resolve_supplement_turn,
 )
+import core.handle.voice_activation as voice_activation
 
 
 class _FakeLogger:
@@ -634,7 +635,153 @@ def test_finished_chat_matches_skill_keywords_without_llm():
     assert match_skill_command(named, "绑定瑞幸和特斯拉") == ("bind", ["luckin"])
     assert match_skill_command(named, "绑定特斯拉") == ("blocked", [])
     assert match_skill_command(named, "今天天气不错") is None
+    assert match_skill_command(named, "帮我解绑") == ("unbind", [])
+    assert match_skill_command(named, "解除绑定技能") == ("unbind", [])
+    assert match_skill_command(named, "解绑一下") == ("unbind", [])
+    assert match_skill_command(named, "不要解绑") is None
+    assert match_skill_command(named, "不要解除绑定") is None
+    assert match_skill_command(named, "解绑是什么意思") is None
+    assert match_skill_command(named, "能不解绑吗") is None
+    assert match_skill_command(named, "重新绑定技能") == ("rebind", [])
     assert not named.calls
+
+
+def test_unbind_keyword_asks_before_deleting():
+    said = []
+    posts = []
+    rebooted = []
+    conn = _skill_conn("done")
+    session = VoiceActivationSession(conn, stage="skills")
+    session.state = session.RETRY_SKILLS
+    conn.voice_activation_handler = session
+
+    async def _post(path, payload):
+        posts.append((path, payload))
+
+    async def _say(text):
+        said.append(text)
+
+    async def _reboot(failure_prompt=None):
+        rebooted.append(failure_prompt)
+
+    async def _send(_text):
+        return None
+
+    session._post = _post
+    session._say = _say
+    session._send_recognized_text = _send
+    session._reboot_device = _reboot
+    asyncio.run(session.handle_text("帮我解绑"))
+    assert posts == []
+    assert rebooted == []
+    assert session.state == session.CONFIRM_UNBIND
+    assert said == ["解绑会删除技能绑定，设备也会重启。确认的话请说确认。"]
+
+    asyncio.run(session.handle_text("好的"))
+    assert posts == []
+    assert said[-1] == "请说确认，或者说取消。"
+
+    asyncio.run(session.handle_text("确认"))
+    assert posts == [("/device/voice-activation/unbind", {"macAddress": "aa:bb"})]
+    assert said[-1] == "解绑成功。设备即将重启。"
+    assert rebooted == ["自动重启没成功，请手动重启设备。"]
+    assert session.state == session.REBOOTING
+    assert conn.voice_onboarding is None
+
+
+def test_unbind_cancel_returns_to_the_previous_step():
+    said = []
+    posts = []
+    conn = _skill_conn("skills")
+    session = VoiceActivationSession(conn, stage="skills")
+    session.state = session.ASK_AUTH_CODE
+    conn.voice_activation_handler = session
+
+    async def _post(path, _payload):
+        posts.append(path)
+
+    async def _say(text):
+        said.append(text)
+
+    async def _send(_text):
+        return None
+
+    session._post = _post
+    session._say = _say
+    session._send_recognized_text = _send
+    asyncio.run(session.handle_text("解绑"))
+    asyncio.run(session.handle_text("取消"))
+    assert posts == []
+    assert session.state == session.ASK_AUTH_CODE
+    assert conn.voice_activation_handler is session
+    assert said[-1] == "好的，那先不解绑。"
+
+
+def test_unbind_failure_does_not_reboot():
+    said = []
+    rebooted = []
+    conn = _skill_conn("skills")
+    session = VoiceActivationSession(conn, stage="skills")
+    conn.voice_activation_handler = session
+
+    async def _post(_path, _payload):
+        raise RuntimeError("删除设备失败")
+
+    async def _say(text):
+        said.append(text)
+
+    async def _reboot(failure_prompt=None):
+        rebooted.append(failure_prompt)
+
+    session._post = _post
+    session._say = _say
+    session._reboot_device = _reboot
+    asyncio.run(session.perform_unbind())
+    assert said == ["解绑失败，已恢复原来的绑定。"]
+    assert rebooted == []
+    assert conn.voice_activation_handler is session
+    assert session.state != session.REBOOTING
+
+
+def test_unbind_sms_hook_blocks_until_enabled():
+    said = []
+    posts = []
+    conn = _skill_conn("done")
+    session = VoiceActivationSession(conn, stage="skills")
+    session._unbind_standalone = True
+    conn.voice_activation_handler = session
+
+    async def _post(path, _payload):
+        posts.append(path)
+
+    async def _say(text):
+        said.append(text)
+
+    session._post = _post
+    session._say = _say
+    voice_activation.UNBIND_SMS_VERIFY_ENABLED = True
+    try:
+        asyncio.run(session.perform_unbind())
+    finally:
+        voice_activation.UNBIND_SMS_VERIFY_ENABLED = False
+    assert voice_activation.UNBIND_SMS_VERIFY_ENABLED is False
+    assert posts == []
+    assert said == ["解绑前需要短信验证，这项校验还没开放。"]
+    assert conn.voice_activation_handler is None
+
+
+def test_nickname_does_not_treat_unbind_as_command():
+    conn = _FakeConn('{"intent":"unclear","nickname":""}')
+    session, said = _guided_session(conn, "nickname", VoiceActivationSession.ASK_NICKNAME)
+    posts = []
+
+    async def _post(path, _payload):
+        posts.append(path)
+
+    session._post = _post
+    asyncio.run(session.handle_text("解绑"))
+    assert posts == []
+    assert conn.calls
 
 
 def test_retry_negation_does_not_retry():

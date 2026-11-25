@@ -126,4 +126,11 @@ public class VoiceActivationController {
         voiceActivationService.completeSkills(dto.getMacAddress());
         return new Result<>();
     }
+
+    @PostMapping("/unbind")
+    @Operation(summary = "解除技能绑定")
+    public Result<Void> unbind(@Valid @RequestBody VoiceActivationMacDTO dto) {
+        voiceActivationService.unbind(dto.getMacAddress());
+        return new Result<>();
+    }
 }

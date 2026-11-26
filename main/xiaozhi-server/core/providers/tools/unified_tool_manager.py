@@ -4,6 +4,7 @@ from typing import Dict, List, Optional, Any
 from config.logger import setup_logging
 from plugins_func.register import Action, ActionResponse
 from .base import ToolType, ToolDefinition, ToolExecutor
+from core.utils.performance_trace import log_perf
 
 
 class ToolManager:
@@ -93,7 +94,11 @@ class ToolManager:
 
             # 执行工具
             self.logger.info(f"执行工具: {tool_name}，参数: {arguments}")
-            result = await executor.execute(self.conn, tool_name, arguments)
+            log_perf(self.conn, "tool_start", tool_name=tool_name)
+            try:
+                result = await executor.execute(self.conn, tool_name, arguments)
+            finally:
+                log_perf(self.conn, "tool_end", tool_name=tool_name)
             self.logger.debug(f"工具执行结果: {result}")
             return result
 

@@ -19,6 +19,7 @@ from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.utils.output_counter import add_device_output
 from core.handle.reportHandle import enqueue_tts_report
 from core.handle.sendAudioHandle import sendAudioMessage
+from core.utils.performance_trace import log_perf
 from core.utils.util import audio_bytes_to_data_stream, audio_to_data_stream
 from core.providers.tts.dto.dto import (
     TTSMessageDTO,
@@ -148,6 +149,9 @@ class TTSProviderBase(ABC):
             return
 
         self._last_opus_drop_reason = None
+        if not getattr(self, "_perf_first_opus_logged", False):
+            log_perf(self.conn, "first_opus_ready", provider=type(self).__name__)
+            self._perf_first_opus_logged = True
         self._produced_audio_frames = getattr(self, "_produced_audio_frames", 0) + 1
         logger.bind(tag=TAG).debug(f"推送数据到队列里面帧数～～ {len(opus_data)}")
         self.tts_audio_queue.put((SentenceType.MIDDLE, opus_data, None, getattr(self, 'current_sentence_id', None)))
@@ -334,6 +338,9 @@ class TTSProviderBase(ABC):
         # 对于单句的文本，进行分段处理
         segments = re.split(r"([。！？!?；;\n])", content_detail)
         for seg in segments:
+            if seg and not getattr(conn, "_perf_tts_text_enqueued", False):
+                log_perf(conn, "first_tts_text_enqueue", source="tool_result")
+                conn._perf_tts_text_enqueued = True
             self.tts_text_queue.put(
                 TTSMessageDTO(
                     sentence_id=sentence_id,
@@ -545,6 +552,8 @@ class TTSProviderBase(ABC):
                 if message.sentence_id != self.conn.sentence_id:
                     continue
                 if message.sentence_type == SentenceType.FIRST:
+                    self._perf_first_opus_logged = False
+                    self._perf_text_dequeue_logged = False
                     self.current_sentence_id = message.sentence_id
                     self.tts_stop_request = False
                     self.processed_chars = 0
@@ -552,6 +561,9 @@ class TTSProviderBase(ABC):
                     self.is_first_sentence = True
                     self.tts_audio_first_sentence = True
                 elif ContentType.TEXT == message.content_type:
+                    if message.content_detail and not getattr(self, "_perf_text_dequeue_logged", False):
+                        log_perf(self.conn, "first_tts_text_dequeue", provider=type(self).__name__)
+                        self._perf_text_dequeue_logged = True
                     self.tts_text_buff.append(message.content_detail)
                     segment_text = self._get_segment_text()
                     if segment_text:

@@ -52,6 +52,7 @@ from core.utils.prompt_manager import PromptManager
 from core.utils.voiceprint_provider import VoiceprintProvider
 from core.utils.util import get_system_error_response
 from core.utils import textUtils
+from core.utils.performance_trace import log_perf
 
 
 TAG = __name__
@@ -188,6 +189,8 @@ class ConnectionHandler:
 
         # tts相关变量
         self.sentence_id = None
+        # 性能埋点只记录当前轮是否已经出现过首事件，不参与业务状态判断。
+        self._perf_tts_text_enqueued = False
         # 处理TTS响应没有文本返回
         self.tts_MessageText = ""
 
@@ -1342,12 +1345,14 @@ class ConnectionHandler:
     def chat(self, query, depth=0):
         # 保存当前任务的sentence_id到局部变量，避免被新任务覆盖
         current_sentence_id = None
+        llm_first_output_logged = False
 
         if query is not None:
             self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
+            self._perf_tts_text_enqueued = False
             current_sentence_id = str(uuid.uuid4().hex)
             self.sentence_id = current_sentence_id  # 更新共享属性
             self.dialogue.put(Message(role="user", content=query))
@@ -1415,6 +1420,11 @@ class ConnectionHandler:
                 self.system_introduced_speakers.add(cs)
                 speaker_for_system = cs
 
+            log_perf(
+                self,
+                "main_llm_request_start" if depth == 0 else "answer_llm_start",
+                depth=depth,
+            )
             if self.intent_type == "function_call" and functions is not None:
                 # 使用支持functions的streaming接口
                 llm_responses = self.llm.response_with_functions(
@@ -1519,6 +1529,17 @@ class ConnectionHandler:
                                         # 清理 delta 中可能泄漏的 JSON 闭合垃圾
                                         new_part = self._clean_response_garbage(new_part)
                                         if new_part:
+                                            if not llm_first_output_logged:
+                                                log_perf(
+                                                    self,
+                                                    "main_llm_first_output_ready" if depth == 0 else "answer_llm_first_output_ready",
+                                                    output_type="direct_answer",
+                                                    depth=depth,
+                                                )
+                                                llm_first_output_logged = True
+                                            if not self._perf_tts_text_enqueued:
+                                                log_perf(self, "first_tts_text_enqueue", source="direct_answer")
+                                                self._perf_tts_text_enqueued = True
                                             tc["_da_sent"] = safe_end
                                             self.tts.tts_text_queue.put(
                                                 TTSMessageDTO(
@@ -1541,8 +1562,19 @@ class ConnectionHandler:
                         emotion_flag = False
 
                     if content is not None and len(content) > 0:
+                        if not llm_first_output_logged:
+                            log_perf(
+                                self,
+                                "main_llm_first_output_ready" if depth == 0 else "answer_llm_first_output_ready",
+                                output_type="text",
+                                depth=depth,
+                            )
+                            llm_first_output_logged = True
                         if not tool_call_flag:
                             response_message.append(content)
+                            if not self._perf_tts_text_enqueued:
+                                log_perf(self, "first_tts_text_enqueue", source="llm")
+                                self._perf_tts_text_enqueued = True
                             self.tts.tts_text_queue.put(
                                 TTSMessageDTO(
                                     sentence_id=current_sentence_id,
@@ -1630,6 +1662,15 @@ class ConnectionHandler:
                     )
 
             if not bHasError and len(tool_calls_list) > 0:
+                if not llm_first_output_logged:
+                    log_perf(
+                        self,
+                        "main_llm_first_output_ready" if depth == 0 else "answer_llm_first_output_ready",
+                        output_type="tool_call",
+                        tool_count=len(tool_calls_list),
+                        depth=depth,
+                    )
+                    llm_first_output_logged = True
                 # 处理 direct_answer 虚拟工具
                 direct_answer_calls = [tc for tc in tool_calls_list if tc["name"] == "direct_answer"]
                 real_tool_calls = [tc for tc in tool_calls_list if tc["name"] != "direct_answer"]
@@ -1647,6 +1688,9 @@ class ConnectionHandler:
                             if remaining:
                                 remaining = self._clean_response_garbage(remaining)
                                 if remaining:
+                                    if not self._perf_tts_text_enqueued:
+                                        log_perf(self, "first_tts_text_enqueue", source="direct_answer_flush")
+                                        self._perf_tts_text_enqueued = True
                                     self.tts.tts_text_queue.put(
                                         TTSMessageDTO(
                                             sentence_id=current_sentence_id,
@@ -1862,6 +1906,7 @@ class ConnectionHandler:
                         )
                     )
 
+            log_perf(self, "answer_llm_prepare", tool_count=len(need_llm_tools))
             self.chat(None, depth=depth + 1)
 
     def _report_worker(self):

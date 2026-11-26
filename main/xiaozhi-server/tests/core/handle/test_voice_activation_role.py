@@ -456,17 +456,13 @@ def test_supplement_collects_several_sentences_until_end():
     assert saved == ["说话温柔一点。少讲道理"]
 
 
-def test_supplement_end_without_content_requires_confirmation():
+def test_supplement_end_without_content_saves_directly():
+    """性格已确认过；没有补充时不再整体再问一次。"""
     conn = _FakeConn('{"action":"end"}')
     session, said, saved = _supplement_session(conn)
     asyncio.run(session.handle_text("没有"))
-    assert saved == []
-    assert session.state == session.CONFIRM_SUPPLEMENT
-    assert said[-1] == "那就用刚才选的角色，可以吗？"
-
-    session.conn = _FakeConn('{"intent":"accept"}')
-    asyncio.run(session.handle_text("对"))
     assert saved == [""]
+    assert "那就用刚才选的角色，可以吗？" not in said
 
 
 def test_supplement_confirm_can_add_more_and_restart():

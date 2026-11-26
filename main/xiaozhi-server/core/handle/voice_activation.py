@@ -1840,6 +1840,10 @@ class VoiceActivationSession:
         await self._say("好的，记下了。还有吗？说完请说没有了。")
 
     async def _finish_supplement(self):
+        # 性格模板已确认过；没有补充时不再整体再问一次「用刚才选的角色可以吗」。
+        if not self._supplement_text():
+            await self._save_role("")
+            return
         self.state = self.CONFIRM_SUPPLEMENT
         await self._repeat_prompt()
 

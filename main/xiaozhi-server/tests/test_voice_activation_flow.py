@@ -381,25 +381,37 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resumed.supplement_parts, ["说话温柔一点"])
 
     async def test_supplement_waits_for_end_and_confirmation(self):
-        for supplement in ([], ["说话温柔一点"]):
-            with self.subTest(supplement=supplement):
-                session = self.make_session("role")
-                session.state = session.ASK_SUPPLEMENT
-                session.supplement_parts = supplement.copy()
-                session._send_recognized_text = AsyncMock()
-                session._save_role = AsyncMock()
-                model = AsyncMock(side_effect=[
-                    {"intent": "wait"}, {"action": "end"}, {"intent": "accept"},
-                ])
-                with patch.object(voice, "_ask_llm_json", model):
-                    await session.handle_text("我想一下")
-                    self.assertEqual(session.state, session.ASK_SUPPLEMENT)
-                    self.assertEqual(session.supplement_parts, supplement)
-                    await session.handle_text("没有，要补充的。")
-                    self.assertEqual(session.state, session.CONFIRM_SUPPLEMENT)
-                    session._save_role.assert_not_awaited()
-                    await session.handle_text("可以")
-                session._save_role.assert_awaited_once_with("。".join(supplement))
+        session = self.make_session("role")
+        session.state = session.ASK_SUPPLEMENT
+        session.supplement_parts = ["说话温柔一点"]
+        session._send_recognized_text = AsyncMock()
+        session._save_role = AsyncMock()
+        model = AsyncMock(side_effect=[
+            {"intent": "wait"}, {"action": "end"}, {"intent": "accept"},
+        ])
+        with patch.object(voice, "_ask_llm_json", model):
+            await session.handle_text("我想一下")
+            self.assertEqual(session.state, session.ASK_SUPPLEMENT)
+            self.assertEqual(session.supplement_parts, ["说话温柔一点"])
+            await session.handle_text("没有，要补充的。")
+            self.assertEqual(session.state, session.CONFIRM_SUPPLEMENT)
+            session._save_role.assert_not_awaited()
+            await session.handle_text("可以")
+        session._save_role.assert_awaited_once_with("说话温柔一点")
+
+    async def test_supplement_end_without_content_saves_directly(self):
+        session = self.make_session("role")
+        session.state = session.ASK_SUPPLEMENT
+        session.supplement_parts = []
+        session._send_recognized_text = AsyncMock()
+        session._save_role = AsyncMock()
+        model = AsyncMock(side_effect=[{"intent": "wait"}, {"action": "end"}])
+        with patch.object(voice, "_ask_llm_json", model):
+            await session.handle_text("我想一下")
+            self.assertEqual(session.state, session.ASK_SUPPLEMENT)
+            await session.handle_text("没有，要补充的。")
+        session._save_role.assert_awaited_once_with("")
+        self.assertNotEqual(session.state, session.CONFIRM_SUPPLEMENT)
 
     async def test_stalled_playback_continues_after_legacy_wait(self):
         session = self.make_session("skills")

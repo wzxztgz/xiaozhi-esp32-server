@@ -278,8 +278,9 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     sequence = flow_control.get("sequence", 0)
 
     if packet_index == 0:
+        server_ms = int(time.time() * 1000)
         conn.logger.bind(tag=TAG).info(
-            f"首个TTS音频帧写入WebSocket: {len(opus_packet)}字节"
+            f"开始下发设备端音频 server_ms={server_ms} bytes={len(opus_packet)}"
         )
 
     if conn.conn_from_mqtt_gateway:

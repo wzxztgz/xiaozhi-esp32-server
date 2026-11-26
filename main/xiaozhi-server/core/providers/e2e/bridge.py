@@ -140,6 +140,8 @@ class E2EBridge:
             frames = self._barge.feed(pcm, aec=bool(getattr(self.conn, "client_aec", False)))
             if not frames or self.session is None:
                 return
+            self.conn._audio_rx_turn_logged = False
+            self.conn.note_uplink_audio_start(source="e2e_barge")
             self.conn.logger.bind(tag=__name__).info(
                 f"用户说完一个短句，停止播放并开始聆听: {len(frames)} 帧"
             )
@@ -149,10 +151,12 @@ class E2EBridge:
             for frame in frames:
                 await self.session.send_pcm(frame)
             return
+        self.conn.note_uplink_audio_start(source="e2e")
         self._barge.reset_utterance()
         await self.session.send_pcm(pcm)
 
     async def on_listen_start(self):
+        self.conn._audio_rx_turn_logged = False
         if self.session is not None:
             await self.session.listen_start()
 
@@ -391,6 +395,8 @@ class E2EBridge:
                 self._release_tool_ack()
             return
         self._turn_open = False
+        # 本轮播完后重新武装上行首包日志，便于下一轮对齐
+        self.conn._audio_rx_turn_logged = False
         if self._encoder is not None:
             tail = []
             self._encoder.encode_pcm_to_opus_stream(b"", True, tail.append)

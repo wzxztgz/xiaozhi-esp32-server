@@ -171,6 +171,8 @@ class ConnectionHandler:
         self.vad_last_voice_time = 0.0  # 记录用户最后一次说话的时间（毫秒）
         self.client_voice_stop = False
         self.last_is_voice = False
+        # 每轮上行只记一次「开始收到设备端音频」，供与 clock.sync 对齐
+        self._audio_rx_turn_logged = False
 
         # asr相关变量
         # 因为实际部署时可能会用到公共的本地ASR，不能把变量暴露给公共ASR
@@ -2056,6 +2058,16 @@ class ConnectionHandler:
                 f"清理结束: TTS队列大小={self.tts.tts_text_queue.qsize()}, 音频队列大小={self.tts.tts_audio_queue.qsize()}"
             )
 
+    def note_uplink_audio_start(self, source: str = "asr") -> None:
+        """本轮首次收到设备端音频时记一条带 server_ms 的日志。"""
+        if self._audio_rx_turn_logged:
+            return
+        self._audio_rx_turn_logged = True
+        server_ms = int(time.time() * 1000)
+        self.logger.bind(tag=TAG).info(
+            f"开始收到设备端音频 server_ms={server_ms} source={source}"
+        )
+
     def reset_audio_states(self):
         """
         重置所有音频相关状态(VAD + ASR)
@@ -2067,6 +2079,7 @@ class ConnectionHandler:
         self.client_voice_window.clear()
         self.last_is_voice = False
         self.vad_last_voice_time = 0.0
+        self._audio_rx_turn_logged = False
 
         # Clear ASR buffers
         self.asr_audio.clear()

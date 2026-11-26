@@ -46,3 +46,13 @@ I (...) Telemetry: EVENT {"event_name":"clock.sync","result":"success","duration
 - 探针失败（`result=failure`，`reason` 为 `all_lost` / `send_failed`）表示本轮未对齐，
   云端应退化为只使用设备内相对时间。
 - 锚点基于单调时钟，系统校时跳变不影响已记录的会话数据。
+
+服务端本轮音频时间线（epoch 毫秒，可与 `offset_ms` 对齐）：
+
+```text
+开始收到设备端音频 server_ms=... source=asr|e2e|e2e_barge
+开始下发设备端音频 server_ms=... bytes=...
+```
+
+- 上行：自动模式在 VAD 首次检出语音时记一次；手动模式在 listen 后首帧记一次；端到端在本轮首次转发 PCM 时记一次。
+- 下行：每句第一个 Opus 帧真正写入 WebSocket 时记一次。

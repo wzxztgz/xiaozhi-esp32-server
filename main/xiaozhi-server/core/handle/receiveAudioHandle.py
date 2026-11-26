@@ -53,6 +53,9 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
         if not hasattr(conn, "vad_resume_task") or conn.vad_resume_task.done():
             conn.vad_resume_task = asyncio.create_task(resume_vad_detection(conn))
         return
+    # 本轮上行起点：手动模式记首帧，自动模式记 VAD 首次检出语音
+    if conn.client_listen_mode == "manual" or have_voice:
+        conn.note_uplink_audio_start(source="asr")
     # 服务端AEC功能需要实时触发打断
     if conn.client_aec and have_voice and isBargeInAllowed(conn):
         if conn.client_is_speaking and conn.client_listen_mode != "manual":

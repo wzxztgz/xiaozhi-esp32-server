@@ -71,19 +71,25 @@
 
 请求：`{ "macAddress": "...", "nickname": "小助" }`
 
-仅当 `onboarding_status=nickname` 时更新智能体名称，然后把状态改为 `role`。
+首次引导（`onboarding_status=nickname`）时更新智能体名称，并把状态改为 `role`。绑定完成后也可再次调用：只改昵称，不改引导状态。
 
 `POST /device/voice-activation/role/templates`
 
 请求：`{ "macAddress": "..." }`
 
-仅当 `onboarding_status=role` 时，按排序返回仍在使用的性格模板。每项包含名称和豆包音色编码，例如 `[{"name":"可爱女生","voice":"saturn_zh_female_keainvsheng_tob"},{"name":"甜美小源","voice":"zh_female_tianmeixiaoyuan_uranus_bigtts"},{"name":"温婉珊珊","voice":"saturn_zh_female_wenwanshanshan_cs_tob"}]`。`sort < 0` 的模板不返回。
+首次引导（`onboarding_status=role`）或绑定完成后，按排序返回仍在使用的性格模板。每项包含名称和豆包音色编码，例如 `[{"name":"可爱女生","voice":"saturn_zh_female_keainvsheng_tob"},{"name":"甜美小源","voice":"zh_female_tianmeixiaoyuan_uranus_bigtts"},{"name":"温婉珊珊","voice":"saturn_zh_female_wenwanshanshan_cs_tob"}]`。`sort < 0` 的模板不返回。
 
 `POST /device/voice-activation/role`
 
 请求：`{ "macAddress": "...", "ownerTitle": "老板", "templateName": "英语老师", "supplement": "说话温柔一点" }`
 
-`supplement` 可空。仅当状态为 `role` 时，把模板的 `systemPrompt`、TTS 模型和音色抄到智能体，并追加主人称呼和补充，然后把状态改为 `skills`。`{{assistant_name}}` 仍留给配置下发时替换成昵称。
+`supplement` 可空。首次引导（状态为 `role`）时，把模板的 `systemPrompt`、TTS 模型和音色抄到智能体，并追加主人称呼和补充，然后把状态改为 `skills`。绑定完成后再次调用只改角色设定，不改引导状态。`{{assistant_name}}` 仍留给配置下发时替换成昵称。
+
+`POST /device/voice-activation/role/supplement`
+
+请求：`{ "macAddress": "...", "supplement": "说话温柔一点" }`
+
+绑定完成后可单独重写 `[补充设定]`。保留当前性格模板、音色和主人称呼；`supplement` 为空则清除原有补充。首次引导仍在 `role` 时不可调用。
 
 `POST /device/voice-activation/skills`
 
@@ -234,13 +240,32 @@
 - Tesla 地区由 portal-lite 环境变量 `TESLA_REGION`（CN / NA / EU）决定，语音侧不强制中国区。
 - 运营商会改写未报备的 `auth.tesla.cn` / `auth.tesla.com` 长链（`https` 变成 `*`、域名点号变空格）。短信仍发 Tesla 授权页，不做 302 短跳转；运营商需报备该域名。服务端日志打印完整授权链接，便于对照短信内容。
 
+### 2026-11-26
+
+- 绑定完成后支持重新设置助手昵称和角色性格。日常对话认「换昵称」「更换昵称」「重新绑定昵称」「改个名字」和「换性格」「更换角色性格」「重新绑定性格」「换个角色」等关键字，不走意图识别；「重新绑定」仍只重绑授权技能。
+- `/nickname`、`/role`、`/role/templates` 在首次引导之外也可调用：只更新对应字段，不把 `onboarding_status` 推回后续阶段。换完后刷新提示词并回到聊天，不重启设备。
+- 也可单独重做性格补充：认「补充性格」「性格补充」「重新补充」等关键字，走 `/role/supplement`，保留当前性格模板和主人称呼，只改或清除 `[补充设定]`。
+
 ## 后续操作
 
-升级、更换手机号仍不提供对话。解绑已经可以走语音：绑定完成后只认「解绑」「解除绑定」关键字，不走意图识别。否定和提问不执行。
+升级、更换手机号仍不提供对话。绑定完成后可用关键字重新设置昵称或性格，也可解绑：只认「换昵称」「换性格」「解绑」「解除绑定」等关键字，不走意图识别。否定和提问不执行。
 
 短信验证码先不打通。开关是 `UNBIND_SMS_VERIFY_ENABLED`（`core/handle/voice_activation.py` 里的 `_verify_unbind_sms`）。用户说解绑后，设备随机报一组 4 位数字，用户整句复述正确就直接删除，不用再说「确认」。复述不对时提示「验证码不正确」，再报一组新的验证码。说「取消」就停，说「再说一遍」重复当前这组。正式上线前把开关打开，并在 `_verify_unbind_sms` 里接上：播报绑定手机号、发送验证码、校验通过后再删除。
 
-解绑调用 `POST /device/voice-activation/unbind`。portal 在同一个事务里先删智能体和技能、再删设备；接口必须返回被删掉的 `device_id`。技能服务里这台设备已经不在时返回 `already_gone: true`，同样算技能绑定已经解除，不当作失败。接着把这台设备从账号里删掉（通讯录一起清），小智智能体和同一账号的其他设备保留。本地设备删掉后才播报「解绑成功。设备即将重启。」并调设备 MCP `self.qiniu.custom.restart`。重启后这台设备需要重新绑定。其他失败则播报「解绑失败，已恢复原来的绑定。」portal 还没删掉时会把引导状态改回去。端到端一听到「重新绑定」「绑定技能」或「解绑」就停掉上游应答，避免它抢先说解绑成功；引导期间麦克风回到原来的语音识别。
+解绑调用 `POST /device/voice-activation/unbind`。portal 在同一个事务里先删智能体和技能、再删设备；接口必须返回被删掉的 `device_id`。技能服务里这台设备已经不在时返回 `already_gone: true`，同样算技能绑定已经解除，不当作失败。接着把这台设备从账号里删掉（通讯录一起清），小智智能体和同一账号的其他设备保留。本地设备删掉后才播报「解绑成功。设备即将重启。」并调设备 MCP `self.qiniu.custom.restart`。重启后这台设备需要重新绑定。其他失败则播报「解绑失败，已恢复原来的绑定。」portal 还没删掉时会把引导状态改回去。端到端一听到「重新绑定」「换昵称」「换性格」「绑定技能」或「解绑」就停掉上游应答，避免它抢先说解绑成功；引导期间麦克风回到原来的语音识别。
+
+### 重新设置昵称 / 性格
+
+绑定完成后（`skills_manual` / `done`，或空值视为已完成）可以说：
+
+| 口令 | 行为 |
+| --- | --- |
+| 「换昵称」「更换昵称」「重新绑定昵称」「改个名字」 | 只重走昵称确认，写入后刷新提示词，回到聊天。不进入角色或技能引导，不重启 |
+| 「换性格」「更换角色性格」「重新绑定性格」「换个角色」 | 只重走性格选择和补充；主人称呼沿用当前提示词。写入后刷新提示词，回到聊天。不进入技能引导，不重启 |
+| 「补充性格」「性格补充」「重新补充」「重新补充性格」 | 保留当前性格模板，只重做补充设定；说「没有了」且无内容则清除补充。写入后刷新提示词，回到聊天，不重启 |
+| 「重新绑定」「重新绑定技能」「重新绑定瑞幸」 | 仍只重绑授权技能，语义不变 |
+
+口令里出现「技能」或点名瑞幸/滴滴/特斯拉时，一律走技能绑定/重绑，不会被换昵称、换性格、补充性格抢走。否定（「不要换昵称」「不要补充性格」）和提问（「换性格是什么意思」）不执行。昵称、角色首次引导进行中不抢这些口令。
 
 ## 第三阶段（方案 B）
 

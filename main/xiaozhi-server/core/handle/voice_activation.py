@@ -257,13 +257,31 @@ _AUTH_SERVICE_ALIASES = (
     ("tesla", ("特斯拉",)),
 )
 _REBIND_COMMAND = re.compile(r"重新绑定|重新开通|再绑一次|再绑定一次|重绑")
+_NICKNAME_REBIND_COMMAND = re.compile(
+    r"(?:重新绑定|更换|换|改|重新设置|重新起)(?:一下|下|个)?(?:助手)?昵称"
+    r"|改(?:一下|下|个)?名字|重新起名"
+)
+_PERSONA_REBIND_COMMAND = re.compile(
+    r"(?:重新绑定|更换|换|改|重新选|重新设置)(?:一下|下|个)?(?:角色)?性格"
+    r"|(?:换|改|更换)(?:一下|下|个)?角色"
+)
+# 只重做补充设定，不换性格模板。放在换性格之前匹配，避免「补充性格」被当成换性格。
+_SUPPLEMENT_REBIND_COMMAND = re.compile(
+    r"(?:重新绑定|重新设置|更换|改)?(?:一下|下|个)?(?:角色)?性格补充"
+    r"|(?:重新)?补充(?:一下|下|个)?(?:角色)?性格"
+    r"|重新补充|改补充|更换补充"
+)
 _UNBIND_COMMAND = re.compile(r"解除绑定|解绑")
 _BIND_COMMAND = re.compile(r"绑定(?:一下|下|个)?技能|技能绑定")
 _NAMED_BIND_COMMAND = re.compile(r"绑定")
 _SKILL_NEGATION = re.compile(
     r"(?:不要|别|先别|不用|不想|先不|暂不|取消|能不|可不|并不|没有|勿)"
     r"(?:重新|再)?"
-    r"(?:解除绑定|解绑|绑定|开通)"
+    r"(?:解除绑定|解绑|绑定|开通"
+    r"|换(?:一下|下|个)?(?:助手)?昵称|改(?:一下|下|个)?(?:助手)?昵称|更换(?:助手)?昵称"
+    r"|换(?:一下|下|个)?(?:角色)?性格|改(?:一下|下|个)?(?:角色)?性格|更换(?:角色)?性格"
+    r"|换(?:一下|下|个)?角色|改(?:一下|下|个)?角色"
+    r"|补充(?:一下|下|个)?(?:角色)?性格|性格补充|重新补充|改补充|更换补充)"
 )
 # 正式上线前改为 True，并在 _verify_unbind_sms 里接上验证码对话。
 # 当前关闭：用户复述对 4 位验证码后直接删除设备和智能体。
@@ -527,6 +545,16 @@ def _unbind_confirm_decision(text):
 def _skill_command_intent(compact, services):
     if _UNBIND_COMMAND.search(compact):
         return "unbind"
+    # 点名了技能或说了「技能」时，优先走技能绑定/重绑，不被换昵称、换性格抢走。
+    skill_focus = bool(services) or ("技能" in compact)
+    # 换昵称 / 性格补充 / 换性格要先于泛化的「重新绑定」，否则光说「重新绑定」会被当成重绑技能。
+    if not skill_focus:
+        if _NICKNAME_REBIND_COMMAND.search(compact):
+            return "rebind_nickname"
+        if _SUPPLEMENT_REBIND_COMMAND.search(compact):
+            return "rebind_supplement"
+        if _PERSONA_REBIND_COMMAND.search(compact):
+            return "rebind_persona"
     if _REBIND_COMMAND.search(compact):
         return "rebind"
     if _BIND_COMMAND.search(compact):
@@ -960,6 +988,15 @@ async def dispatch_skill_keyword(conn, command):
     if intent == "blocked":
         await say_blocked_skill(conn)
         return True
+    if intent == "rebind_nickname":
+        await start_nickname_rebind(conn)
+        return True
+    if intent == "rebind_supplement":
+        await start_supplement_rebind(conn)
+        return True
+    if intent == "rebind_persona":
+        await start_persona_rebind(conn)
+        return True
     if intent in ("bind", "rebind"):
         await start_skills_onboarding(
             conn,
@@ -969,6 +1006,48 @@ async def dispatch_skill_keyword(conn, command):
         )
         return True
     return False
+
+
+async def _reject_busy_profile_rebind(conn):
+    handler = getattr(conn, "voice_activation_handler", None)
+    if handler is None:
+        return False
+    if hasattr(handler, "_say"):
+        await handler._say("当前还在完成其他设置，请稍后再试。")
+    return True
+
+
+async def start_nickname_rebind(conn):
+    """日常对话里说「换昵称」：只改助手名字，不重走角色和技能引导。"""
+    if await _reject_busy_profile_rebind(conn):
+        return
+    session = VoiceActivationSession(conn, stage="nickname", profile_rebind=True)
+    conn.voice_activation_handler = session
+    await session._say("好的，重新设置助手昵称。")
+    await session.start()
+
+
+async def start_persona_rebind(conn):
+    """日常对话里说「换性格」：只改角色模板和补充，不重走技能引导。"""
+    if await _reject_busy_profile_rebind(conn):
+        return
+    session = VoiceActivationSession(conn, stage="role", profile_rebind=True)
+    conn.voice_activation_handler = session
+    await session._say("好的，重新选择性格。")
+    await session.start()
+
+
+async def start_supplement_rebind(conn):
+    """日常对话里说「补充性格」：保留当前性格模板，只重做补充设定。"""
+    if await _reject_busy_profile_rebind(conn):
+        return
+    session = VoiceActivationSession(
+        conn, stage="role", profile_rebind=True, supplement_only=True
+    )
+    conn.voice_activation_handler = session
+    session._start_idle_watch()
+    await session._say("好的，重新补充角色性格。")
+    await session._ask_supplement()
 
 
 async def start_unbind(conn):
@@ -1123,7 +1202,17 @@ class VoiceActivationSession:
                 wanted.append(service)
         return [pair for pair in cls.DIRECT_AUTH if pair[0] in wanted]
 
-    def __init__(self, conn, stage="bind", announce_bind_success=False, include_auth=False, rebind_auth=False, ask_auth_consent=False):
+    def __init__(
+        self,
+        conn,
+        stage="bind",
+        announce_bind_success=False,
+        include_auth=False,
+        rebind_auth=False,
+        ask_auth_consent=False,
+        profile_rebind=False,
+        supplement_only=False,
+    ):
         self.conn = conn
         self.stage = stage
         if stage == "bind":
@@ -1180,6 +1269,10 @@ class VoiceActivationSession:
         self.ask_auth_consent = ask_auth_consent
         # 用户说「重新绑定」时，已开通的授权技能也再走一遍。
         self.rebind_auth = rebind_auth
+        # 日常对话里临时换昵称、换性格或只改补充。完成后卸掉会话，不推进后续引导。
+        self._profile_rebind = profile_rebind
+        # 只重做补充设定时跳过性格模板选择，走 /role/supplement。
+        self._supplement_only = supplement_only
         # 日常对话里临时拉起的解绑。取消或失败后卸掉，避免停在技能引导里。
         self._unbind_standalone = False
         self._state_before_unbind = None
@@ -1712,6 +1805,9 @@ class VoiceActivationSession:
             await self._say(f"{self.nickname}这个名字刚才没存上，要我再试一次吗？")
             return
         await self.conn.refresh_agent_prompt()
+        if self._profile_rebind:
+            await self._finish_profile_rebind(f"好，以后叫我{self.nickname}。")
+            return
         self.stage = "role"
         self.conn.voice_onboarding = "role"
         await self._begin_persona()
@@ -1869,26 +1965,50 @@ class VoiceActivationSession:
 
     async def _save_role(self, supplement):
         try:
-            await self._post(
-                "/device/voice-activation/role",
-                {
-                    "macAddress": self._mac(),
-                    "ownerTitle": self.owner_title or _OWNER_DEFAULT,
-                    "templateName": self.persona_name,
-                    "supplement": supplement,
-                },
-            )
+            if self._supplement_only:
+                await self._post(
+                    "/device/voice-activation/role/supplement",
+                    {"macAddress": self._mac(), "supplement": supplement},
+                )
+            else:
+                await self._post(
+                    "/device/voice-activation/role",
+                    {
+                        "macAddress": self._mac(),
+                        "ownerTitle": self.owner_title or _OWNER_DEFAULT,
+                        "templateName": self.persona_name,
+                        "supplement": supplement,
+                    },
+                )
         except Exception as exc:
             self.conn.logger.bind(tag=TAG).warning(f"保存角色设定失败: {exc}")
             await self._say("刚才没能保存角色设定，要我再试一次吗？")
             return
         await self.conn.refresh_agent_prompt()
+        if self._profile_rebind:
+            if self._supplement_only:
+                await self._finish_profile_rebind("好，性格补充已经改好了。")
+            else:
+                await self._finish_profile_rebind(f"好，性格已经换成{self.persona_name}。")
+            return
         self.conn.voice_onboarding = "skills"
         self.stage = "skills"
         self.include_auth = True
         self.ask_auth_consent = True
         self._reboot_after_general = True
         await self._advance_after_skill_prompt("角色设好了。", self._announce_skills)
+
+    async def _finish_profile_rebind(self, message):
+        """换昵称、换性格或改补充完成后，卸掉临时会话，回到日常聊天。"""
+        task = self._idle_task
+        if task is not None and not task.done():
+            task.cancel()
+        if getattr(self.conn, "voice_activation_handler", None) is self:
+            self.conn.voice_activation_handler = None
+        summary = (message or "").strip() or "好，已经改好了。"
+        if not summary.endswith("。"):
+            summary += "。"
+        await self._say(summary + "现在可以开始聊天了。")
 
     async def _announce_skills(self):
         await self._advance_after_skill_prompt("接下来绑定技能。", self._bind_skills)
@@ -2895,7 +3015,8 @@ class VoiceActivationSession:
                 "auth_task_id", "auth_done", "auth_succeeded", "auth_failed", "auth_skipped",
                 "include_auth", "rebind_auth", "ask_auth_consent", "_named_services",
                 "_reboot_after_complete", "_reboot_after_general", "_completion_prefix",
-                "_auth_status_after_code", "_state_before_unbind", "_unbind_code",
+                "_auth_status_after_code", "_profile_rebind", "_supplement_only",
+                "_state_before_unbind", "_unbind_code",
             )
             snapshot = {field: getattr(self, field) for field in fields}
             if self.stage == "bind":

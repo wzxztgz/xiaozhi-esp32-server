@@ -20,10 +20,13 @@ import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
 import xiaozhi.common.page.PageData;
 import xiaozhi.common.service.impl.BaseServiceImpl;
+import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.ConvertUtils;
+import xiaozhi.common.validator.ValidatorUtils;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.security.password.PasswordUtils;
+import xiaozhi.modules.security.service.CaptchaService;
 import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.dao.SysUserDao;
 import xiaozhi.modules.sys.dto.AdminPageUserDTO;
@@ -49,6 +52,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
     private final AgentService agentService;
 
     private final SysParamsService sysParamsService;
+
+    private final CaptchaService captchaService;
 
     @Override
     public SysUserDTO getByUsername(String username) {
@@ -93,6 +98,7 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             entity.setRoleType(UserRoleTypeEnum.USER.value());
         }
         entity.setStatus(1);
+        entity.setSmsOtaEnabled(0);
 
         insert(entity);
     }
@@ -169,15 +175,19 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         Map<String, Object> params = new HashMap<String, Object>();
         params.put(Constant.PAGE, dto.getPage());
         params.put(Constant.LIMIT, dto.getLimit());
+        QueryWrapper<SysUserEntity> queryWrapper = new QueryWrapper<SysUserEntity>()
+                .like(StringUtils.isNotBlank(dto.getUsername()), "username", dto.getUsername())
+                .like(StringUtils.isNotBlank(dto.getMobile()), "mobile", dto.getMobile());
         IPage<SysUserEntity> page = baseDao.selectPage(
                 getPage(params, "id", true),
-                new QueryWrapper<SysUserEntity>().like(StringUtils.isNotBlank(dto.getMobile()), "username",
-                        dto.getMobile()));
+                queryWrapper);
         // 循环处理page获取回来的数据，返回需要的字段
         List<AdminPageUserVO> list = page.getRecords().stream().map(user -> {
             AdminPageUserVO adminPageUserVO = new AdminPageUserVO();
             adminPageUserVO.setUserid(user.getId().toString());
-            adminPageUserVO.setMobile(user.getUsername());
+            adminPageUserVO.setUsername(user.getUsername());
+            adminPageUserVO.setMobile(user.getMobile());
+            adminPageUserVO.setSmsOtaEnabled(user.getSmsOtaEnabled() == null ? 0 : user.getSmsOtaEnabled());
             String deviceCount = deviceService.selectCountByUserId(user.getId()).toString();
             adminPageUserVO.setDeviceCount(deviceCount);
             adminPageUserVO.setStatus(user.getStatus());
@@ -311,9 +321,136 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         entity.setUsername(name);
         entity.setPassword(PasswordUtils.encode(password));
         entity.setStatus(1);
+        entity.setSmsOtaEnabled(0);
         entity.setRoleType(roleType);
         entity.setSuperAdmin(SuperAdminEnum.NO.value());
         insert(entity);
+    }
+
+    @Override
+    public String assertMobileAvailable(Long excludeUserId, String mobile) {
+        String normalized = StringUtils.trimToEmpty(mobile);
+        if (!ValidatorUtils.isValidPhone(normalized)) {
+            throw new RenException(ErrorCode.PHONE_FORMAT_ERROR);
+        }
+        QueryWrapper<SysUserEntity> wrapper = new QueryWrapper<SysUserEntity>()
+                .eq("mobile", normalized);
+        if (excludeUserId != null) {
+            wrapper.ne("id", excludeUserId);
+        }
+        Long count = sysUserDao.selectCount(wrapper);
+        if (count != null && count > 0) {
+            throw new RenException(ErrorCode.MOBILE_ALREADY_BOUND);
+        }
+        return normalized;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void bindMobile(Long userId, String mobile, String code) {
+        if (userId == null) {
+            throw new RenException(ErrorCode.USER_NOT_LOGIN);
+        }
+        SysUserEntity user = sysUserDao.selectById(userId);
+        if (user == null) {
+            throw new RenException(ErrorCode.TOKEN_INVALID);
+        }
+        String normalized = assertMobileAvailable(userId, mobile);
+        if (StringUtils.isBlank(code) || !captchaService.validateSMSValidateCode(normalized, code.trim(), true)) {
+            throw new RenException(ErrorCode.SMS_CODE_ERROR);
+        }
+        SysUserEntity update = new SysUserEntity();
+        update.setId(userId);
+        update.setMobile(normalized);
+        sysUserDao.updateById(update);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void bindRegistrationMobile(Long userId, String code) {
+        if (userId == null) {
+            throw new RenException(ErrorCode.USER_NOT_LOGIN);
+        }
+        SysUserEntity user = sysUserDao.selectById(userId);
+        if (user == null) {
+            throw new RenException(ErrorCode.TOKEN_INVALID);
+        }
+        String registrationMobile = extractRegistrationMobile(user.getUsername());
+        if (registrationMobile == null) {
+            throw new RenException(ErrorCode.USERNAME_NOT_MOBILE);
+        }
+        bindMobile(userId, registrationMobile, code);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateSmsOtaEnabled(Long userId, Integer enabled) {
+        if (userId == null) {
+            throw new RenException(ErrorCode.USER_NOT_LOGIN);
+        }
+        if (enabled == null || (enabled != 0 && enabled != 1)) {
+            throw new RenException(ErrorCode.PARAMS_GET_ERROR);
+        }
+        SysUserEntity user = sysUserDao.selectById(userId);
+        if (user == null) {
+            throw new RenException(ErrorCode.TOKEN_INVALID);
+        }
+        if (enabled == 1 && StringUtils.isBlank(user.getMobile())) {
+            throw new RenException(ErrorCode.SMS_OTA_REQUIRES_MOBILE);
+        }
+        SysUserEntity update = new SysUserEntity();
+        update.setId(userId);
+        update.setSmsOtaEnabled(enabled);
+        sysUserDao.updateById(update);
+    }
+
+    @Override
+    public UserDetail getCurrentUserDetail(Long userId, String token) {
+        if (userId == null) {
+            throw new RenException(ErrorCode.USER_NOT_LOGIN);
+        }
+        SysUserEntity user = sysUserDao.selectById(userId);
+        if (user == null) {
+            throw new RenException(ErrorCode.TOKEN_INVALID);
+        }
+        UserDetail detail = ConvertUtils.sourceToTarget(user, UserDetail.class);
+        populateUserMobileState(user, detail);
+        detail.setToken(token);
+        return detail;
+    }
+
+    public static void populateUserMobileState(SysUserEntity entity, UserDetail detail) {
+        if (entity == null || detail == null) {
+            return;
+        }
+        boolean bound = StringUtils.isNotBlank(entity.getMobile());
+        detail.setMobileBound(bound);
+        detail.setMaskedMobile(bound ? maskMobile(entity.getMobile()) : null);
+        detail.setSmsOtaEnabled(bound && Integer.valueOf(1).equals(entity.getSmsOtaEnabled()) ? 1 : 0);
+        detail.setRegistrationMobile(extractRegistrationMobile(entity.getUsername()));
+    }
+
+    public static String extractRegistrationMobile(String username) {
+        String trimmed = StringUtils.trimToEmpty(username);
+        if (ValidatorUtils.isValidPhone(trimmed)) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    public static String maskMobile(String mobile) {
+        String trimmed = StringUtils.trimToEmpty(mobile);
+        if (StringUtils.isBlank(trimmed)) {
+            return null;
+        }
+        int len = trimmed.length();
+        if (len > 8) {
+            return trimmed.substring(0, len - 8) + "****" + trimmed.substring(len - 4);
+        }
+        if (len > 4) {
+            return trimmed.substring(0, 1) + "****" + trimmed.substring(len - 2);
+        }
+        return "****";
     }
 
     private long countSuperAdmins() {

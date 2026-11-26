@@ -19,9 +19,9 @@
         </el-select>
       </el-form-item>
       <el-form-item :label="$t('firmwareDialog.version')" prop="version">
-        <el-input v-model="form.version" :placeholder="$t('firmwareDialog.versionPlaceholder')" />
+        <el-input v-model="form.version" :placeholder="$t('firmwareDialog.versionPlaceholder')" :disabled="isEditMode" />
       </el-form-item>
-      <el-form-item :label="$t('firmwareDialog.firmwareFile')" prop="firmwarePath">
+      <el-form-item v-if="!isEditMode" :label="$t('firmwareDialog.firmwareFile')" prop="firmwarePath">
         <el-upload ref="upload" class="upload-demo" action="#" :http-request="handleUpload"
           :before-upload="beforeUpload" :accept="'.bin,.apk,.wav'" :limit="1" :multiple="false" :auto-upload="true"
           :on-remove="handleRemove">
@@ -85,7 +85,7 @@ export default {
         ],
         version: [
           { required: true, message: this.$t('firmwareDialog.requiredVersion'), trigger: 'blur' },
-          { pattern: /^\d+\.\d+\.\d+$/, message: this.$t('firmwareDialog.versionFormatError'), trigger: 'blur' }
+          { pattern: /^\d+(\.\d+)*$/, message: this.$t('firmwareDialog.versionFormatError'), trigger: 'blur' }
         ],
         firmwarePath: [
           { required: false, message: this.$t('firmwareDialog.requiredFirmwareFile'), trigger: 'change' }
@@ -94,6 +94,9 @@ export default {
     }
   },
   computed: {
+    isEditMode() {
+      return !!this.form.id
+    },
     isTypeDisabled() {
       // 如果有id，说明是编辑模式，禁用类型选择
       return !!this.form.id

@@ -21,6 +21,7 @@ import xiaozhi.common.utils.MessageUtils;
 import xiaozhi.common.utils.Result;
 import xiaozhi.modules.device.dto.DeviceAddressBookAliasDTO;
 import xiaozhi.modules.device.dto.DeviceAddressBookPermissionDTO;
+import xiaozhi.modules.device.dto.DeviceBatchAutoUpdateDTO;
 import xiaozhi.modules.device.dto.DeviceUpdateDTO;
 import xiaozhi.modules.device.entity.DeviceAddressBookEntity;
 import xiaozhi.modules.device.entity.DeviceEntity;
@@ -135,6 +136,28 @@ class DeviceControllerTest {
 
         assertEquals("无权限操作该设备", result.getMsg());
         verify(addressBookService, never()).saveOrUpdate(OTHER_MAC, MAC, null, true);
+    }
+
+    @Test
+    @DisplayName("批量切换自动升级只传当前登录用户 ID")
+    void batchAutoUpdateUsesCurrentUserId() {
+        DeviceService deviceService = mock(DeviceService.class);
+        when(deviceService.batchUpdateAutoUpdate(USER_ID, List.of("d1", "d2"), 1)).thenReturn(2);
+        DeviceController controller = controller(deviceService, mock(DeviceAddressBookService.class));
+
+        DeviceBatchAutoUpdateDTO dto = new DeviceBatchAutoUpdateDTO();
+        dto.setDeviceIds(List.of("d1", "d2"));
+        dto.setAutoUpdate(1);
+
+        try (MockedStatic<SecurityUser> securityUser = mockStatic(SecurityUser.class)) {
+            securityUser.when(SecurityUser::getUser).thenReturn(currentUser());
+
+            Result<Integer> result = controller.batchUpdateAutoUpdate(dto);
+
+            assertEquals(0, result.getCode());
+            assertEquals(2, result.getData());
+            verify(deviceService).batchUpdateAutoUpdate(USER_ID, List.of("d1", "d2"), 1);
+        }
     }
 
     private DeviceController controller(DeviceService deviceService, DeviceAddressBookService addressBookService) {

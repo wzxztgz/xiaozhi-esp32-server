@@ -142,6 +142,16 @@ public interface DeviceService extends BaseService<DeviceEntity> {
     void manualAddDevice(Long userId, DeviceManualAddDTO dto);
 
     /**
+     * 批量修改当前用户所拥有设备的自动升级开关。
+     *
+     * @param userId     当前用户ID
+     * @param deviceIds  设备ID列表
+     * @param autoUpdate 0关闭 / 1开启
+     * @return 实际更新行数
+     */
+    int batchUpdateAutoUpdate(Long userId, List<String> deviceIds, Integer autoUpdate);
+
+    /**
      * 更新设备连接信息
      */
     void updateDeviceConnectionInfo(String agentId, String deviceId, String appVersion);

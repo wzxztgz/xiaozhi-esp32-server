@@ -36,8 +36,11 @@ import xiaozhi.modules.security.password.PasswordUtils;
 import xiaozhi.modules.security.service.CaptchaService;
 import xiaozhi.modules.security.service.SysUserTokenService;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.dto.BindMobileDTO;
+import xiaozhi.modules.sys.dto.BindRegistrationMobileDTO;
 import xiaozhi.modules.sys.dto.PasswordDTO;
 import xiaozhi.modules.sys.dto.RetrievePasswordDTO;
+import xiaozhi.modules.sys.dto.SmsOtaSettingDTO;
 import xiaozhi.modules.sys.dto.SysUserDTO;
 import xiaozhi.modules.sys.service.SysDictDataService;
 import xiaozhi.modules.sys.service.SysParamsService;
@@ -173,6 +176,47 @@ public class LoginController {
         Result<UserDetail> result = new Result<>();
         result.setData(user);
         return result;
+    }
+
+    @PostMapping("/mobile/send-code")
+    @Operation(summary = "发送账号绑定手机号短信验证码")
+    public Result<Void> sendBindMobileCode(@RequestBody SmsVerificationDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        boolean validate = captchaService.validate(dto.getCaptchaId(), dto.getCaptcha(), false);
+        if (!validate) {
+            throw new RenException(ErrorCode.SMS_CAPTCHA_ERROR);
+        }
+        Long userId = SecurityUser.getUserId();
+        String normalized = sysUserService.assertMobileAvailable(userId, dto.getPhone());
+        captchaService.sendSMSValidateCode(normalized);
+        return new Result<>();
+    }
+
+    @PutMapping("/mobile/bind")
+    @Operation(summary = "绑定或换绑账号手机号")
+    public Result<UserDetail> bindMobile(@RequestBody BindMobileDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        UserDetail current = SecurityUser.getUser();
+        sysUserService.bindMobile(current.getId(), dto.getMobile(), dto.getCode());
+        return new Result<UserDetail>().ok(sysUserService.getCurrentUserDetail(current.getId(), current.getToken()));
+    }
+
+    @PutMapping("/mobile/bind-registration")
+    @Operation(summary = "使用注册手机号绑定账号（需短信验证）")
+    public Result<UserDetail> bindRegistrationMobile(@RequestBody BindRegistrationMobileDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        UserDetail current = SecurityUser.getUser();
+        sysUserService.bindRegistrationMobile(current.getId(), dto.getCode());
+        return new Result<UserDetail>().ok(sysUserService.getCurrentUserDetail(current.getId(), current.getToken()));
+    }
+
+    @PutMapping("/mobile/sms-ota")
+    @Operation(summary = "设置账号 OTA 升级短信通知开关")
+    public Result<UserDetail> updateSmsOtaEnabled(@RequestBody SmsOtaSettingDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        UserDetail current = SecurityUser.getUser();
+        sysUserService.updateSmsOtaEnabled(current.getId(), dto.getSmsOtaEnabled());
+        return new Result<UserDetail>().ok(sysUserService.getCurrentUserDetail(current.getId(), current.getToken()));
     }
 
     @PutMapping("/change-password")

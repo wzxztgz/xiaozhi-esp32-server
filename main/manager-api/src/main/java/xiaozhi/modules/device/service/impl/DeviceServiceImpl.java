@@ -24,6 +24,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
@@ -52,17 +53,19 @@ import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.common.utils.DateUtils;
 import xiaozhi.common.utils.JsonUtils;
+import xiaozhi.modules.device.controller.OTAMagController;
 import xiaozhi.modules.device.dao.DeviceDao;
 import xiaozhi.modules.device.dto.DeviceManualAddDTO;
 import xiaozhi.modules.device.dto.DevicePageUserDTO;
 import xiaozhi.modules.device.dto.DeviceReportReqDTO;
 import xiaozhi.modules.device.dto.DeviceReportRespDTO;
 import xiaozhi.modules.device.entity.DeviceEntity;
-import xiaozhi.modules.device.entity.OtaEntity;
+import xiaozhi.modules.device.entity.OtaReleaseEntity;
 import xiaozhi.modules.device.service.CellLocationService;
 import xiaozhi.modules.device.service.DeviceAddressBookService;
 import xiaozhi.modules.device.service.DeviceService;
-import xiaozhi.modules.device.service.OtaService;
+import xiaozhi.modules.device.service.OtaReleaseService;
+import xiaozhi.modules.device.utils.OtaVersionUtils;
 import xiaozhi.modules.device.vo.UserShowDeviceListVO;
 import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.service.SysParamsService;
@@ -77,7 +80,7 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     private final SysUserUtilService sysUserUtilService;
     private final SysParamsService sysParamsService;
     private final RedisUtils redisUtils;
-    private final OtaService otaService;
+    private final OtaReleaseService otaReleaseService;
     private final DeviceAddressBookService deviceAddressBookService;
     private final CellLocationService cellLocationService;
 
@@ -227,7 +230,8 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             if (Integer.valueOf(1).equals(deviceById.getAutoUpdate())) {
                 String type = deviceReport.getBoard() == null ? null : deviceReport.getBoard().getType();
                 DeviceReportRespDTO.Firmware firmware = buildFirmwareInfo(type,
-                        deviceReport.getApplication() == null ? null : deviceReport.getApplication().getVersion());
+                        deviceReport.getApplication() == null ? null : deviceReport.getApplication().getVersion(),
+                        deviceById.getUserId());
                 response.setFirmware(firmware);
             }
         }
@@ -646,7 +650,7 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         return code;
     }
 
-    private DeviceReportRespDTO.Firmware buildFirmwareInfo(String type, String currentVersion) {
+    private DeviceReportRespDTO.Firmware buildFirmwareInfo(String type, String currentVersion, Long userId) {
         if (StringUtils.isBlank(type)) {
             return null;
         }
@@ -654,61 +658,64 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             currentVersion = "0.0.0";
         }
 
-        OtaEntity ota = otaService.getLatestOta(type);
+        OtaReleaseEntity release = otaReleaseService != null
+                ? otaReleaseService.findActiveReleaseForDevice(type, userId)
+                : null;
         DeviceReportRespDTO.Firmware firmware = new DeviceReportRespDTO.Firmware();
         String downloadUrl = null;
+        String targetVersion = currentVersion;
 
-        if (ota != null) {
-            // 如果设备没有版本信息，或者OTA版本比设备版本新，则返回下载地址
-            if (compareVersions(ota.getVersion(), currentVersion) > 0) {
-                String otaUrl = sysParamsService.getValue(Constant.SERVER_OTA, true);
-                if (StringUtils.isBlank(otaUrl) || otaUrl.equals("null")) {
-                    log.error("OTA地址未配置，请登录智控台，在参数管理找到【server.ota】配置");
-                    // 尝试从请求中获取
-                    HttpServletRequest request = ((ServletRequestAttributes) RequestContextHolder
-                            .getRequestAttributes())
-                            .getRequest();
+        if (release != null && OtaVersionUtils.isHigherVersion(release.getVersion(), currentVersion)) {
+            String otaUrl = sysParamsService.getValue(Constant.SERVER_OTA, true);
+            if (StringUtils.isBlank(otaUrl) || otaUrl.equals("null")) {
+                log.error("OTA地址未配置，请登录智控台，在参数管理找到【server.ota】配置");
+                ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder
+                        .getRequestAttributes();
+                if (attributes != null) {
+                    HttpServletRequest request = attributes.getRequest();
                     otaUrl = request.getRequestURL().toString();
                 }
-                // 将URL中的/ota/替换为/otaMag/download/
+            }
+            if (StringUtils.isNotBlank(otaUrl) && !otaUrl.equals("null")) {
                 String uuid = UUID.randomUUID().toString();
-                redisUtils.set(RedisKeys.getOtaIdKey(uuid), ota.getId());
+                redisUtils.set(RedisKeys.getOtaIdKey(uuid), OTAMagController.RELEASE_PREFIX + release.getId());
                 downloadUrl = otaUrl.replace("/ota/", "/otaMag/download/") + uuid;
+                targetVersion = release.getVersion();
             }
         }
 
-        firmware.setVersion(ota == null ? currentVersion : ota.getVersion());
+        firmware.setVersion(targetVersion);
         firmware.setUrl(downloadUrl == null ? Constant.INVALID_FIRMWARE_URL : downloadUrl);
         return firmware;
     }
 
-    /**
-     * 比较两个版本号
-     * 
-     * @param version1 版本1
-     * @param version2 版本2
-     * @return 如果version1 > version2返回1，version1 < version2返回-1，相等返回0
-     */
-    private static int compareVersions(String version1, String version2) {
-        if (version1 == null || version2 == null) {
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int batchUpdateAutoUpdate(Long userId, List<String> deviceIds, Integer autoUpdate) {
+        if (userId == null) {
+            throw new RenException(ErrorCode.USER_NOT_LOGIN);
+        }
+        if (autoUpdate == null || (autoUpdate != 0 && autoUpdate != 1)) {
+            throw new RenException(ErrorCode.PARAMS_GET_ERROR);
+        }
+        if (deviceIds == null || deviceIds.isEmpty()) {
             return 0;
         }
-
-        String[] v1Parts = version1.split("\\.");
-        String[] v2Parts = version2.split("\\.");
-
-        int length = Math.max(v1Parts.length, v2Parts.length);
-        for (int i = 0; i < length; i++) {
-            int v1 = i < v1Parts.length ? Integer.parseInt(v1Parts[i]) : 0;
-            int v2 = i < v2Parts.length ? Integer.parseInt(v2Parts[i]) : 0;
-
-            if (v1 > v2) {
-                return 1;
-            } else if (v1 < v2) {
-                return -1;
-            }
+        List<String> validIds = deviceIds.stream()
+                .filter(StringUtils::isNotBlank)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (validIds.isEmpty()) {
+            return 0;
         }
-        return 0;
+        UpdateWrapper<DeviceEntity> wrapper = new UpdateWrapper<>();
+        wrapper.eq("user_id", userId)
+                .in("id", validIds)
+                .set("auto_update", autoUpdate)
+                .set("updater", userId)
+                .set("update_date", new Date());
+        return deviceDao.update(null, wrapper);
     }
 
     @Override

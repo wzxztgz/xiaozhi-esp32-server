@@ -76,6 +76,12 @@
                   <CustomButton size="small" type="delete" icon="el-icon-delete" @click="deleteSelected">
                     {{ $t('device.unbind') }}
                   </CustomButton>
+                  <CustomButton size="small" icon="el-icon-check" :disabled="batchUpdatingAutoUpdate || filteredDeviceList.length === 0" @click="batchSetAutoUpdate(1)">
+                    {{ $t('device.batchEnableAutoUpdate') }}
+                  </CustomButton>
+                  <CustomButton size="small" icon="el-icon-close" :disabled="batchUpdatingAutoUpdate || filteredDeviceList.length === 0" @click="batchSetAutoUpdate(0)">
+                    {{ $t('device.batchDisableAutoUpdate') }}
+                  </CustomButton>
                 </div>
               </template>
             </CustomTable>
@@ -138,6 +144,7 @@ export default {
       userApi: null,
       firmwareTypes: [],
       mqttServiceAvailable: false,
+      batchUpdatingAutoUpdate: false,
     };
   },
   computed: {
@@ -437,6 +444,52 @@ export default {
         row.otaSwitch = !row.otaSwitch
         this.$message.error(msg || this.$t('message.error'))
       })
+    },
+    batchSetAutoUpdate(autoUpdate) {
+      const targetDevices = this.filteredDeviceList;
+      if (!targetDevices || targetDevices.length === 0) {
+        this.$message.warning(this.$t('device.noDevicesInList'));
+        return;
+      }
+      const confirmKey = autoUpdate === 1
+        ? 'device.confirmBatchEnableAutoUpdate'
+        : 'device.confirmBatchDisableAutoUpdate';
+      this.$confirm(
+        this.$t(confirmKey, { count: targetDevices.length }),
+        this.$t('message.warning'),
+        {
+          confirmButtonText: this.$t('button.ok'),
+          cancelButtonText: this.$t('button.cancel'),
+          type: 'warning',
+        }
+      ).then(() => {
+        const deviceIds = targetDevices.map((d) => d.device_id);
+        this.batchUpdatingAutoUpdate = true;
+        Api.device.batchUpdateAutoUpdate(
+          deviceIds,
+          autoUpdate,
+          ({ data }) => {
+            this.batchUpdatingAutoUpdate = false;
+            if (data && data.code === 0) {
+              const enabled = autoUpdate === 1;
+              targetDevices.forEach((d) => {
+                d.otaSwitch = enabled;
+              });
+              this.$message.success(
+                enabled
+                  ? this.$t('device.batchEnableAutoUpdateSuccess', { count: data.data ?? deviceIds.length })
+                  : this.$t('device.batchDisableAutoUpdateSuccess', { count: data.data ?? deviceIds.length })
+              );
+            } else {
+              this.$message.error((data && data.msg) || this.$t('message.error'));
+            }
+          },
+          (err) => {
+            this.batchUpdatingAutoUpdate = false;
+            this.$message.error((err && err.data && err.data.msg) || (err && err.msg) || this.$t('message.error'));
+          }
+        );
+      }).catch(() => {});
     },
     isGenerate(row) {
       const version = row.firmwareVersion.replace(/\./g, '');

@@ -183,26 +183,32 @@
       </div>
     </div>
 
+    <!-- 绑定手机号弹窗 -->
+    <BindMobileDialog v-model="isBindMobileDialogVisible" />
     <!-- 修改密码弹窗 -->
     <ChangePasswordDialog v-model="isChangePasswordDialogVisible" />
   </el-header>
 </template>
 
 <script>
+import userApi from "@/apis/module/user";
 import i18n, { changeLanguage } from "@/i18n";
 import featureManager from "@/utils/featureManager"; // 引入功能管理工具类
 import { mapActions, mapState } from "vuex";
+import BindMobileDialog from "./BindMobileDialog.vue";
 import ChangePasswordDialog from "./ChangePasswordDialog.vue"; // 引入修改密码弹窗组件
 
 export default {
   name: "HeaderBar",
   components: {
+    BindMobileDialog,
     ChangePasswordDialog,
   },
   props: ["devices"], // 接收父组件设备列表
   data() {
     return {
       search: "",
+      isBindMobileDialogVisible: false,
       isChangePasswordDialogVisible: false, // 控制修改密码弹窗的显示
       paramDropdownVisible: false,
       voiceCloneDropdownVisible: false,
@@ -327,6 +333,20 @@ export default {
           ],
         },
         {
+          label: this.userInfo.mobileBound
+            ? `${this.$t("header.bindMobile")} (${this.userInfo.maskedMobile})`
+            : this.$t("header.bindMobile"),
+          value: "bindMobile",
+        },
+        {
+          label:
+            this.userInfo.mobileBound && this.userInfo.smsOtaEnabled === 1
+              ? `${this.$t("header.smsOtaNotify")}: ${this.$t("common.enabled")}`
+              : `${this.$t("header.smsOtaNotify")}: ${this.$t("common.disabled")}`,
+          value: "toggleSmsOta",
+          disabled: !this.userInfo.mobileBound,
+        },
+        {
           label: this.$t("header.changePassword"),
           value: "changePassword",
         },
@@ -349,6 +369,36 @@ export default {
     async loadFeatureStatus() {
       // 等待featureManager初始化完成
       await featureManager.waitForInitialization();
+    },
+    // 显示绑定手机号弹窗
+    showBindMobileDialog() {
+      this.isBindMobileDialogVisible = true;
+      this.userMenuVisible = false;
+    },
+    // 切换升级短信通知开关
+    handleToggleSmsOta() {
+      if (!this.userInfo.mobileBound) {
+        this.$message.warning(this.$t("bindMobile.smsOtaNeedMobile"));
+        return;
+      }
+      const next = this.userInfo.smsOtaEnabled === 1 ? 0 : 1;
+      userApi.updateSmsOtaEnabled(
+        next,
+        ({ data }) => {
+          if (data.code === 0 && data.data) {
+            this.$store.commit("setUserInfo", data.data);
+            this.$message.success(
+              next === 1 ? this.$t("bindMobile.smsOtaEnabled") : this.$t("bindMobile.smsOtaDisabled")
+            );
+          } else {
+            this.$message.error(data.msg || this.$t("message.error"));
+          }
+        },
+        (err) => {
+          this.$message.error((err && err.msg) || this.$t("message.error"));
+        }
+      );
+      this.userMenuVisible = false;
     },
     // 显示修改密码弹窗
     showChangePasswordDialog() {
@@ -397,6 +447,12 @@ export default {
       } else {
         // 处理其他操作
         switch (action) {
+          case "bindMobile":
+            this.showBindMobileDialog();
+            break;
+          case "toggleSmsOta":
+            this.handleToggleSmsOta();
+            break;
           case "changePassword":
             this.showChangePasswordDialog();
             break;

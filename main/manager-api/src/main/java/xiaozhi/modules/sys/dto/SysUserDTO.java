@@ -58,6 +58,9 @@ public class SysUserDTO implements Serializable {
     @Schema(description = "手机号")
     private String mobile;
 
+    @Schema(description = "是否开启OTA升级短信通知 0关闭 1开启")
+    private Integer smsOtaEnabled;
+
     @Schema(description = "部门ID", requiredMode = Schema.RequiredMode.REQUIRED)
     @NotNull(message = "{sysuser.deptId.require}", groups = DefaultGroup.class)
     private Long deptId;

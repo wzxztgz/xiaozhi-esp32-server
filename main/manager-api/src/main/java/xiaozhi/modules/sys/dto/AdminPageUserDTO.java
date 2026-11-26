@@ -14,6 +14,9 @@ import lombok.Data;
 @Schema(description = "管理员分页用户的参数DTO")
 public class AdminPageUserDTO {
 
+    @Schema(description = "用户名")
+    private String username;
+
     @Schema(description = "手机号码")
     private String mobile;
 

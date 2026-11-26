@@ -34,6 +34,9 @@
               :loading-text="$t('modelConfig.loading')" :show-operations="true" :operations-label="$t('modelConfig.action')"
               :operations-width="140" :total="total" :current-page="currentPage" :page-size="pageSize"
               :page-size-options="pageSizeOptions" @size-change="handlePageSizeChange" @page-change="goToPage">
+              <template slot="mobile" slot-scope="scope">
+                <span>{{ scope.row.mobile || '-' }}</span>
+              </template>
               <template slot="roleType" slot-scope="scope">
                 <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
                 <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
@@ -77,7 +80,7 @@
       append-to-body>
       <el-form label-width="80px">
         <el-form-item :label="$t('user.username')">
-          <span>{{ currentUser.mobile }}</span>
+          <span>{{ currentUser.username }}</span>
         </el-form-item>
         <el-form-item :label="$t('roleManagement.role')">
           <el-select v-model="selectedRole" style="width: 100%" :placeholder="$t('roleManagement.selectRole')">
@@ -138,7 +141,8 @@ export default {
   methods: {
     initTableColumns() {
       this.tableColumns = [
-        { prop: "mobile", label: this.$t("user.username"), align: "center" },
+        { prop: "username", label: this.$t("user.username"), align: "center" },
+        { prop: "mobile", label: this.$t("user.mobile"), align: "center" },
         { prop: "roleType", label: this.$t("roleManagement.role"), align: "center" },
         { prop: "status", label: this.$t("user.status"), align: "center" },
         { prop: "createDate", label: this.$t("user.createDate"), align: "center" },
@@ -163,7 +167,7 @@ export default {
         {
           page: this.currentPage,
           limit: this.pageSize,
-          mobile: this.searchPhone,
+          username: this.searchPhone,
         },
         ({ data }) => {
           this.loading = false;

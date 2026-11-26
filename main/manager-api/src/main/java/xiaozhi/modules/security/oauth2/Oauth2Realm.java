@@ -29,6 +29,7 @@ import xiaozhi.modules.security.service.ShiroService;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
+import xiaozhi.modules.sys.service.impl.SysUserServiceImpl;
 
 /**
  * 认证
@@ -93,6 +94,7 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         // 转换成UserDetail对象
         UserDetail userDetail = ConvertUtils.sourceToTarget(userEntity, UserDetail.class);
+        SysUserServiceImpl.populateUserMobileState(userEntity, userDetail);
 
         userDetail.setToken(accessToken);
 

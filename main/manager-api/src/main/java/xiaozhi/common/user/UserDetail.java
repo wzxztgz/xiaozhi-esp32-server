@@ -20,4 +20,20 @@ public class UserDetail implements Serializable {
     private Integer roleType;
     private String token;
     private Integer status;
+    /**
+     * 脱敏手机号（未绑定为 null）
+     */
+    private String maskedMobile;
+    /**
+     * 是否已绑定手机号
+     */
+    private Boolean mobileBound;
+    /**
+     * 是否开启OTA升级短信通知 0关闭 1开启
+     */
+    private Integer smsOtaEnabled;
+    /**
+     * 可一键绑定的注册手机号（仅当 username 为合法国际手机号时非空）
+     */
+    private String registrationMobile;
 }

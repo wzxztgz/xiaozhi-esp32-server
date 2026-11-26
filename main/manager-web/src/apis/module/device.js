@@ -138,4 +138,27 @@ export default {
                 });
             }).send();
     },
+    // 批量切换当前用户设备的自动升级状态
+    batchUpdateAutoUpdate(deviceIds, autoUpdate, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/device/batch-auto-update`)
+            .method('PUT')
+            .data({ deviceIds, autoUpdate })
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('批量更新自动升级状态失败:', err);
+                RequestService.reAjaxFun(() => {
+                    this.batchUpdateAutoUpdate(deviceIds, autoUpdate, callback, failCallback);
+                });
+            }).send();
+    },
 }

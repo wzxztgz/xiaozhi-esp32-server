@@ -14,11 +14,12 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,6 +35,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.Parameters;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.constant.Constant;
@@ -43,8 +45,16 @@ import xiaozhi.common.redis.RedisKeys;
 import xiaozhi.common.redis.RedisUtils;
 import xiaozhi.common.utils.Result;
 import xiaozhi.common.validator.ValidatorUtils;
+import xiaozhi.modules.device.dto.OtaReleaseCreateDTO;
+import xiaozhi.modules.device.dto.OtaReleasePublishDTO;
+import xiaozhi.modules.device.dto.OtaReleaseUpdateDTO;
 import xiaozhi.modules.device.entity.OtaEntity;
+import xiaozhi.modules.device.entity.OtaReleaseEntity;
+import xiaozhi.modules.device.service.OtaReleaseService;
 import xiaozhi.modules.device.service.OtaService;
+import xiaozhi.modules.device.vo.OtaReleaseProgressVO;
+import xiaozhi.modules.device.vo.OtaReleaseVO;
+import xiaozhi.modules.device.vo.OtaUpstreamSyncResultVO;
 import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
@@ -55,13 +65,102 @@ import xiaozhi.modules.sys.service.SysParamsService;
 @RequiredArgsConstructor
 @RequestMapping("/otaMag")
 public class OTAMagController {
-    private static final Logger logger = LoggerFactory.getLogger(OTAController.class);
+    public static final String RELEASE_PREFIX = "release:";
+    private static final String FILE_PREFIX = "file:";
+
+    private static final Logger logger = LoggerFactory.getLogger(OTAMagController.class);
     private final OtaService otaService;
+    private final OtaReleaseService otaReleaseService;
     private final RedisUtils redisUtils;
     private final SysParamsService sysParamsService;
 
+    @GetMapping("/releases")
+    @Operation(summary = "分页查询 OTA 固件发布单")
+    @Parameters({
+            @Parameter(name = Constant.PAGE, description = "当前页码，从1开始", required = true),
+            @Parameter(name = Constant.LIMIT, description = "每页显示记录数", required = true)
+    })
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<PageData<OtaReleaseVO>> pageReleases(
+            @Parameter(hidden = true) @RequestParam Map<String, Object> params) {
+        return new Result<PageData<OtaReleaseVO>>().ok(otaReleaseService.page(params));
+    }
+
+    @GetMapping("/releases/{id}")
+    @Operation(summary = "查询单个 OTA 固件发布单详情")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseVO> getRelease(@PathVariable("id") String id) {
+        return new Result<OtaReleaseVO>().ok(otaReleaseService.getDetail(id));
+    }
+
+    @PostMapping("/releases")
+    @Operation(summary = "从上传文件创建 OTA 固件发布草稿")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseVO> createRelease(@Valid @RequestBody OtaReleaseCreateDTO dto) {
+        return new Result<OtaReleaseVO>().ok(otaReleaseService.createDraftFromUpload(dto));
+    }
+
+    @PutMapping("/releases/{id}")
+    @Operation(summary = "编辑 OTA 固件发布单备注与名称")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseVO> updateRelease(
+            @PathVariable("id") String id,
+            @RequestBody OtaReleaseUpdateDTO dto) {
+        return new Result<OtaReleaseVO>().ok(otaReleaseService.updateDraft(id, dto));
+    }
+
+    @PostMapping("/releases/sync")
+    @Operation(summary = "从上游清单同步固件生成发布草稿")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaUpstreamSyncResultVO> syncUpstream() {
+        return new Result<OtaUpstreamSyncResultVO>().ok(otaReleaseService.syncFromUpstream());
+    }
+
+    @PostMapping("/releases/{id}/publish")
+    @Operation(summary = "投放 OTA 固件发布单")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseVO> publishRelease(
+            @PathVariable("id") String id,
+            @RequestBody(required = false) OtaReleasePublishDTO dto) {
+        return new Result<OtaReleaseVO>().ok(otaReleaseService.publish(id, dto));
+    }
+
+    @PostMapping("/releases/{id}/pause")
+    @Operation(summary = "暂停 OTA 固件发布单")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseVO> pauseRelease(@PathVariable("id") String id) {
+        return new Result<OtaReleaseVO>().ok(otaReleaseService.pause(id));
+    }
+
+    @PostMapping("/releases/{id}/end")
+    @Operation(summary = "结束 OTA 固件发布单")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseVO> endRelease(@PathVariable("id") String id) {
+        return new Result<OtaReleaseVO>().ok(otaReleaseService.end(id));
+    }
+
+    @GetMapping("/releases/{id}/progress")
+    @Operation(summary = "按账号汇总 OTA 发布单升级进度")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<OtaReleaseProgressVO> getReleaseProgress(@PathVariable("id") String id) {
+        return new Result<OtaReleaseProgressVO>().ok(otaReleaseService.getProgress(id));
+    }
+
+    @GetMapping("/releases/{id}/download-url")
+    @Operation(summary = "获取 OTA 发布单临时下载凭证")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<String> getReleaseDownloadUrl(@PathVariable("id") String id) {
+        OtaReleaseEntity release = otaReleaseService.getById(id);
+        if (release == null) {
+            return new Result<String>().error(ErrorCode.OTA_RELEASE_NOT_FOUND);
+        }
+        String uuid = UUID.randomUUID().toString();
+        redisUtils.set(RedisKeys.getOtaIdKey(uuid), RELEASE_PREFIX + id);
+        return new Result<String>().ok(uuid);
+    }
+
     @GetMapping
-    @Operation(summary = "分页查询 OTA 固件信息")
+    @Operation(summary = "分页查询历史 OTA 固件信息（只读）")
     @Parameters({
             @Parameter(name = Constant.PAGE, description = "当前页码，从1开始", required = true),
             @Parameter(name = Constant.LIMIT, description = "每页显示记录数", required = true)
@@ -74,66 +173,15 @@ public class OTAMagController {
     }
 
     @GetMapping("{id}")
-    @Operation(summary = "信息 OTA 固件信息")
+    @Operation(summary = "查询历史 OTA 固件信息（只读）")
     @RequiresPermissions("sys:role:superAdmin")
     public Result<OtaEntity> get(@PathVariable("id") String id) {
         OtaEntity data = otaService.selectById(id);
         return new Result<OtaEntity>().ok(data);
     }
 
-    @PostMapping
-    @Operation(summary = "保存 OTA 固件信息")
-    @RequiresPermissions("sys:role:superAdmin")
-    public Result<Void> save(@RequestBody OtaEntity entity) {
-        if (entity == null) {
-            return new Result<Void>().error("固件信息不能为空");
-        }
-        if (StringUtils.isBlank(entity.getFirmwareName())) {
-            return new Result<Void>().error("固件名称不能为空");
-        }
-        if (StringUtils.isBlank(entity.getType())) {
-            return new Result<Void>().error("固件类型不能为空");
-        }
-        if (StringUtils.isBlank(entity.getVersion())) {
-            return new Result<Void>().error("版本号不能为空");
-        }
-        try {
-            otaService.save(entity);
-            return new Result<Void>();
-        } catch (RuntimeException e) {
-            return new Result<Void>().error(e.getMessage());
-        }
-    }
-
-    @DeleteMapping("/{id}")
-    @Operation(summary = "OTA 删除")
-    @RequiresPermissions("sys:role:superAdmin")
-    public Result<Void> delete(@PathVariable("id") String[] ids) {
-        if (ids == null || ids.length == 0) {
-            return new Result<Void>().error("删除的固件ID不能为空");
-        }
-        otaService.delete(ids);
-        return new Result<Void>();
-    }
-
-    @PutMapping("/{id}")
-    @Operation(summary = "修改 OTA 固件信息")
-    @RequiresPermissions("sys:role:superAdmin")
-    public Result<?> update(@PathVariable("id") String id, @RequestBody OtaEntity entity) {
-        if (entity == null) {
-            return new Result<>().error("固件信息不能为空");
-        }
-        entity.setId(id);
-        try {
-            otaService.update(entity);
-            return new Result<>();
-        } catch (RuntimeException e) {
-            return new Result<>().error(e.getMessage());
-        }
-    }
-
     @GetMapping("/getDownloadUrl/{id}")
-    @Operation(summary = "获取 OTA 固件下载链接")
+    @Operation(summary = "获取历史 OTA 固件下载链接")
     @RequiresPermissions("sys:role:superAdmin")
     public Result<String> getDownloadUrl(@PathVariable("id") String id) {
         String uuid = UUID.randomUUID().toString();
@@ -142,8 +190,8 @@ public class OTAMagController {
     }
 
     @GetMapping("/download/{uuid}")
-    @Operation(summary = "下载固件文件")
-    public ResponseEntity<byte[]> downloadFirmware(@PathVariable("uuid") String uuid) {
+    @Operation(summary = "流式下载固件文件")
+    public ResponseEntity<Resource> downloadFirmware(@PathVariable("uuid") String uuid) {
         String id = (String) redisUtils.get(RedisKeys.getOtaIdKey(uuid));
         if (StringUtils.isBlank(id)) {
             return ResponseEntity.notFound().build();
@@ -163,75 +211,34 @@ public class OTAMagController {
         redisUtils.set(downloadCountKey, downloadCount + 1);
 
         try {
-            // 获取固件信息
-            OtaEntity otaEntity = null;
-            if (id.indexOf("file:") == 0) {
-                id = id.substring(5);
-                otaEntity = new OtaEntity();
-                otaEntity.setFirmwarePath(id);
-                otaEntity.setType("assets");
-                otaEntity.setVersion("1.0.0");
-            } else {
-                otaEntity = otaService.selectById(id);
-            }
-
-            if (otaEntity == null || StringUtils.isBlank(otaEntity.getFirmwarePath())) {
+            FirmwareFileMeta meta = resolveDownloadMeta(id);
+            if (meta == null || StringUtils.isBlank(meta.firmwarePath())) {
                 logger.warn("Firmware not found or path is empty for ID: {}", id);
                 return ResponseEntity.notFound().build();
             }
 
-            // 获取文件路径 - 确保路径是绝对路径或正确的相对路径
-            String firmwarePath = otaEntity.getFirmwarePath();
-            String originalFilename = otaEntity.getType() + "_" + otaEntity.getVersion();
-            Path path;
-
-            // 检查是否是绝对路径
-            if (Paths.get(firmwarePath).isAbsolute()) {
-                path = Paths.get(firmwarePath);
-            } else {
-                // 如果是相对路径，则从当前工作目录解析
-                path = Paths.get(System.getProperty("user.dir"), firmwarePath);
+            Path path = resolveFilePath(meta.firmwarePath());
+            if (path == null) {
+                logger.error("Firmware file not found for ID: {}, path: {}", id, meta.firmwarePath());
+                return ResponseEntity.notFound().build();
             }
 
-            logger.info("Attempting to download firmware for ID: {}, DB path: {}, resolved path: {}",
-                    id, firmwarePath, path.toAbsolutePath());
-
-            if (!Files.exists(path) || !Files.isRegularFile(path)) {
-                // 尝试直接从firmware目录下查找文件名
-                String fileName = new File(firmwarePath).getName();
-                Path altPath = Paths.get(System.getProperty("user.dir"), "firmware", fileName);
-
-                logger.info("File not found at primary path, trying alternative path: {}", altPath.toAbsolutePath());
-
-                if (Files.exists(altPath) && Files.isRegularFile(altPath)) {
-                    path = altPath;
-                } else {
-                    logger.error("Firmware file not found at either path: {} or {}",
-                            path.toAbsolutePath(), altPath.toAbsolutePath());
-                    return ResponseEntity.notFound().build();
-                }
-            }
-
-            // 读取文件内容
-            byte[] fileContent = Files.readAllBytes(path);
-
-            // 设置响应头
-
-            if (firmwarePath.contains(".")) {
-                String extension = firmwarePath.substring(firmwarePath.lastIndexOf("."));
+            String originalFilename = meta.type() + "_" + meta.version();
+            if (meta.firmwarePath().contains(".")) {
+                String extension = meta.firmwarePath().substring(meta.firmwarePath().lastIndexOf("."));
                 originalFilename += extension;
             }
-
-            // 清理文件名，移除不安全字符
             String safeFilename = originalFilename.replaceAll("[^a-zA-Z0-9._-]", "_");
+            long fileSize = Files.size(path);
 
-            logger.info("Providing download for firmware ID: {}, filename: {}, size: {} bytes",
-                    id, safeFilename, fileContent.length);
+            logger.info("Streaming firmware download for ID: {}, filename: {}, size: {} bytes",
+                    id, safeFilename, fileSize);
 
             return ResponseEntity.ok()
                     .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .contentLength(fileSize)
                     .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + safeFilename + "\"")
-                    .body(fileContent);
+                    .body(new FileSystemResource(path));
         } catch (IOException e) {
             logger.error("Error reading firmware file for ID: {}", id, e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
@@ -249,9 +256,8 @@ public class OTAMagController {
             return new Result<String>().error("上传文件不能为空");
         }
 
-        // 检查文件扩展名
         String originalFilename = file.getOriginalFilename();
-        if (originalFilename == null) {
+        if (originalFilename == null || !originalFilename.contains(".")) {
             return new Result<String>().error("文件名不能为空");
         }
 
@@ -261,31 +267,22 @@ public class OTAMagController {
         }
 
         try {
-            // 计算文件的MD5值
             String md5 = calculateMD5(file);
 
-            // 设置存储路径
             String uploadDir = "uploadfile";
             Path uploadPath = Paths.get(uploadDir);
-
-            // 如果目录不存在，创建目录
             if (!Files.exists(uploadPath)) {
                 Files.createDirectories(uploadPath);
             }
 
-            // 使用MD5作为文件名，固定使用.bin扩展名
             String uniqueFileName = md5 + extension;
             Path filePath = uploadPath.resolve(uniqueFileName);
 
-            // 检查文件是否已存在
             if (Files.exists(filePath)) {
                 return new Result<String>().ok(filePath.toString());
             }
 
-            // 保存文件
             Files.copy(file.getInputStream(), filePath);
-
-            // 返回文件路径
             return new Result<String>().ok(filePath.toString());
         } catch (IOException e) {
             return new Result<String>().error("文件上传失败：" + e.getMessage());
@@ -301,34 +298,68 @@ public class OTAMagController {
             return new Result<String>().error(ErrorCode.OTA_URL_EMPTY);
         }
         logger.info("username:{},uploadAssetsBin size: {}", SecurityUser.getUser().getUsername(), file.getSize());
-        // 验证文件大小 (资源固件最大20MB)
         if (file.getSize() > 20 * 1024 * 1024) {
             return new Result<String>().error(ErrorCode.VOICE_CLONE_AUDIO_TOO_LARGE);
         }
-        // 普通用户只能每天上传50次
         if (SecurityUser.getUser().getSuperAdmin() == SuperAdminEnum.NO.value()) {
             String uploadCountKey = RedisKeys.getOtaUploadCountKey(SecurityUser.getUser().getId());
             Integer uploadCount = (Integer) Optional.ofNullable(redisUtils.get(uploadCountKey)).orElse(0);
             if (uploadCount >= 50) {
                 return new Result<String>().error(ErrorCode.OTA_UPLOAD_COUNT_EXCEED);
             }
-            // 增加上传次数
             redisUtils.increment(RedisKeys.getOtaUploadCountKey(SecurityUser.getUser().getId()),
                     RedisUtils.DEFAULT_EXPIRE);
         }
         Result<String> result = uploadFirmware(file);
 
-        // 生成资源文件路径
         if (StringUtils.isNotBlank(result.getData())) {
             String uuid = UUID.randomUUID().toString();
-            redisUtils.set(RedisKeys.getOtaIdKey(uuid), "file:" + result.getData());
+            redisUtils.set(RedisKeys.getOtaIdKey(uuid), FILE_PREFIX + result.getData());
             String downloadUrl = otaUrl.replace("/ota/", "/otaMag/download/") + uuid;
             result.setData(downloadUrl);
         }
         return result;
     }
 
+    private FirmwareFileMeta resolveDownloadMeta(String id) {
+        if (id.startsWith(FILE_PREFIX)) {
+            return new FirmwareFileMeta(id.substring(FILE_PREFIX.length()), "assets", "1.0.0");
+        }
+        if (id.startsWith(RELEASE_PREFIX)) {
+            OtaReleaseEntity release = otaReleaseService.getById(id.substring(RELEASE_PREFIX.length()));
+            if (release == null) {
+                return null;
+            }
+            return new FirmwareFileMeta(release.getFirmwarePath(), release.getType(), release.getVersion());
+        }
+        OtaEntity otaEntity = otaService.selectById(id);
+        if (otaEntity == null) {
+            return null;
+        }
+        return new FirmwareFileMeta(otaEntity.getFirmwarePath(), otaEntity.getType(), otaEntity.getVersion());
+    }
+
+    private Path resolveFilePath(String firmwarePath) {
+        Path path = Paths.get(firmwarePath).isAbsolute()
+                ? Paths.get(firmwarePath)
+                : Paths.get(System.getProperty("user.dir"), firmwarePath);
+        if (Files.exists(path) && Files.isRegularFile(path)) {
+            return path;
+        }
+        String fileName = new File(firmwarePath).getName();
+        Path altPath = Paths.get(System.getProperty("user.dir"), "firmware", fileName);
+        if (Files.exists(altPath) && Files.isRegularFile(altPath)) {
+            return altPath;
+        }
+        return null;
+    }
+
     private String calculateMD5(MultipartFile file) throws IOException {
-        return DigestUtil.md5Hex(file.getBytes());
+        try (var in = file.getInputStream()) {
+            return DigestUtil.md5Hex(in);
+        }
+    }
+
+    private record FirmwareFileMeta(String firmwarePath, String type, String version) {
     }
 }

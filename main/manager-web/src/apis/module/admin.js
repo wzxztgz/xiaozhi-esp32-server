@@ -5,14 +5,19 @@ import RequestService from '../httpRequest';
 export default {
     // 用户列表
     getUserList(params, callback) {
-        const queryParams = new URLSearchParams({
+        const query = new URLSearchParams({
             page: params.page,
-            limit: params.limit,
-            mobile: params.mobile
-        }).toString();
+            limit: params.limit
+        });
+        if (params.username) {
+            query.set('username', params.username);
+        }
+        if (params.mobile) {
+            query.set('mobile', params.mobile);
+        }
 
         RequestService.sendRequest()
-            .url(`${getServiceUrl()}/admin/users?${queryParams}`)
+            .url(`${getServiceUrl()}/admin/users?${query.toString()}`)
             .method('GET')
             .success((res) => {
                 RequestService.clearRequestTime()
@@ -21,7 +26,7 @@ export default {
             .networkFail((err) => {
                 console.error('请求失败:', err)
                 RequestService.reAjaxFun(() => {
-                    this.getUserList(callback)
+                    this.getUserList(params, callback)
                 })
             }).send()
     },

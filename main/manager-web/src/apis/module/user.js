@@ -200,5 +200,93 @@ export default {
                 });
             }).send()
     },
+    // 发送账号绑定手机号短信验证码
+    sendBindMobileCode(data, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/user/mobile/send-code`)
+            .method('POST')
+            .data(data)
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 绑定或换绑账号手机号
+    bindMobile(data, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/user/mobile/bind`)
+            .method('PUT')
+            .data(data)
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 使用注册手机号绑定账号
+    bindRegistrationMobile(data, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/user/mobile/bind-registration`)
+            .method('PUT')
+            .data(data)
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 设置账号 OTA 升级短信开关
+    updateSmsOtaEnabled(smsOtaEnabled, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/user/mobile/sms-ota`)
+            .method('PUT')
+            .data({ smsOtaEnabled })
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
 
 }

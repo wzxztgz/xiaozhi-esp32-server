@@ -17,8 +17,14 @@ public class AdminPageUserVO {
     @Schema(description = "设备数量")
     private String deviceCount;
 
-    @Schema(description = "手机号码")
+    @Schema(description = "用户名")
+    private String username;
+
+    @Schema(description = "绑定手机号码")
     private String mobile;
+
+    @Schema(description = "是否开启OTA升级短信通知 0关闭 1开启")
+    private Integer smsOtaEnabled;
 
     @Schema(description = "状态")
     private Integer status;

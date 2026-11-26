@@ -332,6 +332,11 @@ public interface Constant {
     String INVALID_FIRMWARE_URL = "http://xiaozhi.server.com:8002/xiaozhi/otaMag/download/NOT_ACTIVATED_FIRMWARE_THIS_IS_A_INVALID_URL";
 
     /**
+     * 上游 OTA 固件清单地址参数编码
+     */
+    String OTA_UPSTREAM_MANIFEST_URL = "ota.upstream_manifest_url";
+
+    /**
      * 字典类型
      */
     enum DictType {

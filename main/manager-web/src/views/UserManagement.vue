@@ -8,7 +8,9 @@
             <div class="operation-header">
               <h2 class="page-title">{{ $t('header.userManagement') }}</h2>
               <div class="right-operations">
-                <el-input :placeholder="$t('user.usernamePlaceholder')" v-model="searchPhone" class="search-input" clearable
+                <el-input :placeholder="$t('user.usernamePlaceholder')" v-model="searchUsername" class="search-input" clearable
+                  @keyup.enter.native="handleSearch" />
+                <el-input :placeholder="$t('user.searchPhone')" v-model="searchPhone" class="search-input" clearable
                   @keyup.enter.native="handleSearch" />
                 <CustomButton icon="el-icon-plus" type="add" @click="openCreateDialog">{{ $t('user.addUser') }}</CustomButton>
                 <CustomButton icon="el-icon-search" type="confirm" @click="handleSearch">{{ $t('user.search') }}</CustomButton>
@@ -33,6 +35,9 @@
             >
               <template slot="selection" slot-scope="scope">
                 <el-checkbox v-model="scope.row.selected"></el-checkbox>
+              </template>
+              <template slot="mobile" slot-scope="scope">
+                <span>{{ scope.row.mobile || '-' }}</span>
               </template>
               <template slot="roleType" slot-scope="scope">
                 <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
@@ -114,6 +119,7 @@ export default {
     return {
       showViewPassword: false,
       currentPassword: "",
+      searchUsername: "",
       searchPhone: "",
       userList: [],
       pageSizeOptions: [10, 20, 50, 100],
@@ -144,8 +150,13 @@ export default {
           align: 'center'
         },
         {
-          prop: 'mobile',
+          prop: 'username',
           label: this.$t('user.username'),
+          align: 'center'
+        },
+        {
+          prop: 'mobile',
+          label: this.$t('user.mobile'),
           align: 'center'
         },
         {
@@ -182,6 +193,7 @@ export default {
         {
           page: this.currentPage,
           limit: this.pageSize,
+          username: this.searchUsername,
           mobile: this.searchPhone,
         },
         ({ data }) => {

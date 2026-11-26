@@ -25,6 +25,7 @@ import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.Result;
 import xiaozhi.modules.device.dto.DeviceAddressBookAliasDTO;
 import xiaozhi.modules.device.dto.DeviceAddressBookPermissionDTO;
+import xiaozhi.modules.device.dto.DeviceBatchAutoUpdateDTO;
 import xiaozhi.modules.device.dto.DeviceManualAddDTO;
 import xiaozhi.modules.device.dto.DeviceRegisterDTO;
 import xiaozhi.modules.device.dto.DeviceToolsCallReqDTO;
@@ -129,6 +130,15 @@ public class DeviceController {
             return new Result<Void>().error(ErrorCode.UPDATE_DATA_FAILED);
         }
         return new Result<Void>();
+    }
+
+    @PutMapping("/batch-auto-update")
+    @Operation(summary = "批量修改当前用户设备的自动升级开关")
+    @RequiresPermissions("sys:role:normal")
+    public Result<Integer> batchUpdateAutoUpdate(@Valid @RequestBody DeviceBatchAutoUpdateDTO dto) {
+        UserDetail user = SecurityUser.getUser();
+        int updated = deviceService.batchUpdateAutoUpdate(user.getId(), dto.getDeviceIds(), dto.getAutoUpdate());
+        return new Result<Integer>().ok(updated);
     }
 
     @PostMapping("/manual-add")

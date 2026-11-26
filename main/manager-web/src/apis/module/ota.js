@@ -119,5 +119,232 @@ export default {
                     this.getDownloadUrl(id, callback);
                 });
             }).send();
+    },
+    // 分页查询 OTA 固件发布单
+    getReleaseList(params, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases`)
+            .method('GET')
+            .data(params)
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('获取OTA发布单列表失败:', err);
+                RequestService.reAjaxFun(() => {
+                    this.getReleaseList(params, callback, failCallback);
+                });
+            }).send();
+    },
+    // 获取 OTA 发布单详情
+    getReleaseInfo(id, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}`)
+            .method('GET')
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('获取OTA发布单详情失败:', err);
+                RequestService.reAjaxFun(() => {
+                    this.getReleaseInfo(id, callback, failCallback);
+                });
+            }).send();
+    },
+    // 紧急上传创建草稿发布单
+    createRelease(payload, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases`)
+            .method('POST')
+            .data(payload)
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('创建OTA发布草稿失败:', err);
+                RequestService.reAjaxFun(() => {
+                    this.createRelease(payload, callback, failCallback);
+                });
+            }).send();
+    },
+    // 更新 OTA 发布单名称与备注
+    updateRelease(id, payload, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}`)
+            .method('PUT')
+            .data(payload)
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('更新OTA发布单失败:', err);
+                RequestService.reAjaxFun(() => {
+                    this.updateRelease(id, payload, callback, failCallback);
+                });
+            }).send();
+    },
+    // 从上游清单同步固件生成草稿
+    syncUpstream(callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/sync`)
+            .method('POST')
+            .data({})
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('同步上游固件清单失败:', err);
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 投放发布单
+    publishRelease(id, payload, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}/publish`)
+            .method('POST')
+            .data(payload || {})
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('投放OTA发布单失败:', err);
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 暂停发布单
+    pauseRelease(id, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}/pause`)
+            .method('POST')
+            .data({})
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('暂停OTA发布单失败:', err);
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 结束发布单
+    endRelease(id, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}/end`)
+            .method('POST')
+            .data({})
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('结束OTA发布单失败:', err);
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 按账号查询发布单升级进度
+    getReleaseProgress(id, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}/progress`)
+            .method('GET')
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('获取OTA升级进度失败:', err);
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
+    },
+    // 获取发布单临时下载凭证
+    getReleaseDownloadUrl(id, callback, failCallback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/otaMag/releases/${id}/download-url`)
+            .method('GET')
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (failCallback) {
+                    failCallback(err);
+                }
+            })
+            .networkFail((err) => {
+                console.error('获取发布单下载链接失败:', err);
+                if (failCallback) {
+                    failCallback(err);
+                }
+            }).send();
     }
 }

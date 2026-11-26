@@ -29,7 +29,7 @@
       <el-form-item :label="$t('voiceClone.userId')" prop="userId">
         <el-select v-model="form.userId" :placeholder="$t('voiceClone.userIdPlaceholder')" filterable remote
           :remote-method="remoteSearchUser" :loading="userLoading" style="width: 100%">
-          <el-option v-for="user in userList" :key="user.userid" :label="user.mobile" :value="user.userid">
+          <el-option v-for="user in userList" :key="user.userid" :label="user.mobile ? `${user.username} (${user.mobile})` : user.username" :value="user.userid">
           </el-option>
         </el-select>
       </el-form-item>
@@ -144,7 +144,7 @@ export default {
         const params = {
           page: 1,
           limit: 20,
-          mobile: query
+          username: query
         };
         Api.admin.getUserList(params, (res) => {
           this.userLoading = false;

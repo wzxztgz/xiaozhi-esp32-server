@@ -22,6 +22,14 @@ public class SysUserEntity extends BaseEntity {
      */
     private String username;
     /**
+     * 绑定手机号
+     */
+    private String mobile;
+    /**
+     * 是否开启OTA升级短信通知 0：关闭 1：开启（默认关闭）
+     */
+    private Integer smsOtaEnabled;
+    /**
      * 密码
      */
     private String password;

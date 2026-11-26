@@ -1,0 +1,48 @@
+### 时钟对齐（`clock.sync`）
+
+`wall_time_ms` 来自 OTA 校时，未做往返延迟补偿，只能作粗参考，不能用于跨端耗时对齐。
+需要把端侧事件和服务端时间线对齐时，使用 `clock.sync`：
+
+- 每次音频通道打开后，设备通过 WebSocket 文本帧发送 4 个探针（间隔 150ms）：
+
+  ```json
+  {"type":"time_sync","id":7,"mono_us":123456789}
+  ```
+
+- 服务端原样回显 `id`、`mono_us`，并附上服务端 epoch 毫秒：
+
+  ```json
+  {"type":"time_sync","id":7,"mono_us":123456789,"server_ms":1795617738014}
+  ```
+
+- 设备取 **RTT 最小** 的样本作为锚点（NTP 经典做法，排队最少、误差最接近单向时延），
+  输出 `clock.sync` 事件，随后本轮结束，不再产生额外流量。
+
+| 字段 | 含义 |
+|---|---|
+| `rtt_ms` | 最优样本的往返时延 |
+| `offset_ms` | `服务端 epoch 毫秒 - 设备单调时钟毫秒` |
+| `anchor_mono_ms` | 锚点对应的设备单调时钟（毫秒） |
+| `anchor_server_ms` | 锚点对应的服务端 epoch（毫秒） |
+| `samples` / `sent` | 成功样本数 / 实际发送数 |
+
+云端换算任意事件的服务端时间：
+
+```text
+server_ms(event) = event.uptime_ms + offset_ms
+```
+
+误差上界约为 `rtt_ms / 2`。示例：
+
+```text
+I (...) Telemetry: EVENT {"event_name":"clock.sync","result":"success","duration_ms":601,
+  "attributes":{"source":"ws_probe","samples":"4","sent":"4","rtt_ms":"42","offset_ms":"-180",
+  "anchor_mono_ms":"22610","anchor_server_ms":"1795617743255"}}
+```
+
+说明：
+
+- 只有 WebSocket 链路支持探针；MQTT 链路上会跳过，不产生 `clock.sync`。
+- 探针失败（`result=failure`，`reason` 为 `all_lost` / `send_failed`）表示本轮未对齐，
+  云端应退化为只使用设备内相对时间。
+- 锚点基于单调时钟，系统校时跳变不影响已记录的会话数据。

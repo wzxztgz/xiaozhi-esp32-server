@@ -447,43 +447,18 @@ def test_supplement_collects_several_sentences_until_end():
 
     session.conn = _FakeConn('{"action":"end"}')
     asyncio.run(session.handle_text("没有了"))
-    assert session.state == session.CONFIRM_SUPPLEMENT
-    assert saved == []
-    assert said[-1] == "记下的补充是：说话温柔一点。少讲道理。对吗？"
-
-    session.conn = _FakeConn('{"intent":"accept"}')
-    asyncio.run(session.handle_text("对"))
     assert saved == ["说话温柔一点。少讲道理"]
+    assert "记下的补充是：" not in "".join(said)
+    assert "对吗？" not in "".join(said)
 
 
 def test_supplement_end_without_content_saves_directly():
-    """性格已确认过；没有补充时不再整体再问一次。"""
+    """性格已确认过；没有补充时也不再整体再问一次。"""
     conn = _FakeConn('{"action":"end"}')
     session, said, saved = _supplement_session(conn)
     asyncio.run(session.handle_text("没有"))
     assert saved == [""]
     assert "那就用刚才选的角色，可以吗？" not in said
-
-
-def test_supplement_confirm_can_add_more_and_restart():
-    conn = _FakeConn('{"action":"content","text":"说话温柔一点"}')
-    session, said, saved = _supplement_session(conn)
-    asyncio.run(session.handle_text("说话温柔一点"))
-    asyncio.run(session._finish_supplement())
-    assert session.state == session.CONFIRM_SUPPLEMENT
-
-    session.conn = _FakeConn('{"intent":"more","text":"少讲道理"}')
-    asyncio.run(session.handle_text("还要加一句，少讲道理"))
-    assert session.state == session.ASK_SUPPLEMENT
-    assert session.supplement_parts == ["说话温柔一点", "少讲道理"]
-    assert saved == []
-
-    asyncio.run(session._finish_supplement())
-    session.conn = _FakeConn('{"intent":"restart"}')
-    asyncio.run(session.handle_text("不对，重说"))
-    assert session.state == session.ASK_SUPPLEMENT
-    assert session.supplement_parts == []
-    assert saved == []
 
 
 def test_supplement_stops_at_the_eighty_char_limit():

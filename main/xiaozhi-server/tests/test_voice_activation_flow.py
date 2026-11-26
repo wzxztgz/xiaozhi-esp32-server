@@ -45,8 +45,7 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
             ("第二个", {"intent": "answer", "ordinal": 2}, session.CONFIRM_PERSONA),
             ("就这个", {"intent": "accept"}, session.ASK_SUPPLEMENT),
             ("说话温柔一点", {"action": "content", "text": "说话温柔一点"}, session.ASK_SUPPLEMENT),
-            ("就这样吧", {"action": "end"}, session.CONFIRM_SUPPLEMENT),
-            ("对", {"intent": "accept"}, session.ASK_AUTH_CONSENT),
+            ("就这样吧", {"action": "end"}, session.ASK_AUTH_CONSENT),
             ("两项都开", {"intent": "accept", "services": ["luckin", "didi"]}, session.ASK_AUTH_CODE),
             ("123456", {"intent": "code", "slot": 1}, session.ASK_AUTH_CODE),
             ("滴滴先不用", {"intent": "skip"}, session.REBOOTING),
@@ -380,24 +379,20 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resumed.state, resumed.ASK_SUPPLEMENT)
         self.assertEqual(resumed.supplement_parts, ["说话温柔一点"])
 
-    async def test_supplement_waits_for_end_and_confirmation(self):
+    async def test_supplement_end_with_content_saves_directly(self):
         session = self.make_session("role")
         session.state = session.ASK_SUPPLEMENT
         session.supplement_parts = ["说话温柔一点"]
         session._send_recognized_text = AsyncMock()
         session._save_role = AsyncMock()
-        model = AsyncMock(side_effect=[
-            {"intent": "wait"}, {"action": "end"}, {"intent": "accept"},
-        ])
+        model = AsyncMock(side_effect=[{"intent": "wait"}, {"action": "end"}])
         with patch.object(voice, "_ask_llm_json", model):
             await session.handle_text("我想一下")
             self.assertEqual(session.state, session.ASK_SUPPLEMENT)
             self.assertEqual(session.supplement_parts, ["说话温柔一点"])
             await session.handle_text("没有，要补充的。")
-            self.assertEqual(session.state, session.CONFIRM_SUPPLEMENT)
-            session._save_role.assert_not_awaited()
-            await session.handle_text("可以")
         session._save_role.assert_awaited_once_with("说话温柔一点")
+        self.assertNotEqual(session.state, session.CONFIRM_SUPPLEMENT)
 
     async def test_supplement_end_without_content_saves_directly(self):
         session = self.make_session("role")

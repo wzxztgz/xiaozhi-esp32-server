@@ -709,9 +709,12 @@ _OWNER_TITLE_RE = re.compile(
 
 
 def get_owner_title(config: dict):
-    """从角色设定里取用户称呼，取不到（没做过语音引导）返回 None。"""
+    """获取主人称呼：优先读取智能体配置里的 owner_title 字段，缺失时从 prompt 兜底解析。"""
     if not isinstance(config, dict):
         return None
+    explicit = config.get("owner_title")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
     prompt = config.get("prompt")
     if not isinstance(prompt, str) or not prompt:
         return None

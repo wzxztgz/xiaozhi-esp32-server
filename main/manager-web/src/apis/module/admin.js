@@ -15,6 +15,12 @@ export default {
         if (params.mobile) {
             query.set('mobile', params.mobile);
         }
+        if (params.accountType !== undefined && params.accountType !== null && params.accountType !== '') {
+            query.set('accountType', params.accountType);
+        }
+        if (params.allowLogin !== undefined && params.allowLogin !== null && params.allowLogin !== '') {
+            query.set('allowLogin', params.allowLogin);
+        }
 
         RequestService.sendRequest()
             .url(`${getServiceUrl()}/admin/users?${query.toString()}`)
@@ -27,6 +33,23 @@ export default {
                 console.error('请求失败:', err)
                 RequestService.reAjaxFun(() => {
                     this.getUserList(params, callback)
+                })
+            }).send()
+    },
+    // 修改用户登录权限（allow_login）
+    changeUserAllowLogin(allowLogin, userIds, callback) {
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/admin/users/changeAllowLogin/${allowLogin}`)
+            .method('PUT')
+            .data(userIds)
+            .success((res) => {
+                RequestService.clearRequestTime()
+                callback(res)
+            })
+            .networkFail((err) => {
+                console.error('修改登录权限失败:', err)
+                RequestService.reAjaxFun(() => {
+                    this.changeUserAllowLogin(allowLogin, userIds, callback)
                 })
             }).send()
     },

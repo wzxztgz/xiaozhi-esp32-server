@@ -1,25 +1,31 @@
 package xiaozhi.modules.agent.service.impl;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.repository.IRepository;
 
 import cn.hutool.core.collection.CollUtil;
-import lombok.AllArgsConstructor;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
@@ -59,12 +65,17 @@ import xiaozhi.modules.model.entity.ModelConfigEntity;
 import xiaozhi.modules.model.service.ModelConfigService;
 import xiaozhi.modules.model.service.ModelProviderService;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.dao.SysUserDao;
+import xiaozhi.modules.sys.entity.SysUserEntity;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.timbre.service.TimbreService;
 
 @Service
-@AllArgsConstructor
 public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> implements AgentService {
+    private static final Pattern OWNER_TITLE_PROMPT_PATTERN = Pattern.compile(
+            "\\[主人称呼](?:\\s|\\\\n)*请称呼用户为[「\"']([^」\"'\\n]{1,32})[」\"']");
+
     private final AgentDao agentDao;
     private final AgentTagDao agentTagDao;
     private final TimbreService timbreModelService;
@@ -79,6 +90,61 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     private final AgentTagService agentTagService;
     private final CorrectWordFileService correctWordFileService;
     private final AgentSnapshotService agentSnapshotService;
+    private final SysUserDao sysUserDao;
+
+    public AgentServiceImpl(
+            AgentDao agentDao,
+            AgentTagDao agentTagDao,
+            TimbreService timbreModelService,
+            ModelConfigService modelConfigService,
+            RedisUtils redisUtils,
+            DeviceService deviceService,
+            AgentPluginMappingService agentPluginMappingService,
+            AgentChatHistoryService agentChatHistoryService,
+            AgentTemplateService agentTemplateService,
+            ModelProviderService modelProviderService,
+            AgentContextProviderService agentContextProviderService,
+            AgentTagService agentTagService,
+            CorrectWordFileService correctWordFileService,
+            AgentSnapshotService agentSnapshotService) {
+        this(agentDao, agentTagDao, timbreModelService, modelConfigService, redisUtils, deviceService,
+                agentPluginMappingService, agentChatHistoryService, agentTemplateService, modelProviderService,
+                agentContextProviderService, agentTagService, correctWordFileService, agentSnapshotService, null);
+    }
+
+    @Autowired
+    public AgentServiceImpl(
+            AgentDao agentDao,
+            AgentTagDao agentTagDao,
+            TimbreService timbreModelService,
+            ModelConfigService modelConfigService,
+            RedisUtils redisUtils,
+            DeviceService deviceService,
+            AgentPluginMappingService agentPluginMappingService,
+            AgentChatHistoryService agentChatHistoryService,
+            AgentTemplateService agentTemplateService,
+            ModelProviderService modelProviderService,
+            AgentContextProviderService agentContextProviderService,
+            AgentTagService agentTagService,
+            CorrectWordFileService correctWordFileService,
+            AgentSnapshotService agentSnapshotService,
+            SysUserDao sysUserDao) {
+        this.agentDao = agentDao;
+        this.agentTagDao = agentTagDao;
+        this.timbreModelService = timbreModelService;
+        this.modelConfigService = modelConfigService;
+        this.redisUtils = redisUtils;
+        this.deviceService = deviceService;
+        this.agentPluginMappingService = agentPluginMappingService;
+        this.agentChatHistoryService = agentChatHistoryService;
+        this.agentTemplateService = agentTemplateService;
+        this.modelProviderService = modelProviderService;
+        this.agentContextProviderService = agentContextProviderService;
+        this.agentTagService = agentTagService;
+        this.correctWordFileService = correctWordFileService;
+        this.agentSnapshotService = agentSnapshotService;
+        this.sysUserDao = sysUserDao;
+    }
 
     @Override
     public PageData<AgentEntity> adminAgentList(Map<String, Object> params) {
@@ -136,7 +202,9 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
     private boolean isCurrentUserSuperAdmin() {
         UserDetail user = SecurityUser.getUser();
-        return user != null && Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin());
+        return user != null
+                && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                        || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()));
     }
 
     private void requireCurrentUserPermissionIfPresent(AgentEntity agent) {
@@ -227,13 +295,35 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
     @Override
     public List<AgentDTO> getUserAgents(Long userId, String keyword, String searchType) {
+        QueryWrapper<AgentEntity> queryWrapper = buildUserAgentsQueryWrapper(userId, keyword, searchType);
+        List<AgentEntity> agentEntities = baseDao.selectList(queryWrapper);
+        return convertAgentsToDTOs(agentEntities);
+    }
+
+    @Override
+    public PageData<AgentDTO> getUserAgentsPage(Long userId, String keyword, String searchType, Integer page,
+            Integer limit) {
+        long safePage = (page == null || page < 1) ? 1L : page;
+        long safeLimit = (limit == null || limit < 1) ? 12L : Math.min(limit, 100L);
+        QueryWrapper<AgentEntity> queryWrapper = buildUserAgentsQueryWrapper(userId, keyword, searchType);
+        IPage<AgentEntity> pageResult = agentDao.selectPage(new Page<>(safePage, safeLimit), queryWrapper);
+        List<AgentDTO> records = convertAgentsToDTOs(pageResult.getRecords());
+        return new PageData<>(records, pageResult.getTotal());
+    }
+
+    private QueryWrapper<AgentEntity> buildUserAgentsQueryWrapper(Long userId, String keyword, String searchType) {
         QueryWrapper<AgentEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("user_id", userId).orderByDesc("created_at");
+        if (userId != null) {
+            queryWrapper.eq("user_id", userId);
+        }
+        queryWrapper.orderByDesc("created_at");
 
         if (StringUtils.isNotBlank(keyword)) {
             queryWrapper.and(w -> {
-                // 按名称搜索
-                w.like("agent_name", keyword);
+                // 按名称或主人称呼搜索
+                w.like("agent_name", keyword)
+                        .or()
+                        .like("owner_title", keyword);
 
                 // 按MAC地址、绑定手机号搜索：先查设备，再取对应的智能体
                 List<DeviceEntity> devices = new ArrayList<>();
@@ -260,21 +350,76 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
                 if (CollUtil.isNotEmpty(tagAgentIds)) {
                     w.or().in("id", tagAgentIds);
                 }
+
+                // 超管全量模式下支持按所属账号用户名或手机号搜索
+                if (userId == null && sysUserDao != null) {
+                    QueryWrapper<SysUserEntity> userQuery = new QueryWrapper<>();
+                    userQuery.select("id")
+                            .like("username", keyword)
+                            .or()
+                            .like("mobile", StringUtils.isNotBlank(phoneKeyword) ? phoneKeyword : keyword);
+                    List<SysUserEntity> matchedUsers = sysUserDao.selectList(userQuery);
+                    if (CollUtil.isNotEmpty(matchedUsers)) {
+                        List<Long> matchedUserIds = matchedUsers.stream()
+                                .map(SysUserEntity::getId)
+                                .filter(Objects::nonNull)
+                                .distinct()
+                                .collect(Collectors.toList());
+                        if (CollUtil.isNotEmpty(matchedUserIds)) {
+                            w.or().in("user_id", matchedUserIds);
+                        }
+                    }
+                }
             });
         }
 
-        List<AgentEntity> agentEntities = baseDao.selectList(queryWrapper);
-        return agentEntities.stream().map(this::buildAgentDTO).collect(Collectors.toList());
+        return queryWrapper;
+    }
+
+    private List<AgentDTO> convertAgentsToDTOs(List<AgentEntity> agentEntities) {
+        if (CollUtil.isEmpty(agentEntities)) {
+            return Collections.emptyList();
+        }
+        Map<Long, SysUserEntity> ownerMap = loadOwnerUsers(agentEntities);
+        return agentEntities.stream()
+                .map(agent -> buildAgentDTO(agent, ownerMap.get(agent.getUserId())))
+                .collect(Collectors.toList());
+    }
+
+    private Map<Long, SysUserEntity> loadOwnerUsers(List<AgentEntity> agents) {
+        if (sysUserDao == null || CollUtil.isEmpty(agents)) {
+            return Collections.emptyMap();
+        }
+        Set<Long> ownerIds = agents.stream()
+                .map(AgentEntity::getUserId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (ownerIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        List<SysUserEntity> users = sysUserDao.selectBatchIds(ownerIds);
+        if (CollUtil.isEmpty(users)) {
+            return Collections.emptyMap();
+        }
+        return users.stream()
+                .filter(u -> u != null && u.getId() != null)
+                .collect(Collectors.toMap(SysUserEntity::getId, Function.identity(), (a, b) -> a));
     }
 
     /**
      * 将AgentEntity转换为AgentDTO
      */
-    private AgentDTO buildAgentDTO(AgentEntity agent) {
+    private AgentDTO buildAgentDTO(AgentEntity agent, SysUserEntity owner) {
         AgentDTO dto = new AgentDTO();
         dto.setId(agent.getId());
         dto.setAgentName(agent.getAgentName());
+        dto.setOwnerTitle(resolveOwnerTitle(agent));
         dto.setSystemPrompt(agent.getSystemPrompt());
+        dto.setUserId(agent.getUserId());
+        if (owner != null) {
+            dto.setOwnerUsername(owner.getUsername());
+            dto.setOwnerMobile(owner.getMobile());
+        }
 
         // 获取 TTS 模型名称
         dto.setTtsModelName(modelConfigService.getModelNameById(agent.getTtsModelId()));
@@ -296,7 +441,9 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
         // 获取设备数量
         dto.setDeviceCount(getDeviceCountByAgentId(agent.getId()));
-        dto.setPhone(boundPhone(agent.getId()));
+        String devicePhone = boundPhone(agent.getId());
+        dto.setPhone(StringUtils.isNotBlank(devicePhone) ? devicePhone
+                : (owner != null ? owner.getMobile() : null));
 
         // 获取标签列表
         List<AgentTagEntity> tags = agentTagDao.selectByAgentId(agent.getId());
@@ -352,10 +499,48 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
 
     @Override
     public AgentEntity getDefaultAgentByMacAddress(String macAddress) {
-        if (StringUtils.isEmpty(macAddress)) {
+        if (StringUtils.isBlank(macAddress)) {
             return null;
         }
-        return agentDao.getDefaultAgentByMacAddress(macAddress);
+        return agentDao.getDefaultAgentByMacAddress(macAddress.trim());
+    }
+
+    @Override
+    public String getOwnerTitleByMacAddress(String macAddress) {
+        AgentEntity agent = getDefaultAgentByMacAddress(macAddress);
+        return resolveOwnerTitle(agent);
+    }
+
+    @Override
+    public String getOwnerTitleByMacAddress(String macAddress, Long userId) {
+        AgentEntity agent = getDefaultAgentByMacAddress(macAddress);
+        if (agent == null) {
+            return null;
+        }
+        requireAgentPermission(agent, userId);
+        return resolveOwnerTitle(agent);
+    }
+
+    public static String resolveOwnerTitle(AgentEntity agent) {
+        if (agent == null) {
+            return null;
+        }
+        if (StringUtils.isNotBlank(agent.getOwnerTitle())) {
+            return agent.getOwnerTitle().trim();
+        }
+        return extractOwnerTitleFromPrompt(agent.getSystemPrompt());
+    }
+
+    public static String extractOwnerTitleFromPrompt(String systemPrompt) {
+        if (StringUtils.isBlank(systemPrompt)) {
+            return null;
+        }
+        Matcher matcher = OWNER_TITLE_PROMPT_PATTERN.matcher(systemPrompt);
+        if (!matcher.find()) {
+            return null;
+        }
+        String extracted = matcher.group(1);
+        return StringUtils.isBlank(extracted) ? null : extracted.trim();
     }
 
     @Override
@@ -405,6 +590,9 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         // 只更新提供的非空字段
         if (dto.getAgentName() != null) {
             existingEntity.setAgentName(dto.getAgentName());
+        }
+        if (dto.getOwnerTitle() != null) {
+            existingEntity.setOwnerTitle(StringUtils.trimToNull(dto.getOwnerTitle()));
         }
         if (dto.getAgentCode() != null) {
             existingEntity.setAgentCode(dto.getAgentCode());
@@ -460,6 +648,12 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         }
         if (dto.getSystemPrompt() != null) {
             existingEntity.setSystemPrompt(dto.getSystemPrompt());
+            if (dto.getOwnerTitle() == null) {
+                String parsedOwnerTitle = extractOwnerTitleFromPrompt(dto.getSystemPrompt());
+                if (parsedOwnerTitle != null) {
+                    existingEntity.setOwnerTitle(parsedOwnerTitle);
+                }
+            }
         }
         if (dto.getSummaryMemory() != null) {
             existingEntity.setSummaryMemory(dto.getSummaryMemory());

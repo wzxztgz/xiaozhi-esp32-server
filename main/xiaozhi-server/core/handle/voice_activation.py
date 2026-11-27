@@ -1229,8 +1229,13 @@ class VoiceActivationSession:
         # 模型连续判 unclear 的次数。用于切换引导话术，避免重复同一句提示。
         self._nickname_misses = 0
         config = getattr(conn, "config", None) or {}
-        saved_title = re.search(r"\[主人称呼\]\s*请称呼用户为「([^」\n]{1,12})」。", config.get("prompt") or "")
-        self.owner_title = saved_title[1] if saved_title and stage != "bind" else None
+        explicit_title = config.get("owner_title")
+        if isinstance(explicit_title, str) and explicit_title.strip():
+            resolved_title = explicit_title.strip()
+        else:
+            saved_title = re.search(r"\[主人称呼\]\s*请称呼用户为「([^」\n]{1,12})」。", config.get("prompt") or "")
+            resolved_title = saved_title[1] if saved_title else None
+        self.owner_title = resolved_title if resolved_title and stage != "bind" else None
         self._sms_retry_action = None
         self._last_sms_send = None
         self._retry_bind_code = None

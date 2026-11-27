@@ -78,6 +78,18 @@ public interface AgentService extends BaseService<AgentEntity> {
     List<AgentDTO> getUserAgents(Long userId, String keyword, String searchType);
 
     /**
+     * 分页获取用户智能体列表
+     *
+     * @param userId     用户ID（超管全量模式为 null）
+     * @param keyword    搜索关键词
+     * @param searchType 搜索类型（保留兼容）
+     * @param page       当前页码（从 1 开始）
+     * @param limit      每页数量
+     * @return 分页智能体数据
+     */
+    PageData<AgentDTO> getUserAgentsPage(Long userId, String keyword, String searchType, Integer page, Integer limit);
+
+    /**
      * 根据智能体ID获取设备数量
      *
      * @param agentId 智能体ID
@@ -92,6 +104,23 @@ public interface AgentService extends BaseService<AgentEntity> {
      * @return 默认智能体信息，不存在时返回null
      */
     AgentEntity getDefaultAgentByMacAddress(String macAddress);
+
+    /**
+     * 根据设备MAC地址查询对应的主人称呼（优先读取 ai_agent.owner_title，缺失时从 system_prompt 兜底解析）
+     *
+     * @param macAddress 设备MAC地址
+     * @return 主人称呼，不存在或未设置时返回 null
+     */
+    String getOwnerTitleByMacAddress(String macAddress);
+
+    /**
+     * 根据设备MAC地址查询当前用户有权访问的智能体主人称呼
+     *
+     * @param macAddress 设备MAC地址
+     * @param userId     当前用户ID
+     * @return 主人称呼，不存在或未设置时返回 null
+     */
+    String getOwnerTitleByMacAddress(String macAddress, Long userId);
 
     /**
      * 检查用户是否有权限访问智能体

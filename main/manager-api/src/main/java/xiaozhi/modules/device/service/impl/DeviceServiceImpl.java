@@ -22,6 +22,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.aop.framework.AopContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,7 +41,6 @@ import cn.hutool.json.JSONArray;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import jakarta.servlet.http.HttpServletRequest;
-import lombok.AllArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
@@ -53,6 +53,8 @@ import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.common.utils.DateUtils;
 import xiaozhi.common.utils.JsonUtils;
+import xiaozhi.modules.agent.dao.AgentDao;
+import xiaozhi.modules.agent.entity.AgentEntity;
 import xiaozhi.modules.device.controller.OTAMagController;
 import xiaozhi.modules.device.dao.DeviceDao;
 import xiaozhi.modules.device.dto.DeviceManualAddDTO;
@@ -68,12 +70,13 @@ import xiaozhi.modules.device.service.OtaReleaseService;
 import xiaozhi.modules.device.utils.OtaVersionUtils;
 import xiaozhi.modules.device.vo.UserShowDeviceListVO;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
+import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserUtilService;
 
 @Slf4j
 @Service
-@AllArgsConstructor
 public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> implements DeviceService {
 
     private final DeviceDao deviceDao;
@@ -83,6 +86,61 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     private final OtaReleaseService otaReleaseService;
     private final DeviceAddressBookService deviceAddressBookService;
     private final CellLocationService cellLocationService;
+    private final AgentDao agentDao;
+
+    public DeviceServiceImpl(
+            DeviceDao deviceDao,
+            SysUserUtilService sysUserUtilService,
+            SysParamsService sysParamsService,
+            RedisUtils redisUtils,
+            OtaReleaseService otaReleaseService,
+            DeviceAddressBookService deviceAddressBookService,
+            CellLocationService cellLocationService) {
+        this(deviceDao, sysUserUtilService, sysParamsService, redisUtils, otaReleaseService,
+                deviceAddressBookService, cellLocationService, null);
+    }
+
+    @Autowired
+    public DeviceServiceImpl(
+            DeviceDao deviceDao,
+            SysUserUtilService sysUserUtilService,
+            SysParamsService sysParamsService,
+            RedisUtils redisUtils,
+            OtaReleaseService otaReleaseService,
+            DeviceAddressBookService deviceAddressBookService,
+            CellLocationService cellLocationService,
+            AgentDao agentDao) {
+        this.deviceDao = deviceDao;
+        this.sysUserUtilService = sysUserUtilService;
+        this.sysParamsService = sysParamsService;
+        this.redisUtils = redisUtils;
+        this.otaReleaseService = otaReleaseService;
+        this.deviceAddressBookService = deviceAddressBookService;
+        this.cellLocationService = cellLocationService;
+        this.agentDao = agentDao;
+    }
+
+    private boolean isCurrentUserSuperAdmin() {
+        UserDetail user = SecurityUser.getUser();
+        return user != null
+                && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                        || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()));
+    }
+
+    private Long resolveAgentOwnerWithPermissionCheck(String agentId, Long operatorUserId) {
+        if (agentDao == null) {
+            return operatorUserId;
+        }
+        AgentEntity agent = agentDao.selectById(agentId);
+        if (agent == null) {
+            throw new RenException(ErrorCode.AGENT_NOT_FOUND);
+        }
+        if (!isCurrentUserSuperAdmin()
+                && (operatorUserId == null || !operatorUserId.equals(agent.getUserId()))) {
+            throw new RenException(ErrorCode.NO_PERMISSION);
+        }
+        return agent.getUserId() != null ? agent.getUserId() : operatorUserId;
+    }
 
     @Async
     public void updateDeviceConnectionInfo(String agentId, String deviceId, String appVersion) {
@@ -108,17 +166,23 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         if (user.getId() == null) {
             throw new RenException(ErrorCode.USER_NOT_LOGIN);
         }
-        activateDevice(agentId, activationCode, user.getId(), null, null);
+        Long targetUserId = resolveAgentOwnerWithPermissionCheck(agentId, user.getId());
+        activateDeviceInternal(agentId, activationCode, targetUserId, user.getId(), null, null);
         return true;
     }
 
     @Override
     public void activateDevice(String agentId, String activationCode, Long userId, String phone,
             String onboardingStatus) {
+        activateDeviceInternal(agentId, activationCode, userId, userId, phone, onboardingStatus);
+    }
+
+    private void activateDeviceInternal(String agentId, String activationCode, Long ownerUserId,
+            Long operatorUserId, String phone, String onboardingStatus) {
         if (StringUtils.isBlank(activationCode)) {
             throw new RenException(ErrorCode.ACTIVATION_CODE_EMPTY);
         }
-        if (userId == null) {
+        if (ownerUserId == null) {
             throw new RenException(ErrorCode.USER_NOT_LOGIN);
         }
         assertAgentHasNoDevice(agentId);
@@ -154,13 +218,14 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         deviceEntity.setAgentId(agentId);
         deviceEntity.setAppVersion(appVersion);
         deviceEntity.setMacAddress(macAddress);
-        deviceEntity.setUserId(userId);
+        deviceEntity.setUserId(ownerUserId);
         deviceEntity.setPhone(phone);
         deviceEntity.setOnboardingStatus(onboardingStatus);
-        deviceEntity.setCreator(userId);
+        Long auditUserId = operatorUserId != null ? operatorUserId : ownerUserId;
+        deviceEntity.setCreator(auditUserId);
         deviceEntity.setAutoUpdate(1);
         deviceEntity.setCreateDate(currentTime);
-        deviceEntity.setUpdater(userId);
+        deviceEntity.setUpdater(auditUserId);
         deviceEntity.setUpdateDate(currentTime);
         deviceEntity.setLastConnectedAt(currentTime);
         deviceDao.insert(deviceEntity);
@@ -345,7 +410,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     @Override
     public List<DeviceEntity> getUserDevices(Long userId, String agentId) {
         QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
-        wrapper.eq("user_id", userId);
+        if (!isCurrentUserSuperAdmin()) {
+            wrapper.eq("user_id", userId);
+        }
         wrapper.eq("agent_id", agentId);
         return baseDao.selectList(wrapper);
     }
@@ -377,10 +444,11 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         if (device == null) {
             return;
         }
+        boolean superAdmin = isCurrentUserSuperAdmin();
         // 后面删通讯录那步是按 mac_address 删的，不看 user_id。
         // 设备本身因为带了 user_id 条件删不掉，通讯录却会照删不误，
         // 任意登录用户知道对方的设备 id 就能把对方整本通讯录清空
-        if (userId == null || device.getUserId() == null || !device.getUserId().equals(userId)) {
+        if (!superAdmin && (userId == null || device.getUserId() == null || !device.getUserId().equals(userId))) {
             return;
         }
         String macAddress = device.getMacAddress();
@@ -390,7 +458,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         }
 
         UpdateWrapper<DeviceEntity> wrapper = new UpdateWrapper<>();
-        wrapper.eq("user_id", userId);
+        if (!superAdmin) {
+            wrapper.eq("user_id", userId);
+        }
         wrapper.eq("id", deviceId);
         baseDao.delete(wrapper);
 
@@ -524,6 +594,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             return null;
         }
         DeviceEntity device = devices.get(0);
+        if (isCurrentUserSuperAdmin()) {
+            return device;
+        }
         UserDetail user = SecurityUser.getUser();
         // getUser() 在取不到 subject、principal 时返回的是空对象，不是 null，
         // 所以这里不会拿到 null。匿名调用走的就是空对象那一条，id 是空的，比不上
@@ -710,8 +783,10 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             return 0;
         }
         UpdateWrapper<DeviceEntity> wrapper = new UpdateWrapper<>();
-        wrapper.eq("user_id", userId)
-                .in("id", validIds)
+        if (!isCurrentUserSuperAdmin()) {
+            wrapper.eq("user_id", userId);
+        }
+        wrapper.in("id", validIds)
                 .set("auto_update", autoUpdate)
                 .set("updater", userId)
                 .set("update_date", new Date());
@@ -727,11 +802,12 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         if (exist != null) {
             throw new RenException(ErrorCode.MAC_ADDRESS_ALREADY_EXISTS);
         }
+        Long targetUserId = resolveAgentOwnerWithPermissionCheck(dto.getAgentId(), userId);
         assertAgentHasNoDevice(dto.getAgentId());
         Date now = new Date();
         DeviceEntity entity = new DeviceEntity();
         entity.setId(dto.getMacAddress());
-        entity.setUserId(userId);
+        entity.setUserId(targetUserId);
         entity.setAgentId(dto.getAgentId());
         entity.setBoard(dto.getBoard());
         entity.setAppVersion(dto.getAppVersion());
@@ -752,7 +828,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     public List<DeviceEntity> searchDevicesByMacAddress(String macAddress, Long userId) {
         QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
         wrapper.like("mac_address", macAddress);
-        wrapper.eq("user_id", userId);
+        if (userId != null) {
+            wrapper.eq("user_id", userId);
+        }
         return deviceDao.selectList(wrapper);
     }
 
@@ -760,7 +838,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     public List<DeviceEntity> searchDevicesByPhone(String phone, Long userId) {
         QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
         wrapper.like("phone", phone);
-        wrapper.eq("user_id", userId);
+        if (userId != null) {
+            wrapper.eq("user_id", userId);
+        }
         return deviceDao.selectList(wrapper);
     }
 
@@ -890,9 +970,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             return null;
         }
 
-        // 检查设备是否属于当前用户
+        // 检查设备是否属于当前用户（超管可操作全量设备）
         UserDetail user = SecurityUser.getUser();
-        if (!device.getUserId().equals(user.getId())) {
+        if (!isCurrentUserSuperAdmin() && (device.getUserId() == null || !device.getUserId().equals(user.getId()))) {
             return null;
         }
 
@@ -990,9 +1070,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             return null;
         }
 
-        // 检查设备是否属于当前用户
+        // 检查设备是否属于当前用户（超管可操作全量设备）
         UserDetail user = SecurityUser.getUser();
-        if (!device.getUserId().equals(user.getId())) {
+        if (!isCurrentUserSuperAdmin() && (device.getUserId() == null || !device.getUserId().equals(user.getId()))) {
             return null;
         }
 

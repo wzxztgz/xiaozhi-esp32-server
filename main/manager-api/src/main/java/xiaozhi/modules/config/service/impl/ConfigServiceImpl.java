@@ -240,6 +240,10 @@ public class ConfigServiceImpl implements ConfigService {
         // 获取单台设备每天最多输出字数
         String deviceMaxOutputSize = sysParamsService.getValue("device_max_output_size", true);
         result.put("device_max_output_size", deviceMaxOutputSize);
+        String ownerTitle = xiaozhi.modules.agent.service.impl.AgentServiceImpl.resolveOwnerTitle(agent);
+        if (StringUtils.isNotBlank(ownerTitle)) {
+            result.put("owner_title", ownerTitle);
+        }
         if ("nickname".equals(device.getOnboardingStatus())) {
             result.put("voice_onboarding", "nickname");
         } else if ("role".equals(device.getOnboardingStatus())) {
@@ -340,6 +344,11 @@ public class ConfigServiceImpl implements ConfigService {
                 true);
 
         return result;
+    }
+
+    @Override
+    public String getOwnerTitle(String macAddress) {
+        return agentService.getOwnerTitleByMacAddress(macAddress);
     }
 
     @Override

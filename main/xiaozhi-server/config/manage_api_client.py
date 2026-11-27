@@ -337,6 +337,21 @@ async def get_correct_words(instance, mac_address: str) -> Optional[Dict]:
     )
 
 
+@api_guard("获取主人称呼失败")
+async def get_owner_title(instance, mac_address: str) -> Optional[str]:
+    """根据设备 MAC 地址查询对应智能体的主人称呼。"""
+    if not mac_address:
+        return None
+    data = await instance._execute_async_request(
+        "POST",
+        "/config/owner-title",
+        json={"macAddress": mac_address},
+    )
+    if isinstance(data, str) and data.strip():
+        return data.strip()
+    return None
+
+
 @api_guard("生成并保存聊天记录总结失败")
 async def generate_and_save_chat_summary(instance, session_id: str) -> Optional[Dict]:
     """生成并保存聊天记录总结（守护线程中调用，服务已关闭时静默返回 None）"""

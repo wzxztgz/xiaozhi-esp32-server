@@ -32,6 +32,12 @@ public class AdminPageUserVO {
     @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员")
     private Integer roleType;
 
+    @Schema(description = "账号类型 0普通账号 1语音绑定账号")
+    private Integer accountType;
+
+    @Schema(description = "是否允许登录 0禁止 1允许")
+    private Integer allowLogin;
+
     @Schema(description = "用户id")
     private String userid;
 

@@ -1,20 +1,29 @@
 package xiaozhi.modules.sys.service.impl;
 
+import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 
-import lombok.AllArgsConstructor;
+import cn.hutool.core.date.DateUtil;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
@@ -25,6 +34,7 @@ import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.common.validator.ValidatorUtils;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.device.service.DeviceService;
+import xiaozhi.modules.security.dao.SysUserTokenDao;
 import xiaozhi.modules.security.password.PasswordUtils;
 import xiaozhi.modules.security.service.CaptchaService;
 import xiaozhi.modules.security.user.SecurityUser;
@@ -34,6 +44,7 @@ import xiaozhi.modules.sys.dto.PasswordDTO;
 import xiaozhi.modules.sys.dto.SysUserDTO;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
+import xiaozhi.modules.sys.enums.UserAccountTypeEnum;
 import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserService;
@@ -42,9 +53,11 @@ import xiaozhi.modules.sys.vo.AdminPageUserVO;
 /**
  * 系统用户
  */
-@AllArgsConstructor
 @Service
 public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntity> implements SysUserService {
+    private static final Pattern CN_MOBILE_11 = Pattern.compile("^1\\d{10}$");
+    private static final String CN_COUNTRY_CODE = "+86";
+
     private final SysUserDao sysUserDao;
 
     private final DeviceService deviceService;
@@ -54,6 +67,35 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
     private final SysParamsService sysParamsService;
 
     private final CaptchaService captchaService;
+
+    private final SysUserTokenDao sysUserTokenDao;
+
+    private final PlatformTransactionManager transactionManager;
+
+    @Autowired
+    public SysUserServiceImpl(SysUserDao sysUserDao,
+            DeviceService deviceService,
+            AgentService agentService,
+            SysParamsService sysParamsService,
+            CaptchaService captchaService,
+            SysUserTokenDao sysUserTokenDao,
+            PlatformTransactionManager transactionManager) {
+        this.sysUserDao = sysUserDao;
+        this.deviceService = deviceService;
+        this.agentService = agentService;
+        this.sysParamsService = sysParamsService;
+        this.captchaService = captchaService;
+        this.sysUserTokenDao = sysUserTokenDao;
+        this.transactionManager = transactionManager;
+    }
+
+    public SysUserServiceImpl(SysUserDao sysUserDao,
+            DeviceService deviceService,
+            AgentService agentService,
+            SysParamsService sysParamsService,
+            CaptchaService captchaService) {
+        this(sysUserDao, deviceService, agentService, sysParamsService, captchaService, null, null);
+    }
 
     @Override
     public SysUserDTO getByUsername(String username) {
@@ -68,10 +110,154 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
     }
 
     @Override
+    public SysUserDTO getByMobile(String mobile) {
+        List<String> candidates = mobileCandidates(mobile);
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        QueryWrapper<SysUserEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.in("mobile", candidates).orderByAsc("id");
+        List<SysUserEntity> users = sysUserDao.selectList(queryWrapper);
+        if (users == null || users.isEmpty()) {
+            return null;
+        }
+        return ConvertUtils.sourceToTarget(users.get(0), SysUserDTO.class);
+    }
+
+    @Override
+    public SysUserDTO getByLoginIdentifier(String identifier) {
+        String trimmed = StringUtils.trimToEmpty(identifier);
+        if (StringUtils.isBlank(trimmed)) {
+            return null;
+        }
+        SysUserDTO byUsername = getByUsername(trimmed);
+        if (byUsername != null) {
+            return byUsername;
+        }
+        List<String> candidates = mobileCandidates(trimmed);
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        SysUserDTO byMobile = getByMobile(trimmed);
+        if (byMobile != null) {
+            return byMobile;
+        }
+        QueryWrapper<SysUserEntity> wrapper = new QueryWrapper<>();
+        wrapper.in("username", candidates).orderByAsc("id");
+        List<SysUserEntity> users = sysUserDao.selectList(wrapper);
+        if (users == null || users.isEmpty()) {
+            return null;
+        }
+        return ConvertUtils.sourceToTarget(users.get(0), SysUserDTO.class);
+    }
+
+    @Override
     public SysUserDTO getByUserId(Long userId) {
         SysUserEntity sysUserEntity = sysUserDao.selectById(userId);
 
         return ConvertUtils.sourceToTarget(sysUserEntity, SysUserDTO.class);
+    }
+
+    @Override
+    public SysUserEntity findOrCreateVoiceBindUser(String rawPhone, boolean checkAccountEnabled) {
+        String intlMobile = normalizeToIntlMobile(rawPhone);
+        if (intlMobile == null) {
+            throw new RenException(ErrorCode.PHONE_FORMAT_ERROR);
+        }
+        List<String> candidates = mobileCandidates(intlMobile);
+        SysUserEntity existing = findExistingUserByPhone(candidates, intlMobile);
+        if (existing != null) {
+            if (checkAccountEnabled && Integer.valueOf(0).equals(existing.getStatus())) {
+                throw new RenException(ErrorCode.ACCOUNT_LOCK);
+            }
+            return existing;
+        }
+        String local11 = extractLocalChinaMobile(intlMobile);
+        String preferredUsername = local11 != null ? local11 : intlMobile;
+        try {
+            return createVoiceBindUserInNewTx(preferredUsername, intlMobile);
+        } catch (DuplicateKeyException e) {
+            SysUserEntity concurrent = findExistingUserByPhone(candidates, intlMobile);
+            if (concurrent != null) {
+                if (checkAccountEnabled && Integer.valueOf(0).equals(concurrent.getStatus())) {
+                    throw new RenException(ErrorCode.ACCOUNT_LOCK);
+                }
+                return concurrent;
+            }
+            throw e;
+        }
+    }
+
+    private SysUserEntity findExistingUserByPhone(List<String> candidates, String intlMobile) {
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        QueryWrapper<SysUserEntity> mobileQuery = new QueryWrapper<>();
+        mobileQuery.in("mobile", candidates).orderByAsc("id");
+        List<SysUserEntity> byMobile = sysUserDao.selectList(mobileQuery);
+        if (byMobile != null && !byMobile.isEmpty()) {
+            return byMobile.get(0);
+        }
+        QueryWrapper<SysUserEntity> usernameQuery = new QueryWrapper<>();
+        usernameQuery.in("username", candidates).orderByAsc("id");
+        List<SysUserEntity> byUsername = sysUserDao.selectList(usernameQuery);
+        if (byUsername != null && !byUsername.isEmpty()) {
+            SysUserEntity matched = byUsername.get(0);
+            if (StringUtils.isBlank(matched.getMobile())) {
+                SysUserEntity update = new SysUserEntity();
+                update.setId(matched.getId());
+                update.setMobile(intlMobile);
+                sysUserDao.updateById(update);
+                matched.setMobile(intlMobile);
+                return matched;
+            }
+            if (candidates.contains(matched.getMobile())) {
+                return matched;
+            }
+        }
+        return null;
+    }
+
+    private SysUserEntity createVoiceBindUserInNewTx(String preferredUsername, String intlMobile) {
+        if (transactionManager == null) {
+            return doCreateVoiceBindUser(preferredUsername, intlMobile);
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template.execute(status -> doCreateVoiceBindUser(preferredUsername, intlMobile));
+    }
+
+    private SysUserEntity doCreateVoiceBindUser(String preferredUsername, String intlMobile) {
+        String username = resolveAvailableUsername(preferredUsername);
+        SysUserEntity entity = new SysUserEntity();
+        entity.setUsername(username);
+        entity.setMobile(intlMobile);
+        entity.setPassword(PasswordUtils.encode(generatePassword()));
+        entity.setSuperAdmin(SuperAdminEnum.NO.value());
+        entity.setRoleType(UserRoleTypeEnum.USER.value());
+        entity.setAccountType(UserAccountTypeEnum.VOICE_BIND.value());
+        entity.setAllowLogin(0);
+        entity.setStatus(1);
+        entity.setSmsOtaEnabled(0);
+        insert(entity);
+        return entity;
+    }
+
+    private String resolveAvailableUsername(String preferred) {
+        if (getByUsername(preferred) == null) {
+            return preferred;
+        }
+        String prefixed = "voice_" + preferred;
+        if (prefixed.length() <= 50 && getByUsername(prefixed) == null) {
+            return prefixed;
+        }
+        for (int i = 0; i < 8; i++) {
+            String candidate = "voice_" + preferred + "_" + (1000 + random.nextInt(9000));
+            if (candidate.length() <= 50 && getByUsername(candidate) == null) {
+                return candidate;
+            }
+        }
+        return ("v_" + System.currentTimeMillis()).substring(0, Math.min(50, ("v_" + System.currentTimeMillis()).length()));
     }
 
     @Override
@@ -97,6 +283,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             entity.setSuperAdmin(SuperAdminEnum.NO.value());
             entity.setRoleType(UserRoleTypeEnum.USER.value());
         }
+        entity.setAccountType(UserAccountTypeEnum.NORMAL.value());
+        entity.setAllowLogin(1);
         entity.setStatus(1);
         entity.setSmsOtaEnabled(0);
 
@@ -177,7 +365,9 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         params.put(Constant.LIMIT, dto.getLimit());
         QueryWrapper<SysUserEntity> queryWrapper = new QueryWrapper<SysUserEntity>()
                 .like(StringUtils.isNotBlank(dto.getUsername()), "username", dto.getUsername())
-                .like(StringUtils.isNotBlank(dto.getMobile()), "mobile", dto.getMobile());
+                .like(StringUtils.isNotBlank(dto.getMobile()), "mobile", dto.getMobile())
+                .eq(dto.getAccountType() != null, "account_type", dto.getAccountType())
+                .eq(dto.getAllowLogin() != null, "allow_login", dto.getAllowLogin());
         IPage<SysUserEntity> page = baseDao.selectPage(
                 getPage(params, "id", true),
                 queryWrapper);
@@ -193,6 +383,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             adminPageUserVO.setStatus(user.getStatus());
             adminPageUserVO.setCreateDate(user.getCreateDate());
             adminPageUserVO.setRoleType(resolveRoleType(user));
+            adminPageUserVO.setAccountType(resolveAccountType(user));
+            adminPageUserVO.setAllowLogin(resolveAllowLogin(user));
             return adminPageUserVO;
         }).toList();
         return new PageData<>(list, page.getTotal());
@@ -246,7 +438,13 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void changeStatus(Integer status, String[] userIds) {
-        if (status != null && status == 0 && userIds != null && userIds.length > 0) {
+        if (status == null || (status != 0 && status != 1)) {
+            throw new RenException(ErrorCode.PARAMS_GET_ERROR);
+        }
+        if (userIds == null || userIds.length == 0) {
+            return;
+        }
+        if (status == 0) {
             int disablingSuperAdmins = 0;
             for (String userId : userIds) {
                 SysUserEntity user = baseDao.selectById(Long.parseLong(userId));
@@ -254,15 +452,54 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
                     disablingSuperAdmins++;
                 }
             }
-            if (countSuperAdmins() - disablingSuperAdmins < 1) {
+            if (disablingSuperAdmins > 0 && countSuperAdmins() - disablingSuperAdmins < 1) {
                 throw new RenException(ErrorCode.CANNOT_DISABLE_SUPER_ADMIN);
             }
         }
+        Date expireNow = DateUtil.offsetMinute(new Date(), -1);
         for (String userId : userIds) {
+            long uid = Long.parseLong(userId);
             SysUserEntity entity = new SysUserEntity();
-            entity.setId(Long.parseLong(userId));
+            entity.setId(uid);
             entity.setStatus(status);
             updateById(entity);
+            if (status == 0 && sysUserTokenDao != null) {
+                sysUserTokenDao.logout(uid, expireNow);
+            }
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changeAllowLogin(Integer allowLogin, String[] userIds) {
+        if (allowLogin == null || (allowLogin != 0 && allowLogin != 1)) {
+            throw new RenException(ErrorCode.PARAMS_GET_ERROR);
+        }
+        if (userIds == null || userIds.length == 0) {
+            return;
+        }
+        if (allowLogin == 0) {
+            int disablingSuperAdmins = 0;
+            for (String userId : userIds) {
+                SysUserEntity user = baseDao.selectById(Long.parseLong(userId));
+                if (user != null && isSuperAdmin(user)) {
+                    disablingSuperAdmins++;
+                }
+            }
+            if (disablingSuperAdmins > 0 && countSuperAdmins() - disablingSuperAdmins < 1) {
+                throw new RenException(ErrorCode.CANNOT_DISABLE_SUPER_ADMIN);
+            }
+        }
+        Date expireNow = DateUtil.offsetMinute(new Date(), -1);
+        for (String userId : userIds) {
+            long uid = Long.parseLong(userId);
+            SysUserEntity entity = new SysUserEntity();
+            entity.setId(uid);
+            entity.setAllowLogin(allowLogin);
+            updateById(entity);
+            if (allowLogin == 0 && sysUserTokenDao != null) {
+                sysUserTokenDao.logout(uid, expireNow);
+            }
         }
     }
 
@@ -323,6 +560,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         entity.setStatus(1);
         entity.setSmsOtaEnabled(0);
         entity.setRoleType(roleType);
+        entity.setAccountType(UserAccountTypeEnum.NORMAL.value());
+        entity.setAllowLogin(1);
         entity.setSuperAdmin(SuperAdminEnum.NO.value());
         insert(entity);
     }
@@ -333,8 +572,9 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         if (!ValidatorUtils.isValidPhone(normalized)) {
             throw new RenException(ErrorCode.PHONE_FORMAT_ERROR);
         }
+        List<String> candidates = mobileCandidates(normalized);
         QueryWrapper<SysUserEntity> wrapper = new QueryWrapper<SysUserEntity>()
-                .eq("mobile", normalized);
+                .in("mobile", candidates);
         if (excludeUserId != null) {
             wrapper.ne("id", excludeUserId);
         }
@@ -466,6 +706,66 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             return true;
         }
         return user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.SUPER_ADMIN.value();
+    }
+
+    public static String normalizeToIntlMobile(String rawPhone) {
+        String trimmed = StringUtils.trimToEmpty(rawPhone).replaceAll("[\\s\\-]", "");
+        if (StringUtils.isBlank(trimmed)) {
+            return null;
+        }
+        if (CN_MOBILE_11.matcher(trimmed).matches()) {
+            return CN_COUNTRY_CODE + trimmed;
+        }
+        if (ValidatorUtils.isValidPhone(trimmed)) {
+            return trimmed;
+        }
+        return null;
+    }
+
+    public static String extractLocalChinaMobile(String mobile) {
+        String trimmed = StringUtils.trimToEmpty(mobile).replaceAll("[\\s\\-]", "");
+        if (CN_MOBILE_11.matcher(trimmed).matches()) {
+            return trimmed;
+        }
+        if (trimmed.startsWith(CN_COUNTRY_CODE)) {
+            String rest = trimmed.substring(CN_COUNTRY_CODE.length());
+            if (CN_MOBILE_11.matcher(rest).matches()) {
+                return rest;
+            }
+        }
+        return null;
+    }
+
+    public static List<String> mobileCandidates(String rawPhone) {
+        String intl = normalizeToIntlMobile(rawPhone);
+        if (intl == null) {
+            return List.of();
+        }
+        Set<String> set = new LinkedHashSet<>();
+        set.add(intl);
+        String local11 = extractLocalChinaMobile(intl);
+        if (local11 != null) {
+            set.add(local11);
+        }
+        return new ArrayList<>(set);
+    }
+
+    public static boolean isLoginAllowed(Integer allowLogin) {
+        return !Integer.valueOf(0).equals(allowLogin);
+    }
+
+    private Integer resolveAccountType(SysUserEntity user) {
+        if (user.getAccountType() != null && UserAccountTypeEnum.isValid(user.getAccountType())) {
+            return user.getAccountType();
+        }
+        return UserAccountTypeEnum.NORMAL.value();
+    }
+
+    private Integer resolveAllowLogin(SysUserEntity user) {
+        if (user.getAllowLogin() != null) {
+            return user.getAllowLogin();
+        }
+        return 1;
     }
 
     private Integer resolveRoleType(SysUserEntity user) {

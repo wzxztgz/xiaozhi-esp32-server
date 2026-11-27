@@ -2119,3 +2119,13 @@ def test_aborted_tts_audio_is_not_queued():
     player._tts_epoch = 1
     player.handle_opus(b"new")
     assert player.tts_audio_queue.get_nowait()[1] == b"new"
+
+
+def test_get_owner_title_prefers_dedicated_field_and_falls_back_to_prompt():
+    from core.utils.util import get_owner_title
+
+    assert get_owner_title({"owner_title": "张总", "prompt": "请称呼用户为「旧称呼」"}) == "张总"
+    assert get_owner_title({"owner_title": "  老板  "}) == "老板"
+    assert get_owner_title({"prompt": "设定\n[主人称呼]\n请称呼用户为「李女士」。"}) == "李女士"
+    assert get_owner_title({}) is None
+    assert get_owner_title(None) is None

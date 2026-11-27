@@ -42,6 +42,14 @@ public class SysUserEntity extends BaseEntity {
      */
     private Integer roleType;
     /**
+     * 账号类型 0：普通账号 1：语音绑定账号
+     */
+    private Integer accountType;
+    /**
+     * 是否允许登录 0：禁止登录 1：允许登录（独立于 status 账号总开关）
+     */
+    private Integer allowLogin;
+    /**
      * 状态 0：停用 1：正常
      */
     private Integer status;

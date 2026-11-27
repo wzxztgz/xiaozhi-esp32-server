@@ -69,6 +69,12 @@ public class SysUserDTO implements Serializable {
     @Range(min = 0, max = 1, message = "{sysuser.status.range}", groups = DefaultGroup.class)
     private Integer status;
 
+    @Schema(description = "账号类型  0：普通账号    1：语音绑定账号")
+    private Integer accountType;
+
+    @Schema(description = "是否允许登录  0：禁止登录    1：允许登录")
+    private Integer allowLogin;
+
     @Schema(description = "创建时间")
     @JsonProperty(access = JsonProperty.Access.READ_ONLY)
     @JsonFormat(pattern = DateUtils.DATE_TIME_PATTERN)

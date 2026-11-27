@@ -38,18 +38,82 @@ function terminateCallbackRequest(onTerminalFailure, error) {
 
 
 export default {
-    // 获取智能体列表
-    getAgentList(callback) {
+    // 获取智能体列表（支持传参 { userId, keyword, searchType } 或直接传 callback）
+    getAgentList(paramsOrCallback, callback, onError) {
+        let params = {};
+        let successCb = callback;
+        let errorCb = onError;
+        if (typeof paramsOrCallback === 'function') {
+            successCb = paramsOrCallback;
+            errorCb = callback;
+        } else if (paramsOrCallback && typeof paramsOrCallback === 'object') {
+            params = paramsOrCallback;
+        }
+        const query = new URLSearchParams();
+        if (params.userId !== undefined && params.userId !== null && params.userId !== '') {
+            query.set('userId', params.userId);
+        }
+        if (params.keyword) {
+            query.set('keyword', params.keyword);
+        }
+        if (params.searchType) {
+            query.set('searchType', params.searchType);
+        }
+        const qs = query.toString();
         RequestService.sendRequest()
-            .url(`${getServiceUrl()}/agent/list`)
+            .url(`${getServiceUrl()}/agent/list${qs ? `?${qs}` : ''}`)
             .method('GET')
             .success((res) => {
                 RequestService.clearRequestTime();
-                callback(res);
+                if (successCb) successCb(res);
             })
-            .networkFail(() => {
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (errorCb) errorCb(err);
+            })
+            .networkFail((err) => {
+                if (errorCb) {
+                    errorCb(err);
+                    return;
+                }
                 RequestService.reAjaxFun(() => {
-                    this.getAgentList(callback);
+                    this.getAgentList(paramsOrCallback, callback, onError);
+                });
+            }).send();
+    },
+    // 分页获取智能体列表（支持传参 { page, limit, userId, keyword, searchType }）
+    getAgentPage(params, callback, onError) {
+        const query = new URLSearchParams();
+        const safeParams = params && typeof params === 'object' ? params : {};
+        query.set('page', safeParams.page || 1);
+        query.set('limit', safeParams.limit || 12);
+        if (safeParams.userId !== undefined && safeParams.userId !== null && safeParams.userId !== '') {
+            query.set('userId', safeParams.userId);
+        }
+        if (safeParams.keyword) {
+            query.set('keyword', safeParams.keyword);
+        }
+        if (safeParams.searchType) {
+            query.set('searchType', safeParams.searchType);
+        }
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/agent/page?${query.toString()}`)
+            .method('GET')
+            .success((res) => {
+                RequestService.clearRequestTime();
+                if (callback) callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (onError) onError(err);
+            })
+            .networkFail((err) => {
+                if (onError) {
+                    onError(err);
+                    return;
+                }
+                RequestService.reAjaxFun(() => {
+                    this.getAgentPage(params, callback, onError);
                 });
             }).send();
     },
@@ -520,9 +584,17 @@ export default {
     },
     
     // 搜索智能体
-    searchAgent(keyword, searchType, callback) {
+    searchAgent(keyword, searchType, callback, options) {
+        const query = new URLSearchParams({
+            keyword: keyword || '',
+            searchType: searchType || 'name'
+        });
+        const userId = options && typeof options === 'object' ? options.userId : null;
+        if (userId !== undefined && userId !== null && userId !== '') {
+            query.set('userId', userId);
+        }
         RequestService.sendRequest()
-            .url(`${getServiceUrl()}/agent/list?keyword=${encodeURIComponent(keyword)}&searchType=${searchType}`)
+            .url(`${getServiceUrl()}/agent/list?${query.toString()}`)
             .method('GET')
             .success((res) => {
                 RequestService.clearRequestTime();
@@ -530,7 +602,7 @@ export default {
             })
             .networkFail(() => {
                 RequestService.reAjaxFun(() => {
-                    this.searchAgent(keyword, searchType, callback);
+                    this.searchAgent(keyword, searchType, callback, options);
                 });
             }).send();
     },

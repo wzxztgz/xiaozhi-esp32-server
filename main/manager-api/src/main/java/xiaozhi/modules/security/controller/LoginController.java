@@ -101,8 +101,8 @@ public class LoginController {
 
         login.setPassword(actualPassword);
 
-        // 按照用户名获取用户
-        SysUserDTO userDTO = sysUserService.getByUsername(login.getUsername());
+        // 按照用户名或手机号获取用户
+        SysUserDTO userDTO = sysUserService.getByLoginIdentifier(login.getUsername());
         // 判断用户是否存在
         if (userDTO == null) {
             throw new RenException(ErrorCode.ACCOUNT_PASSWORD_ERROR);
@@ -110,6 +110,14 @@ public class LoginController {
         // 判断密码是否正确，不一样则进入if
         if (!PasswordUtils.matches(login.getPassword(), userDTO.getPassword())) {
             throw new RenException(ErrorCode.ACCOUNT_PASSWORD_ERROR);
+        }
+        // status 作为账号总开关优先校验
+        if (userDTO.getStatus() == null || userDTO.getStatus() == 0) {
+            throw new RenException(ErrorCode.ACCOUNT_LOCK);
+        }
+        // allow_login 控制是否允许登录
+        if (!xiaozhi.modules.sys.service.impl.SysUserServiceImpl.isLoginAllowed(userDTO.getAllowLogin())) {
+            throw new RenException(ErrorCode.ACCOUNT_LOGIN_FORBIDDEN);
         }
         return sysUserTokenService.createToken(userDTO.getId());
     }
@@ -159,7 +167,8 @@ public class LoginController {
 
         // 按照用户名获取用户
         SysUserDTO userDTO = sysUserService.getByUsername(login.getUsername());
-        if (userDTO != null) {
+        if (userDTO != null || (Boolean.TRUE.equals(isMobileRegister)
+                && sysUserService.getByMobile(login.getUsername()) != null)) {
             throw new RenException(ErrorCode.PHONE_ALREADY_REGISTERED);
         }
         userDTO = new SysUserDTO();
@@ -246,10 +255,16 @@ public class LoginController {
             throw new RenException(ErrorCode.PHONE_FORMAT_ERROR);
         }
 
-        // 按照用户名获取用户
-        SysUserDTO userDTO = sysUserService.getByUsername(dto.getPhone());
+        // 按照用户名或手机号获取用户
+        SysUserDTO userDTO = sysUserService.getByLoginIdentifier(dto.getPhone());
         if (userDTO == null) {
             throw new RenException(ErrorCode.PHONE_NOT_REGISTERED);
+        }
+        if (userDTO.getStatus() == null || userDTO.getStatus() == 0) {
+            throw new RenException(ErrorCode.ACCOUNT_LOCK);
+        }
+        if (!xiaozhi.modules.sys.service.impl.SysUserServiceImpl.isLoginAllowed(userDTO.getAllowLogin())) {
+            throw new RenException(ErrorCode.ACCOUNT_LOGIN_FORBIDDEN);
         }
         // 验证短信验证码是否正常
         boolean validate = captchaService.validateSMSValidateCode(dto.getPhone(), dto.getCode(), false);

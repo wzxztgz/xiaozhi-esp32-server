@@ -36,6 +36,8 @@ import xiaozhi.modules.device.service.DeviceAddressBookService;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.device.vo.UserShowDeviceListVO;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
+import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
 
 @Tag(name = "设备管理")
@@ -122,7 +124,10 @@ public class DeviceController {
             return new Result<Void>().error("设备不存在");
         }
         UserDetail user = SecurityUser.getUser();
-        if (!entity.getUserId().equals(user.getId())) {
+        boolean isSuperAdmin = user != null
+                && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                        || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()));
+        if (!isSuperAdmin && (entity.getUserId() == null || !entity.getUserId().equals(user.getId()))) {
             return new Result<Void>().error("设备不存在");
         }
         BeanUtils.copyProperties(deviceUpdateDTO, entity);

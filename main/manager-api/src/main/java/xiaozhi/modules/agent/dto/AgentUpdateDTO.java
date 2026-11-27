@@ -27,6 +27,9 @@ public class AgentUpdateDTO implements Serializable {
     @Schema(description = "智能体名称", example = "客服助手", nullable = true)
     private String agentName;
 
+    @Schema(description = "主人称呼", example = "张先生", nullable = true)
+    private String ownerTitle;
+
     @Schema(description = "语音识别模型标识", example = "asr_model_02", nullable = true)
     private String asrModelId;
 

@@ -97,6 +97,17 @@ public class SysUserTokenServiceImpl extends BaseServiceImpl<SysUserTokenDao, Sy
             throw new RenException(ErrorCode.UNAUTHORIZED);
         }
 
+        SysUserDTO user = sysUserService.getByUserId(tokenEntity.getUserId());
+        if (user == null) {
+            throw new RenException(ErrorCode.TOKEN_INVALID);
+        }
+        if (user.getStatus() == null || user.getStatus() == 0) {
+            throw new RenException(ErrorCode.ACCOUNT_LOCK);
+        }
+        if (!xiaozhi.modules.sys.service.impl.SysUserServiceImpl.isLoginAllowed(user.getAllowLogin())) {
+            throw new RenException(ErrorCode.ACCOUNT_LOGIN_FORBIDDEN);
+        }
+
         // CAS 更新：并发场景下只有一个请求能匹配到该 oldToken，另一个返 0 行
         String newToken = TokenGenerator.generateValue();
         Date now = new Date();

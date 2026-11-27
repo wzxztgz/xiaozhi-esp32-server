@@ -52,6 +52,8 @@ public class AdminController {
     @Parameters({
             @Parameter(name = "username", description = "用户名", required = false),
             @Parameter(name = "mobile", description = "用户手机号码", required = false),
+            @Parameter(name = "accountType", description = "账号类型 0普通账号 1语音绑定账号", required = false),
+            @Parameter(name = "allowLogin", description = "是否允许登录 0禁止 1允许", required = false),
             @Parameter(name = Constant.PAGE, description = "当前页码，从1开始", required = true),
             @Parameter(name = Constant.LIMIT, description = "每页显示记录数", required = true),
     })
@@ -60,6 +62,8 @@ public class AdminController {
         AdminPageUserDTO dto = new AdminPageUserDTO();
         dto.setUsername((String) params.get("username"));
         dto.setMobile((String) params.get("mobile"));
+        dto.setAccountType(parseOptionalInt(params.get("accountType")));
+        dto.setAllowLogin(parseOptionalInt(params.get("allowLogin")));
         dto.setLimit((String) params.get(Constant.LIMIT));
         dto.setPage((String) params.get(Constant.PAGE));
         ValidatorUtils.validateEntity(dto);
@@ -109,6 +113,30 @@ public class AdminController {
     public Result<Void> changeStatus(@PathVariable Integer status, @RequestBody String[] userIds) {
         sysUserService.changeStatus(status, userIds);
         return new Result<Void>();
+    }
+
+    @PutMapping("/users/changeAllowLogin/{allowLogin}")
+    @Operation(summary = "批量修改用户登录权限")
+    @RequiresPermissions("sys:role:superAdmin")
+    @Parameter(name = "allowLogin", description = "是否允许登录 0禁止 1允许", required = true)
+    public Result<Void> changeAllowLogin(@PathVariable Integer allowLogin, @RequestBody String[] userIds) {
+        sysUserService.changeAllowLogin(allowLogin, userIds);
+        return new Result<Void>();
+    }
+
+    private static Integer parseOptionalInt(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(text);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     @GetMapping("/device/all")

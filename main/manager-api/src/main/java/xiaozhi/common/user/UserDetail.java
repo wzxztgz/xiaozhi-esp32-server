@@ -21,6 +21,14 @@ public class UserDetail implements Serializable {
     private String token;
     private Integer status;
     /**
+     * 账号类型 0：普通账号 1：语音绑定账号
+     */
+    private Integer accountType;
+    /**
+     * 是否允许登录 0：禁止登录 1：允许登录
+     */
+    private Integer allowLogin;
+    /**
      * 脱敏手机号（未绑定为 null）
      */
     private String maskedMobile;

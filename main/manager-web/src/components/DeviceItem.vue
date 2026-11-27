@@ -21,8 +21,14 @@
     <div class="device-name">
       {{ $t('home.voiceModel') }}：{{ device.ttsModelName }} ({{ device.ttsVoiceName }})
     </div>
+    <div v-if="isSuperAdmin && device.ownerUsername" class="device-name">
+      {{ $t('home.ownerAccount') }}：{{ device.ownerUsername }}
+    </div>
     <div class="device-name">
-      {{ $t('home.boundPhone') }}：{{ device.phone || $t('home.phoneNotRecorded') }}
+      {{ $t('home.ownerTitle') }}：{{ displayOwnerTitle }}
+    </div>
+    <div class="device-name">
+      {{ $t('home.boundPhone') }}：{{ displayPhone }}
     </div>
     <div style="display: flex;gap: 10px;align-items: center;">
       <div class="settings-btn" @click="handleConfigure">
@@ -54,7 +60,7 @@
 </template>
 
 <script>
-import i18n from '@/i18n';
+import { mapState } from 'vuex';
 
 export default {
   name: 'DeviceItem',
@@ -73,6 +79,18 @@ export default {
     return { switchValue: false }
   },
   computed: {
+    ...mapState({
+      userInfo: (state) => state.userInfo,
+    }),
+    isSuperAdmin() {
+      return Boolean(this.userInfo && (this.userInfo.superAdmin || this.userInfo.roleType === 1));
+    },
+    displayOwnerTitle() {
+      return this.device.ownerTitle || this.$t('home.ownerTitleNotSet');
+    },
+    displayPhone() {
+      return this.device.phone || this.device.ownerMobile || this.$t('home.phoneNotRecorded');
+    },
     formattedLastConnectedTime() {
       if (!this.device.lastConnectedAt) return this.$t('home.noConversation');
 

@@ -91,6 +91,9 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         // 查询用户信息
         SysUserEntity userEntity = shiroService.getUser(tokenEntity.getUserId());
+        if (userEntity == null) {
+            throw new IncorrectCredentialsException(MessageUtils.getMessage(ErrorCode.TOKEN_INVALID));
+        }
 
         // 转换成UserDetail对象
         UserDetail userDetail = ConvertUtils.sourceToTarget(userEntity, UserDetail.class);
@@ -98,7 +101,7 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         userDetail.setToken(accessToken);
 
-        // 账号锁定
+        // 账号锁定（status 总开关）
         if (userDetail.getStatus() == null) {
             logger.error("账号状态异常，status 不能为空");
             throw new DisabledAccountException(MessageUtils.getMessage(ErrorCode.ACCOUNT_DISABLE));
@@ -106,6 +109,11 @@ public class Oauth2Realm extends AuthorizingRealm {
 
         if (userDetail.getStatus() == 0) {
             throw new LockedAccountException(MessageUtils.getMessage(ErrorCode.ACCOUNT_LOCK));
+        }
+
+        // 禁止登录（allow_login 仅控制登录）
+        if (!SysUserServiceImpl.isLoginAllowed(userDetail.getAllowLogin())) {
+            throw new DisabledAccountException(MessageUtils.getMessage(ErrorCode.ACCOUNT_LOGIN_FORBIDDEN));
         }
 
         SimpleAuthenticationInfo info = new SimpleAuthenticationInfo(userDetail, accessToken, getName());

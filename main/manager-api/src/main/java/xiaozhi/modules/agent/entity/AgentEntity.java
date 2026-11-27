@@ -28,6 +28,9 @@ public class AgentEntity {
     @Schema(description = "智能体名称")
     private String agentName;
 
+    @Schema(description = "主人称呼")
+    private String ownerTitle;
+
     @Schema(description = "语音识别模型标识")
     private String asrModelId;
 

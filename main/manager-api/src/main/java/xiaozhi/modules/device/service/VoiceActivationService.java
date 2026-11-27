@@ -47,10 +47,9 @@ import xiaozhi.modules.timbre.service.TimbreService;
 import xiaozhi.modules.timbre.vo.TimbreDetailsVO;
 import xiaozhi.modules.sms.service.SmsGatewaySender;
 import xiaozhi.modules.sms.service.VoiceSmsCodeService;
-import xiaozhi.modules.sys.dao.SysUserDao;
 import xiaozhi.modules.sys.entity.SysUserEntity;
-import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
+import xiaozhi.modules.sys.service.SysUserService;
 
 @Slf4j
 @Service
@@ -81,7 +80,7 @@ public class VoiceActivationService {
     private final AgentMcpAccessPointService agentMcpAccessPointService;
     private final VoiceSmsCodeService smsCodeService;
     private final SmsGatewaySender smsGatewaySender;
-    private final SysUserDao sysUserDao;
+    private final SysUserService sysUserService;
     private final SysParamsService sysParamsService;
     private final RedisUtils redisUtils;
     private final RestTemplate restTemplate;
@@ -138,16 +137,18 @@ public class VoiceActivationService {
         String ownerTitle = StringUtils.isBlank(dto.getOwnerTitle()) ? null : normalizeOwnerTitle(dto.getOwnerTitle());
         smsCodeService.verifyOrThrow(phone, dto.getCode());
 
-        SysUserEntity admin = findSuperAdmin();
+        SysUserEntity owner = sysUserService.findOrCreateVoiceBindUser(phone, true);
         AgentCreateDTO create = new AgentCreateDTO();
         create.setAgentName(DEFAULT_AGENT_NAME);
-        String agentId = agentService.createAgentForUser(create, admin.getId());
+        // 一个手机号对应一个账号；每次绑定新设备都创建独立智能体，保持一个智能体仅绑定一个设备
+        String agentId = agentService.createAgentForUser(create, owner.getId());
         if (ownerTitle != null) {
             AgentEntity agent = agentService.selectById(agentId);
+            agent.setOwnerTitle(ownerTitle);
             agent.setSystemPrompt(composeRolePrompt(StringUtils.defaultString(agent.getSystemPrompt()), ownerTitle, null));
             agentService.updateById(agent);
         }
-        deviceService.activateDevice(agentId, activationCode, admin.getId(), phone, ONBOARDING_NICKNAME);
+        deviceService.activateDevice(agentId, activationCode, owner.getId(), phone, ONBOARDING_NICKNAME);
 
         VoiceActivationBindVO vo = new VoiceActivationBindVO();
         vo.setDeviceId(mac);
@@ -233,6 +234,7 @@ public class VoiceActivationService {
             throw new RenException("没有这个性格模板");
         }
         AgentTemplateEntity template = found.get(0);
+        agent.setOwnerTitle(ownerTitle);
         agent.setSystemPrompt(composeRolePrompt(template.getSystemPrompt(), ownerTitle, supplement));
         if (StringUtils.isNotBlank(template.getTtsModelId())) {
             agent.setTtsModelId(template.getTtsModelId());
@@ -918,18 +920,6 @@ public class VoiceActivationService {
         }
         String oneLine = text.replace('\n', ' ').replace('\r', ' ').trim();
         return oneLine.length() <= 200 ? oneLine : oneLine.substring(0, 200);
-    }
-
-    private SysUserEntity findSuperAdmin() {
-        QueryWrapper<SysUserEntity> wrapper = new QueryWrapper<>();
-        wrapper.eq("super_admin", SuperAdminEnum.YES.value());
-        wrapper.orderByAsc("id");
-        wrapper.last("LIMIT 1");
-        SysUserEntity admin = sysUserDao.selectOne(wrapper);
-        if (admin == null || admin.getId() == null) {
-            throw new RenException("没有可用的管理员账号");
-        }
-        return admin;
     }
 
     private void assertPendingActivation(String mac) {

@@ -52,6 +52,8 @@ import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.vo.AgentChatHistoryUserVO;
 import xiaozhi.modules.agent.vo.AgentInfoVO;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
+import xiaozhi.modules.sys.enums.SuperAdminEnum;
 
 @Tag(name = "智能体管理")
 @AllArgsConstructor
@@ -96,12 +98,35 @@ public class AgentController {
     @RequiresPermissions("sys:role:normal")
     public Result<List<AgentDTO>> getUserAgents(
             @RequestParam(value = "keyword", required = false) String keyword,
-            @RequestParam(value = "searchType", defaultValue = "name") String searchType) {
-        UserDetail user = SecurityUser.getUser();
+            @RequestParam(value = "searchType", defaultValue = "name") String searchType,
+            @RequestParam(value = "userId", required = false) Long filterUserId) {
+        Long queryUserId = resolveAgentQueryUserId(filterUserId);
 
-        // 直接调用整合后的getUserAgents方法，无需再区分搜索和普通查询
-        List<AgentDTO> agents = agentService.getUserAgents(user.getId(), keyword, searchType);
+        // 超管未指定 userId 时查全量，指定 userId 时按账号筛选；非超管始终仅查自身
+        List<AgentDTO> agents = agentService.getUserAgents(queryUserId, keyword, searchType);
         return new Result<List<AgentDTO>>().ok(agents);
+    }
+
+    @GetMapping("/page")
+    @Operation(summary = "分页获取用户智能体列表")
+    @RequiresPermissions("sys:role:normal")
+    public Result<PageData<AgentDTO>> getUserAgentsPage(
+            @RequestParam(value = "page", defaultValue = "1") Integer page,
+            @RequestParam(value = "limit", defaultValue = "12") Integer limit,
+            @RequestParam(value = "keyword", required = false) String keyword,
+            @RequestParam(value = "searchType", defaultValue = "name") String searchType,
+            @RequestParam(value = "userId", required = false) Long filterUserId) {
+        Long queryUserId = resolveAgentQueryUserId(filterUserId);
+        PageData<AgentDTO> data = agentService.getUserAgentsPage(queryUserId, keyword, searchType, page, limit);
+        return new Result<PageData<AgentDTO>>().ok(data);
+    }
+
+    private Long resolveAgentQueryUserId(Long filterUserId) {
+        UserDetail user = SecurityUser.getUser();
+        boolean isSuperAdmin = user != null
+                && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                        || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()));
+        return isSuperAdmin ? filterUserId : user.getId();
     }
 
     @GetMapping("/all")
@@ -115,6 +140,14 @@ public class AgentController {
             @Parameter(hidden = true) @RequestParam Map<String, Object> params) {
         PageData<AgentEntity> page = agentService.adminAgentList(params);
         return new Result<PageData<AgentEntity>>().ok(page);
+    }
+
+    @GetMapping("/owner-title")
+    @Operation(summary = "根据设备MAC地址获取智能体主人称呼")
+    @RequiresPermissions("sys:role:normal")
+    public Result<String> getOwnerTitleByMacAddress(@RequestParam("macAddress") String macAddress) {
+        String ownerTitle = agentService.getOwnerTitleByMacAddress(macAddress, SecurityUser.getUserId());
+        return new Result<String>().ok(ownerTitle);
     }
 
     @GetMapping("/{id}")

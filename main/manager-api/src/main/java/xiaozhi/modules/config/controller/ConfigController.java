@@ -78,4 +78,11 @@ public class ConfigController {
         List<String> list = configService.getCorrectWords(dto.getMacAddress());
         return new Result<Object>().ok(list);
     }
+
+    @PostMapping("owner-title")
+    @Operation(summary = "根据设备MAC地址获取智能体主人称呼")
+    public Result<String> getOwnerTitle(@Valid @RequestBody VoiceActivationMacDTO dto) {
+        ValidatorUtils.validateEntity(dto);
+        return new Result<String>().ok(configService.getOwnerTitle(dto.getMacAddress()));
+    }
 }

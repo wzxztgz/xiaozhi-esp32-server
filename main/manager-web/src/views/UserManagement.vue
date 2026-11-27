@@ -8,6 +8,28 @@
             <div class="operation-header">
               <h2 class="page-title">{{ $t('header.userManagement') }}</h2>
               <div class="right-operations">
+                <el-select
+                  v-model="searchAccountType"
+                  :placeholder="$t('user.accountTypePlaceholder')"
+                  class="filter-select"
+                  clearable
+                  @change="handleSearch"
+                >
+                  <el-option value="" :label="$t('user.accountTypeAll')" />
+                  <el-option :value="0" :label="$t('user.accountTypeNormal')" />
+                  <el-option :value="1" :label="$t('user.accountTypeVoiceBind')" />
+                </el-select>
+                <el-select
+                  v-model="searchAllowLogin"
+                  :placeholder="$t('user.allowLoginPlaceholder')"
+                  class="filter-select"
+                  clearable
+                  @change="handleSearch"
+                >
+                  <el-option value="" :label="$t('user.allowLoginAll')" />
+                  <el-option :value="1" :label="$t('user.loginAllowed')" />
+                  <el-option :value="0" :label="$t('user.loginForbidden')" />
+                </el-select>
                 <el-input :placeholder="$t('user.usernamePlaceholder')" v-model="searchUsername" class="search-input" clearable
                   @keyup.enter.native="handleSearch" />
                 <el-input :placeholder="$t('user.searchPhone')" v-model="searchPhone" class="search-input" clearable
@@ -25,7 +47,7 @@
               :show-selection="true"
               :show-operations="true"
               :operations-label="$t('modelConfig.action')"
-              :operations-width="300"
+              :operations-width="380"
               :total="total"
               :current-page="currentPage"
               :page-size="pageSize"
@@ -44,11 +66,25 @@
                 <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
                 <el-tag v-else type="info">{{ $t('roleManagement.user') }}</el-tag>
               </template>
+              <template slot="accountType" slot-scope="scope">
+                <el-tag v-if="scope.row.accountType === 1" type="warning">{{ $t('user.accountTypeVoiceBind') }}</el-tag>
+                <el-tag v-else type="info">{{ $t('user.accountTypeNormal') }}</el-tag>
+              </template>
+              <template slot="allowLogin" slot-scope="scope">
+                <el-tag v-if="scope.row.allowLogin === 0" type="danger">{{ $t('user.loginForbidden') }}</el-tag>
+                <el-tag v-else type="success">{{ $t('user.loginAllowed') }}</el-tag>
+              </template>
               <template slot="status" slot-scope="scope">
                 <el-tag v-if="scope.row.status === 1" type="success">{{ $t('user.normal') }}</el-tag>
                 <el-tag v-else type="danger">{{ $t('user.disabled') }}</el-tag>
               </template>
               <template slot="operations" slot-scope="scope">
+                <el-button size="mini" type="text" @click="manageUserAgents(scope.row)">{{ $t('user.manageAgents')
+                  }}</el-button>
+                <el-button size="mini" type="text" v-if="scope.row.allowLogin === 0"
+                  @click="handleChangeAllowLogin(scope.row, 1)">{{ $t('user.enableLogin') }}</el-button>
+                <el-button size="mini" type="text" v-else-if="scope.row.roleType !== 1"
+                  @click="handleChangeAllowLogin(scope.row, 0)">{{ $t('user.forbidLogin') }}</el-button>
                 <el-button size="mini" type="text" @click="resetPassword(scope.row)">{{ $t('user.resetPassword')
                   }}</el-button>
                 <el-button size="mini" type="text" v-if="scope.row.status === 1"
@@ -62,6 +98,12 @@
                 <div class="ctrl_btn">
                   <CustomButton :icon="isAllSelected ? 'el-icon-circle-close' : 'el-icon-circle-check'" size="small" @click="handleSelectAll">
                     {{ isAllSelected ? $t('user.deselectAll') : $t('user.selectAll') }}
+                  </CustomButton>
+                  <CustomButton size="small" icon="el-icon-unlock" @click="batchAllowLogin">
+                    {{ $t('user.enableLogin') }}
+                  </CustomButton>
+                  <CustomButton size="small" icon="el-icon-lock" @click="batchForbidLogin">
+                    {{ $t('user.forbidLogin') }}
                   </CustomButton>
                   <CustomButton size="small" icon="el-icon-remove-outline" @click="batchDisable">
                     {{$t('user.disable') }}
@@ -121,6 +163,8 @@ export default {
       currentPassword: "",
       searchUsername: "",
       searchPhone: "",
+      searchAccountType: "",
+      searchAllowLogin: "",
       userList: [],
       pageSizeOptions: [10, 20, 50, 100],
       currentPage: 1,
@@ -165,6 +209,16 @@ export default {
           align: 'center'
         },
         {
+          prop: 'accountType',
+          label: this.$t('user.accountType'),
+          align: 'center'
+        },
+        {
+          prop: 'allowLogin',
+          label: this.$t('user.allowLogin'),
+          align: 'center'
+        },
+        {
           prop: 'deviceCount',
           label: this.$t('user.deviceCount'),
           align: 'center'
@@ -195,6 +249,8 @@ export default {
           limit: this.pageSize,
           username: this.searchUsername,
           mobile: this.searchPhone,
+          accountType: this.searchAccountType,
+          allowLogin: this.searchAllowLogin,
         },
         ({ data }) => {
           this.loading = false; // 结束加载
@@ -298,6 +354,65 @@ export default {
         return;
       }
       this.handleChangeStatus(selectedUsers, 0);
+    },
+    batchAllowLogin() {
+      const selectedUsers = this.userList.filter(user => user.selected);
+      if (selectedUsers.length === 0) {
+        this.$message.warning(this.$t('user.selectUsersToAllowLogin'));
+        return;
+      }
+      this.handleChangeAllowLogin(selectedUsers, 1);
+    },
+    batchForbidLogin() {
+      const selectedUsers = this.userList.filter(user => user.selected);
+      if (selectedUsers.length === 0) {
+        this.$message.warning(this.$t('user.selectUsersToForbidLogin'));
+        return;
+      }
+      this.handleChangeAllowLogin(selectedUsers, 0);
+    },
+    handleChangeAllowLogin(row, allowLogin) {
+      const users = Array.isArray(row) ? row : [row];
+      const actionText = allowLogin === 1 ? this.$t('user.enableLogin') : this.$t('user.forbidLogin');
+      const userCount = users.length;
+
+      this.$confirm(this.$t('user.confirmAllowLoginChange', { action: actionText, count: userCount }), this.$t('common.warning'), {
+        confirmButtonText: this.$t('common.confirm'),
+        cancelButtonText: this.$t('common.cancel'),
+        type: 'warning'
+      }).then(() => {
+        const userIds = users.map(user => user.userid);
+        if (userIds.some(id => isNaN(id))) {
+          this.$message.error(this.$t('user.invalidUserId'));
+          return;
+        }
+
+        Api.admin.changeUserAllowLogin(allowLogin, userIds, ({ data }) => {
+          if (data.code === 0) {
+            this.$message.success({
+              message: this.$t('user.allowLoginChangeSuccess', { action: actionText, count: userCount }),
+              showClose: true
+            });
+            this.fetchUsers();
+          } else {
+            this.$message.error({
+              message: data.msg || this.$t('user.operationFailed'),
+              showClose: true
+            });
+          }
+        });
+      }).catch(() => {
+        // 用户取消操作
+      });
+    },
+    manageUserAgents(row) {
+      this.$router.push({
+        path: '/home',
+        query: {
+          userId: row.userid,
+          username: row.username
+        }
+      });
     },
     resetPassword(row) {
       this.$confirm(this.$t('user.confirmResetPassword'), this.$t('common.warning'), {
@@ -476,7 +591,11 @@ export default {
 }
 
 .search-input {
-  width: 240px;
+  width: 190px;
+}
+
+.filter-select {
+  width: 150px;
 }
 
 .btn-search {

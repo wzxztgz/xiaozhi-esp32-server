@@ -20,6 +20,9 @@ public class AgentDTO {
     @Schema(description = "智能体名称", example = "客服助手")
     private String agentName;
 
+    @Schema(description = "主人称呼", example = "张先生")
+    private String ownerTitle;
+
     @Schema(description = "语音合成模型名称", example = "tts_model_01")
     private String ttsModelName;
 
@@ -50,6 +53,15 @@ public class AgentDTO {
 
     @Schema(description = "绑定手机号。一个智能体只绑定一台设备", example = "13800138000")
     private String phone;
+
+    @Schema(description = "所属用户ID", example = "1")
+    private Long userId;
+
+    @Schema(description = "所属账号用户名", example = "13800138000")
+    private String ownerUsername;
+
+    @Schema(description = "所属账号手机号", example = "+8613800138000")
+    private String ownerMobile;
 
     @Schema(description = "标签列表")
     private List<AgentTagDTO> tags;

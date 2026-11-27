@@ -50,9 +50,37 @@
                   </div>
                 </div>
               </div>
+              <div v-if="isSuperAdmin" class="account-filter-container">
+                <el-select
+                  v-model="selectedAccountFilter"
+                  class="account-filter-select"
+                  filterable
+                  remote
+                  :remote-method="searchAccountOptions"
+                  :loading="accountSearchLoading"
+                  :placeholder="$t('home.accountFilterPlaceholder')"
+                  @change="handleAccountFilterChange"
+                  @visible-change="handleAccountDropdownVisible"
+                >
+                  <el-option value="__ALL__" :label="$t('home.allAccounts')" />
+                  <el-option value="__MINE__" :label="$t('home.myAccount')" />
+                  <el-option
+                    v-for="item in accountOptions"
+                    :key="item.userid"
+                    :value="String(item.userid)"
+                    :label="formatAccountOptionLabel(item)"
+                  />
+                </el-select>
+              </div>
               <el-button icon="el-icon-plus" class="add-device-btn" @click="showAddDialog">{{ $t('home.addAgent') }}</el-button>
             </div>
           </div>
+        </div>
+        <div v-if="isSuperAdmin && isFilteredByAccount" class="account-filter-banner">
+          <span>{{ $t('home.currentFilteredAccount') }}：<strong>{{ activeFilteredAccountLabel }}</strong></span>
+          <el-button type="text" size="mini" class="clear-account-filter-btn" @click="resetAccountFilter">
+            {{ $t('home.viewAllAccounts') }}
+          </el-button>
         </div>
         <div class="device-list-container">
           <template v-if="isLoading">
@@ -65,12 +93,26 @@
             </div>
           </template>
 
-          <template v-else>
-            <DeviceItem v-for="(item, index) in devices" :key="index" :device="item" :feature-status="featureStatus" 
+          <template v-else-if="devices.length > 0">
+            <DeviceItem v-for="item in devices" :key="item.agentId || item.id" :device="item" :feature-status="featureStatus" 
               @configure="goToRoleConfig" @deviceManage="handleDeviceManage" @delete="handleDeleteAgent" 
               @chat-history="handleShowChatHistory" />
           </template>
+
+          <div v-else class="device-list-empty">
+            <el-empty :description="$t('home.noAgents')" />
+          </div>
         </div>
+        <CustomPagination
+          v-if="!isLoading && total > 0"
+          class="home-pagination"
+          :total="total"
+          :current-page="currentPage"
+          :page-size="pageSize"
+          :page-size-options="pageSizeOptions"
+          @page-change="handlePageChange"
+          @size-change="handleSizeChange"
+        />
       </div>
       <AddWisdomBodyDialog :visible.sync="addDeviceDialogVisible" @confirm="handleWisdomBodyAdded" />
       <el-dialog
@@ -141,6 +183,7 @@ import Api from '@/apis/api';
 import { mapState } from "vuex";
 import AddWisdomBodyDialog from '@/components/AddWisdomBodyDialog.vue';
 import ChatHistoryDialog from '@/components/ChatHistoryDialog.vue';
+import CustomPagination from '@/components/CustomPagination.vue';
 import DeviceItem from '@/components/DeviceItem.vue';
 import HeaderBar from '@/components/HeaderBar.vue';
 import VersionFooter from '@/components/VersionFooter.vue';
@@ -148,16 +191,20 @@ import featureManager from '@/utils/featureManager';
 
 export default {
   name: 'HomePage',
-  components: { DeviceItem, AddWisdomBodyDialog, HeaderBar, VersionFooter, ChatHistoryDialog },
+  components: { DeviceItem, AddWisdomBodyDialog, HeaderBar, VersionFooter, ChatHistoryDialog, CustomPagination },
   data() {
     return {
       addDeviceDialogVisible: false,
       devices: [],
-      originalDevices: [],
       isSearching: false,
       searchRegex: null,
       isLoading: true,
-      skeletonCount: localStorage.getItem('skeletonCount') || 8,
+      skeletonCount: Number(localStorage.getItem('skeletonCount')) || 8,
+      currentPage: 1,
+      pageSize: 12,
+      pageSizeOptions: [12, 24, 48, 96],
+      total: 0,
+      requestSeq: 0,
       showChatHistory: false,
       currentAgentId: '',
       currentAgentName: '',
@@ -170,6 +217,10 @@ export default {
       search: "",
       showHistory: false,
       searchHistory: [],
+      selectedAccountFilter: '__ALL__',
+      selectedAccountLabel: '',
+      accountOptions: [],
+      accountSearchLoading: false,
       deleteAgentDialogVisible: false,
       deleteTargetAgentId: '',
       deleteTargetAgentName: '',
@@ -182,13 +233,52 @@ export default {
     ...mapState({
       userInfo: (state) => state.userInfo,
     }),
+    isSuperAdmin() {
+      return Boolean(this.userInfo && (this.userInfo.superAdmin || this.userInfo.roleType === 1));
+    },
+    activeFilterUserId() {
+      if (!this.isSuperAdmin) {
+        return null;
+      }
+      if (!this.selectedAccountFilter || this.selectedAccountFilter === '__ALL__') {
+        return null;
+      }
+      if (this.selectedAccountFilter === '__MINE__') {
+        return this.userInfo && this.userInfo.id ? String(this.userInfo.id) : null;
+      }
+      return String(this.selectedAccountFilter);
+    },
+    isFilteredByAccount() {
+      return this.selectedAccountFilter && this.selectedAccountFilter !== '__ALL__';
+    },
+    activeFilteredAccountLabel() {
+      if (this.selectedAccountFilter === '__MINE__') {
+        return this.$t('home.myAccount');
+      }
+      if (this.selectedAccountLabel) {
+        return this.selectedAccountLabel;
+      }
+      const matched = this.accountOptions.find(
+        (item) => String(item.userid) === String(this.selectedAccountFilter)
+      );
+      return matched ? this.formatAccountOptionLabel(matched) : this.selectedAccountFilter;
+    },
     isDeleteAgentNameMatched() {
       return !!this.deleteTargetAgentName && this.deleteAgentConfirmText === this.deleteTargetAgentName;
     },
   },
 
+  watch: {
+    '$route.query'(newQuery) {
+      this.syncAccountFilterFromRoute(newQuery);
+      this.currentPage = 1;
+      this.fetchAgentList(1);
+    },
+  },
+
   async mounted() {
-    this.fetchAgentList();
+    this.syncAccountFilterFromRoute(this.$route.query);
+    this.fetchAgentList(1);
     await this.loadFeatureStatus();
     // 从localStorage加载搜索历史
     this.loadSearchHistory();
@@ -214,7 +304,8 @@ export default {
       this.$router.push('/role-config')
     },
     handleWisdomBodyAdded(res) {
-      this.fetchAgentList();
+      this.currentPage = 1;
+      this.fetchAgentList(1);
       this.addDeviceDialogVisible = false;
     },
     handleDeviceManage() {
@@ -222,37 +313,183 @@ export default {
     },
     handleSearchReset() {
       this.isSearching = false;
-      // 直接将原始设备列表赋值给显示设备列表，避免重新加载数据
-      this.devices = [...this.originalDevices];
+      this.currentPage = 1;
+      this.fetchAgentList(1);
     },
 
     // 搜索更新智能体列表
     handleSearchResult(filteredList) {
       this.devices = filteredList; // 更新设备列表
     },
-    // 获取智能体列表
-    fetchAgentList() {
+    // 分页获取智能体列表
+    fetchAgentList(page = this.currentPage) {
+      const targetPage = Math.max(1, Number(page) || 1);
+      this.currentPage = targetPage;
       this.isLoading = true;
-      Api.agent.getAgentList(({ data }) => {
-        if (data?.data) {
-          this.originalDevices = data.data.map(item => ({
-            ...item,
-            agentId: item.id
-          }));
+      const seq = ++this.requestSeq;
 
-          // 动态设置骨架屏数量（可选）
-          this.skeletonCount = Math.min(
-            Math.max(this.originalDevices.length, 3), // 最少3个
-            10 // 最多10个
-          );
+      const keyword = (this.search || '').trim();
+      const params = {
+        page: targetPage,
+        limit: this.pageSize,
+      };
+      if (this.activeFilterUserId) {
+        params.userId = this.activeFilterUserId;
+      }
+      if (keyword) {
+        const isMac = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(keyword);
+        params.keyword = keyword;
+        params.searchType = isMac ? 'mac' : 'name';
+        this.isSearching = true;
+      } else {
+        this.isSearching = false;
+      }
 
-          this.handleSearchReset();
+      Api.agent.getAgentPage(params, ({ data }) => {
+        if (seq !== this.requestSeq) {
+          return;
         }
+        const pageData = data?.data;
+        const list = Array.isArray(pageData?.list) ? pageData.list : [];
+        const total = Number(pageData?.total) || 0;
+
+        // 删除当前页最后一条记录后自动回退到上一页
+        if (targetPage > 1 && list.length === 0 && total > 0) {
+          const fallbackPage = Math.max(1, Math.ceil(total / this.pageSize));
+          this.fetchAgentList(fallbackPage);
+          return;
+        }
+
+        this.total = total;
+        this.devices = list.map(item => ({
+          ...item,
+          agentId: item.id
+        }));
+
+        // 动态设置骨架屏数量（可选）
+        this.skeletonCount = Math.min(
+          Math.max(this.devices.length, 3),
+          Math.min(this.pageSize, 12)
+        );
         this.isLoading = false;
       }, (error) => {
+        if (seq !== this.requestSeq) {
+          return;
+        }
         console.error('Failed to fetch agent list:', error);
         this.isLoading = false;
       });
+    },
+    handlePageChange(page) {
+      this.fetchAgentList(page);
+      this.scrollToListTop();
+    },
+    handleSizeChange(size) {
+      this.pageSize = size;
+      this.currentPage = 1;
+      this.fetchAgentList(1);
+      this.scrollToListTop();
+    },
+    scrollToListTop() {
+      this.$nextTick(() => {
+        const mainEl = this.$el && this.$el.querySelector('.el-main');
+        if (mainEl && typeof mainEl.scrollTo === 'function') {
+          mainEl.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      });
+    },
+    syncAccountFilterFromRoute(query) {
+      if (!query || !query.userId) {
+        this.selectedAccountFilter = '__ALL__';
+        this.selectedAccountLabel = '';
+        return;
+      }
+      const userId = String(query.userId);
+      const username = query.username ? String(query.username) : userId;
+      this.selectedAccountFilter = userId;
+      this.selectedAccountLabel = username;
+      const exists = this.accountOptions.some((item) => String(item.userid) === userId);
+      if (!exists) {
+        this.accountOptions = [
+          { userid: userId, username, mobile: '' },
+          ...this.accountOptions,
+        ];
+      }
+    },
+    formatAccountOptionLabel(item) {
+      if (!item) return '';
+      if (item.mobile && item.mobile !== item.username) {
+        return `${item.username} (${item.mobile})`;
+      }
+      return item.username || String(item.userid);
+    },
+    handleAccountDropdownVisible(visible) {
+      if (visible && this.accountOptions.length === 0) {
+        this.searchAccountOptions('');
+      }
+    },
+    searchAccountOptions(keyword) {
+      if (!this.isSuperAdmin) return;
+      this.accountSearchLoading = true;
+      const trimmed = (keyword || '').trim();
+      const params = { page: 1, limit: 20 };
+      if (trimmed) {
+        if (/^\+?\d+$/.test(trimmed)) {
+          params.mobile = trimmed;
+        } else {
+          params.username = trimmed;
+        }
+      }
+      Api.admin.getUserList(params, ({ data }) => {
+        this.accountSearchLoading = false;
+        if (data && data.code === 0 && data.data && Array.isArray(data.data.list)) {
+          const list = data.data.list;
+          if (this.selectedAccountFilter && this.selectedAccountFilter !== '__ALL__' && this.selectedAccountFilter !== '__MINE__') {
+            const exists = list.some((item) => String(item.userid) === String(this.selectedAccountFilter));
+            if (!exists && this.selectedAccountLabel) {
+              list.unshift({
+                userid: this.selectedAccountFilter,
+                username: this.selectedAccountLabel,
+                mobile: '',
+              });
+            }
+          }
+          this.accountOptions = list;
+        }
+      });
+    },
+    handleAccountFilterChange(val) {
+      if (!val || val === '__ALL__') {
+        this.resetAccountFilter();
+        return;
+      }
+      if (val === '__MINE__') {
+        this.selectedAccountLabel = this.$t('home.myAccount');
+        if (this.$route.query && this.$route.query.userId) {
+          this.$router.replace({ path: '/home', query: {} }).catch(() => {});
+        }
+      } else {
+        const matched = this.accountOptions.find((item) => String(item.userid) === String(val));
+        const label = matched ? this.formatAccountOptionLabel(matched) : String(val);
+        this.selectedAccountLabel = label;
+        const nextQuery = { userId: String(val), username: matched ? matched.username : label };
+        if (String(this.$route.query?.userId || '') !== String(val)) {
+          this.$router.replace({ path: '/home', query: nextQuery }).catch(() => {});
+        }
+      }
+      this.currentPage = 1;
+      this.fetchAgentList(1);
+    },
+    resetAccountFilter() {
+      this.selectedAccountFilter = '__ALL__';
+      this.selectedAccountLabel = '';
+      if (this.$route.query && (this.$route.query.userId || this.$route.query.username)) {
+        this.$router.replace({ path: '/home', query: {} }).catch(() => {});
+      }
+      this.currentPage = 1;
+      this.fetchAgentList(1);
     },
     // 删除智能体
     handleDeleteAgent(device) {
@@ -334,24 +571,8 @@ export default {
         this.$refs.searchInput.blur();
       }
 
-      this.isSearching = true;
-      this.isLoading = true;
-      // 检测MAC地址格式：包含4个冒号
-      const isMac = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(searchValue)
-      const searchType = isMac ? 'mac' : 'name';
-      Api.agent.searchAgent(searchValue, searchType, ({ data }) => {
-        if (data?.data) {
-          this.devices = data.data.map(item => ({
-            ...item,
-            agentId: item.id
-          }));
-        }
-        this.isLoading = false;
-      }, (error) => {
-        console.error('搜索智能体失败:', error);
-        this.isLoading = false;
-        this.$message.error(this.$t('message.searchFailed'));
-      });
+      this.currentPage = 1;
+      this.fetchAgentList(1);
     },
 
     // 显示搜索历史
@@ -503,6 +724,39 @@ export default {
   margin-left: 10px;
   background: #3375fd;
   border-radius: 20px;
+}
+
+.account-filter-container {
+  margin-left: 10px;
+  width: 220px;
+}
+
+.account-filter-select {
+  width: 100%;
+}
+
+.account-filter-select::v-deep .el-input__inner {
+  border-radius: 20px;
+  border: 1px solid transparent;
+  box-shadow: 0 2px 2px 0 #cfe1fb;
+}
+
+.account-filter-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #3d4566;
+  font-size: 13px;
+  box-shadow: 0 1px 4px rgba(61, 69, 102, 0.08);
+}
+
+.clear-account-filter-btn {
+  padding: 0;
+  font-size: 13px;
 }
 
 .search-container {
@@ -657,6 +911,17 @@ export default {
   grid-template-columns: repeat(auto-fill, minmax(400px, 1fr));
   gap: 30px;
   padding: 30px 0;
+}
+
+.device-list-empty {
+  grid-column: 1 / -1;
+  padding: 20px 0;
+}
+
+.home-pagination {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 24px;
 }
 
 /* 在 DeviceItem.vue 的样式中 */

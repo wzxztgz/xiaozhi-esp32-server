@@ -30,6 +30,14 @@ public interface ConfigService {
     List<String> getCorrectWords(String macAddress);
 
     /**
+     * 根据设备MAC地址获取对应的主人称呼
+     *
+     * @param macAddress 设备MAC地址
+     * @return 主人称呼，不存在或未设置时返回 null
+     */
+    String getOwnerTitle(String macAddress);
+
+    /**
      * 获取同类型所有启用中的模型配置，供 xiaozhi-server 在故障切换时挑选备用 provider。
      *
      * @param modelType 模型类型(LLM/TTS/ASR等)

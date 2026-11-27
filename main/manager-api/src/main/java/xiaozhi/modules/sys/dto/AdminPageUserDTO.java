@@ -20,6 +20,12 @@ public class AdminPageUserDTO {
     @Schema(description = "手机号码")
     private String mobile;
 
+    @Schema(description = "账号类型 0普通账号 1语音绑定账号")
+    private Integer accountType;
+
+    @Schema(description = "是否允许登录 0禁止 1允许")
+    private Integer allowLogin;
+
     @Schema(description = "页数")
     @Min(value = 0, message = "{sort.number}")
     private String page;

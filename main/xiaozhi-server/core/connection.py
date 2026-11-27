@@ -987,6 +987,8 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).warning(f"刷新助手提示词失败: {e}")
             return
         prompt = private.get("prompt") if private else None
+        if private and private.get("owner_title"):
+            self.config["owner_title"] = private.get("owner_title")
         if not prompt:
             return
         self.config["prompt"] = prompt

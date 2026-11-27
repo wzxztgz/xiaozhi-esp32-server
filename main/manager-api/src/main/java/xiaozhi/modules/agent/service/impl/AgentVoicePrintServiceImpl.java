@@ -7,6 +7,7 @@ import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
@@ -28,17 +29,23 @@ import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
+import xiaozhi.common.user.UserDetail;
 import xiaozhi.common.utils.ConvertUtils;
 import xiaozhi.common.utils.JsonUtils;
+import xiaozhi.modules.agent.dao.AgentDao;
 import xiaozhi.modules.agent.dao.AgentVoicePrintDao;
 import xiaozhi.modules.agent.dto.AgentVoicePrintSaveDTO;
 import xiaozhi.modules.agent.dto.AgentVoicePrintUpdateDTO;
 import xiaozhi.modules.agent.dto.IdentifyVoicePrintResponse;
+import xiaozhi.modules.agent.entity.AgentEntity;
 import xiaozhi.modules.agent.entity.AgentVoicePrintEntity;
 import xiaozhi.modules.agent.service.AgentChatAudioService;
 import xiaozhi.modules.agent.service.AgentChatHistoryService;
 import xiaozhi.modules.agent.service.AgentVoicePrintService;
 import xiaozhi.modules.agent.vo.AgentVoicePrintVO;
+import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
+import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
 
 /**
@@ -57,20 +64,55 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
     // 识别度
     private final Double RECOGNITION = 0.5;
     private final Executor taskExecutor;
+    private final AgentDao agentDao;
 
     public AgentVoicePrintServiceImpl(AgentChatAudioService agentChatAudioService, RestTemplate restTemplate,
-                                      SysParamsService sysParamsService, AgentChatHistoryService agentChatHistoryService,
-                                      TransactionTemplate transactionTemplate, @Qualifier("taskExecutor") Executor taskExecutor) {
+            SysParamsService sysParamsService, AgentChatHistoryService agentChatHistoryService,
+            TransactionTemplate transactionTemplate, @Qualifier("taskExecutor") Executor taskExecutor) {
+        this(agentChatAudioService, restTemplate, sysParamsService, agentChatHistoryService,
+                transactionTemplate, taskExecutor, null);
+    }
+
+    @Autowired
+    public AgentVoicePrintServiceImpl(AgentChatAudioService agentChatAudioService, RestTemplate restTemplate,
+            SysParamsService sysParamsService, AgentChatHistoryService agentChatHistoryService,
+            TransactionTemplate transactionTemplate, @Qualifier("taskExecutor") Executor taskExecutor,
+            AgentDao agentDao) {
         this.agentChatAudioService = agentChatAudioService;
         this.restTemplate = restTemplate;
         this.sysParamsService = sysParamsService;
         this.agentChatHistoryService = agentChatHistoryService;
         this.transactionTemplate = transactionTemplate;
         this.taskExecutor = taskExecutor;
+        this.agentDao = agentDao;
+    }
+
+    private boolean isCurrentUserSuperAdmin() {
+        UserDetail user = SecurityUser.getUser();
+        return user != null
+                && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                        || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()));
+    }
+
+    private boolean hasAgentPermission(String agentId, Long userId) {
+        if (StringUtils.isBlank(agentId)) {
+            return false;
+        }
+        if (isCurrentUserSuperAdmin()) {
+            return true;
+        }
+        if (agentDao == null || userId == null) {
+            return false;
+        }
+        AgentEntity agent = agentDao.selectById(agentId);
+        return agent != null && userId.equals(agent.getUserId());
     }
 
     @Override
     public boolean insert(AgentVoicePrintSaveDTO dto) {
+        if (!hasAgentPermission(dto.getAgentId(), SecurityUser.getUserId())) {
+            throw new RenException(ErrorCode.NO_PERMISSION);
+        }
         // 获取音频数据
         ByteArrayResource resource = getVoicePrintAudioWAV(dto.getAgentId(), dto.getAudioId());
         // 识别一下此声音是否注册过
@@ -108,13 +150,16 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
 
     @Override
     public boolean delete(Long userId, String voicePrintId) {
+        AgentVoicePrintEntity existing = baseMapper.selectById(voicePrintId);
+        if (existing == null || !hasAgentPermission(existing.getAgentId(), userId)) {
+            return false;
+        }
         // 开启事务
         boolean b = Boolean.TRUE.equals(transactionTemplate.execute(status -> {
             try {
-                // 删除声纹,按照指定当前登录用户和智能体
+                // 删除声纹（已按智能体归属或超管权限校验）
                 int row = baseMapper.delete(new LambdaQueryWrapper<AgentVoicePrintEntity>()
-                        .eq(AgentVoicePrintEntity::getId, voicePrintId)
-                        .eq(AgentVoicePrintEntity::getCreator, userId));
+                        .eq(AgentVoicePrintEntity::getId, voicePrintId));
                 if (row != 1) {
                     status.setRollbackOnly(); // 标记事务回滚
                     return false;
@@ -142,10 +187,12 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
 
     @Override
     public List<AgentVoicePrintVO> list(Long userId, String agentId) {
-        // 按照指定当前登录用户和智能体查找数据
+        if (!hasAgentPermission(agentId, userId)) {
+            return List.of();
+        }
+        // 按智能体查找声纹列表（已按智能体归属或超管权限校验）
         List<AgentVoicePrintEntity> list = baseMapper.selectList(new LambdaQueryWrapper<AgentVoicePrintEntity>()
-                .eq(AgentVoicePrintEntity::getAgentId, agentId)
-                .eq(AgentVoicePrintEntity::getCreator, userId));
+                .eq(AgentVoicePrintEntity::getAgentId, agentId));
         return list.stream().map(entity -> {
             // 遍历转换成AgentVoicePrintVO类型
             return ConvertUtils.sourceToTarget(entity, AgentVoicePrintVO.class);
@@ -155,11 +202,8 @@ public class AgentVoicePrintServiceImpl extends CrudRepository<AgentVoicePrintDa
 
     @Override
     public boolean update(Long userId, AgentVoicePrintUpdateDTO dto) {
-        AgentVoicePrintEntity agentVoicePrintEntity = baseMapper
-                .selectOne(new LambdaQueryWrapper<AgentVoicePrintEntity>()
-                        .eq(AgentVoicePrintEntity::getId, dto.getId())
-                        .eq(AgentVoicePrintEntity::getCreator, userId));
-        if (agentVoicePrintEntity == null) {
+        AgentVoicePrintEntity agentVoicePrintEntity = baseMapper.selectById(dto.getId());
+        if (agentVoicePrintEntity == null || !hasAgentPermission(agentVoicePrintEntity.getAgentId(), userId)) {
             return false;
         }
         // 获取音频Id

@@ -16,7 +16,23 @@ public interface SysUserService extends BaseService<SysUserEntity> {
 
     SysUserDTO getByUsername(String username);
 
+    SysUserDTO getByMobile(String mobile);
+
+    /**
+     * 按登录标识查找用户：优先匹配 username，未命中且为手机号格式时按 mobile 兜底匹配。
+     */
+    SysUserDTO getByLoginIdentifier(String identifier);
+
     SysUserDTO getByUserId(Long userId);
+
+    /**
+     * 按手机号查找或动态创建语音绑定账号（一个手机号对应一个账号）。
+     *
+     * @param rawPhone            11 位手机号或国际格式手机号
+     * @param checkAccountEnabled true 时若命中的已有账号 status=0（总开关停用）则拒绝
+     * @return 对应的系统用户实体
+     */
+    SysUserEntity findOrCreateVoiceBindUser(String rawPhone, boolean checkAccountEnabled);
 
     void save(SysUserDTO dto);
 
@@ -66,6 +82,14 @@ public interface SysUserService extends BaseService<SysUserEntity> {
      * @param userIds 用户ID数组
      */
     void changeStatus(Integer status, String[] userIds);
+
+    /**
+     * 批量修改用户登录权限（0禁止登录 / 1允许登录，独立于 status 账号总开关）。
+     *
+     * @param allowLogin 是否允许登录
+     * @param userIds    用户ID数组
+     */
+    void changeAllowLogin(Integer allowLogin, String[] userIds);
 
     /**
      * 获取是否允许用户注册

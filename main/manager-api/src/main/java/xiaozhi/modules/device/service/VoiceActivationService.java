@@ -37,6 +37,7 @@ import xiaozhi.modules.device.dto.VoiceActivationBindDTO;
 import xiaozhi.modules.device.dto.VoiceActivationNicknameDTO;
 import xiaozhi.modules.device.dto.VoiceActivationRoleDTO;
 import xiaozhi.modules.device.dto.VoiceActivationSmsDTO;
+import xiaozhi.modules.device.dto.VoiceActivationSupplementDTO;
 import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.vo.VoiceActivationBindVO;
 import xiaozhi.modules.device.vo.VoiceActivationSessionVO;
@@ -158,21 +159,16 @@ public class VoiceActivationService {
     public void saveNickname(VoiceActivationNicknameDTO dto) {
         String mac = requireMac(dto.getMacAddress());
         String nickname = normalizeNickname(dto.getNickname());
-        DeviceEntity device = deviceService.getDeviceByMacAddress(mac);
-        if (device == null) {
-            throw new RenException(ErrorCode.DEVICE_NOT_EXIST);
-        }
-        if (!ONBOARDING_NICKNAME.equals(device.getOnboardingStatus())) {
-            throw new RenException("当前不需要设置助手昵称");
-        }
-        AgentEntity agent = agentService.selectById(device.getAgentId());
-        if (agent == null) {
-            throw new RenException(ErrorCode.AGENT_NOT_FOUND);
-        }
+        DeviceEntity device = requireNicknameDevice(mac);
+        boolean firstTime = ONBOARDING_NICKNAME.equals(device.getOnboardingStatus());
+        AgentEntity agent = requireAgent(device);
         agent.setAgentName(nickname);
         agentService.updateById(agent);
-        device.setOnboardingStatus(ONBOARDING_ROLE);
-        deviceService.updateById(device);
+        // 首次引导推进到角色设定；之后说「换昵称」只改名字，不重走后续引导。
+        if (firstTime) {
+            device.setOnboardingStatus(ONBOARDING_ROLE);
+            deviceService.updateById(device);
+        }
     }
 
     public List<VoiceActivationTemplateVO> listRoleTemplates(String macAddress) {
@@ -223,6 +219,7 @@ public class VoiceActivationService {
     public void saveRole(VoiceActivationRoleDTO dto) {
         String mac = requireMac(dto.getMacAddress());
         DeviceEntity device = requireRoleDevice(mac);
+        boolean firstTime = ONBOARDING_ROLE.equals(device.getOnboardingStatus());
         String ownerTitle = normalizeOwnerTitle(dto.getOwnerTitle());
         String templateName = normalizeTemplateName(dto.getTemplateName());
         String supplement = normalizeSupplement(dto.getSupplement());
@@ -244,8 +241,11 @@ public class VoiceActivationService {
             agent.setTtsVoiceId(template.getTtsVoiceId());
         }
         agentService.updateById(agent);
-        device.setOnboardingStatus(ONBOARDING_SKILLS);
-        deviceService.updateById(device);
+        // 首次引导推进到技能绑定；之后说「换性格」只改角色，不重走技能引导。
+        if (firstTime) {
+            device.setOnboardingStatus(ONBOARDING_SKILLS);
+            deviceService.updateById(device);
+        }
     }
 
     static String composeRolePrompt(String templatePrompt, String ownerTitle, String supplement) {
@@ -255,6 +255,45 @@ public class VoiceActivationService {
             prompt.append("\n[补充设定]\n").append(supplement.trim());
         }
         return prompt.toString();
+    }
+
+    /**
+     * 只改补充设定，保留当前性格模板、音色和主人称呼。
+     * 提示词里没有认主段落时说明还没走过角色设定，不能单独补。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public void saveRoleSupplement(VoiceActivationSupplementDTO dto) {
+        String mac = requireMac(dto.getMacAddress());
+        DeviceEntity device = requireRoleDevice(mac);
+        if (ONBOARDING_ROLE.equals(device.getOnboardingStatus())) {
+            throw new RenException("请先完成性格选择");
+        }
+        AgentEntity agent = requireAgent(device);
+        String prompt = StringUtils.defaultString(agent.getSystemPrompt());
+        if (!prompt.contains("[主人称呼]")) {
+            throw new RenException("请先完成角色设定");
+        }
+        String base = stripSupplementSection(prompt);
+        String supplement = normalizeSupplement(dto.getSupplement());
+        if (StringUtils.isNotBlank(supplement)) {
+            base = base + "\n[补充设定]\n" + supplement;
+        }
+        agent.setSystemPrompt(base);
+        agentService.updateById(agent);
+    }
+
+    static String stripSupplementSection(String prompt) {
+        if (prompt == null) {
+            return "";
+        }
+        int index = prompt.indexOf("\n[补充设定]\n");
+        if (index < 0) {
+            index = prompt.indexOf("[补充设定]");
+        }
+        if (index >= 0) {
+            return prompt.substring(0, index).trim();
+        }
+        return prompt.trim();
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -503,15 +542,47 @@ public class VoiceActivationService {
         }
     }
 
+    private DeviceEntity requireNicknameDevice(String mac) {
+        DeviceEntity device = deviceService.getDeviceByMacAddress(mac);
+        if (device == null) {
+            throw new RenException(ErrorCode.DEVICE_NOT_EXIST);
+        }
+        if (!canUpdateNickname(device.getOnboardingStatus())) {
+            throw new RenException("当前不需要设置助手昵称");
+        }
+        return device;
+    }
+
     private DeviceEntity requireRoleDevice(String mac) {
         DeviceEntity device = deviceService.getDeviceByMacAddress(mac);
         if (device == null) {
             throw new RenException(ErrorCode.DEVICE_NOT_EXIST);
         }
-        if (!ONBOARDING_ROLE.equals(device.getOnboardingStatus())) {
+        if (!canUpdateRole(device.getOnboardingStatus())) {
             throw new RenException("当前不需要设置角色");
         }
         return device;
+    }
+
+    private static boolean canUpdateNickname(String status) {
+        return ONBOARDING_NICKNAME.equals(status) || isAfterNickname(status);
+    }
+
+    private static boolean canUpdateRole(String status) {
+        return ONBOARDING_ROLE.equals(status) || isAfterRole(status);
+    }
+
+    private static boolean isAfterNickname(String status) {
+        return ONBOARDING_ROLE.equals(status)
+                || isSkillsOnboarding(status)
+                || ONBOARDING_DONE.equals(status)
+                || StringUtils.isBlank(status);
+    }
+
+    private static boolean isAfterRole(String status) {
+        return isSkillsOnboarding(status)
+                || ONBOARDING_DONE.equals(status)
+                || StringUtils.isBlank(status);
     }
 
     private static String normalizeOwnerTitle(String title) {

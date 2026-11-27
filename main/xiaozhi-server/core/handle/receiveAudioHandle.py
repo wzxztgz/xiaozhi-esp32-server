@@ -132,7 +132,7 @@ async def startToChat(conn: "ConnectionHandler", text):
 
     onboarding = getattr(conn, "voice_onboarding", None)
     # 昵称和角色设定进行中不抢口令。首次绑定仍问模型。
-    # 绑定完成、进入正常聊天后，只认「绑定技能 / 重新绑定 / 解绑」关键字，不再做意图判断。
+    # 绑定完成、进入正常聊天后，只认「绑定技能 / 重新绑定 / 换昵称 / 换性格 / 补充性格 / 解绑」关键字，不再做意图判断。
     # 解绑在技能引导里也不问模型。先报 4 位验证码，复述正确才删除。
     skill_request = None
     if onboarding in ("skills", "skills_quiet"):

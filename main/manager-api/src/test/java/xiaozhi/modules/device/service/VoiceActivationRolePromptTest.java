@@ -37,4 +37,33 @@ class VoiceActivationRolePromptTest {
         assertFalse((boolean) method.invoke(null, ""));
         assertFalse((boolean) method.invoke(null, "ftp://example.com"));
     }
+
+    @Test
+    void nicknameAndRoleCanUpdateAfterOnboarding() throws Exception {
+        Method nickname = VoiceActivationService.class.getDeclaredMethod("canUpdateNickname", String.class);
+        Method role = VoiceActivationService.class.getDeclaredMethod("canUpdateRole", String.class);
+        nickname.setAccessible(true);
+        role.setAccessible(true);
+
+        assertTrue((boolean) nickname.invoke(null, "nickname"));
+        assertTrue((boolean) nickname.invoke(null, "done"));
+        assertTrue((boolean) nickname.invoke(null, "skills_manual"));
+        assertTrue((boolean) nickname.invoke(null, ""));
+        assertFalse((boolean) nickname.invoke(null, "unknown"));
+
+        assertTrue((boolean) role.invoke(null, "role"));
+        assertTrue((boolean) role.invoke(null, "done"));
+        assertTrue((boolean) role.invoke(null, "skills"));
+        assertTrue((boolean) role.invoke(null, ""));
+        assertFalse((boolean) role.invoke(null, "nickname"));
+    }
+
+    @Test
+    void stripSupplementSection_keepsOwnerAndTemplate() {
+        String prompt = VoiceActivationService.composeRolePrompt(
+                "我是{{assistant_name}}。", "老板", "说话温柔一点");
+        String stripped = VoiceActivationService.stripSupplementSection(prompt);
+        assertEquals("我是{{assistant_name}}。\n[主人称呼]\n请称呼用户为「老板」。", stripped);
+        assertEquals(stripped, VoiceActivationService.stripSupplementSection(stripped));
+    }
 }

@@ -15,6 +15,7 @@ import xiaozhi.modules.device.dto.VoiceActivationBindDTO;
 import xiaozhi.modules.device.dto.VoiceActivationMacDTO;
 import xiaozhi.modules.device.dto.VoiceActivationNicknameDTO;
 import xiaozhi.modules.device.dto.VoiceActivationRoleDTO;
+import xiaozhi.modules.device.dto.VoiceActivationSupplementDTO;
 import xiaozhi.modules.device.dto.VoiceActivationSkillAuthDTO;
 import xiaozhi.modules.device.dto.VoiceActivationSkillCodeDTO;
 import xiaozhi.modules.device.dto.VoiceActivationSkillTaskDTO;
@@ -56,22 +57,29 @@ public class VoiceActivationController {
     }
 
     @PostMapping("/nickname")
-    @Operation(summary = "设置助手昵称")
+    @Operation(summary = "设置或重新设置助手昵称")
     public Result<Void> nickname(@Valid @RequestBody VoiceActivationNicknameDTO dto) {
         voiceActivationService.saveNickname(dto);
         return new Result<>();
     }
 
     @PostMapping("/role/templates")
-    @Operation(summary = "列出可选的角色性格模板")
+    @Operation(summary = "列出可选的角色性格模板（首次引导或重新设置）")
     public Result<List<VoiceActivationTemplateVO>> roleTemplates(@Valid @RequestBody VoiceActivationMacDTO dto) {
         return new Result<List<VoiceActivationTemplateVO>>().ok(voiceActivationService.listRoleTemplates(dto.getMacAddress()));
     }
 
     @PostMapping("/role")
-    @Operation(summary = "保存主人称呼和角色性格")
+    @Operation(summary = "保存或重新保存主人称呼和角色性格")
     public Result<Void> role(@Valid @RequestBody VoiceActivationRoleDTO dto) {
         voiceActivationService.saveRole(dto);
+        return new Result<>();
+    }
+
+    @PostMapping("/role/supplement")
+    @Operation(summary = "重新设置角色性格补充，不更换性格模板")
+    public Result<Void> roleSupplement(@Valid @RequestBody VoiceActivationSupplementDTO dto) {
+        voiceActivationService.saveRoleSupplement(dto);
         return new Result<>();
     }
 

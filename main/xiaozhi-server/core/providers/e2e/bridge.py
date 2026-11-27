@@ -300,7 +300,7 @@ class E2EBridge:
         await handleAbortMessage(self.conn)
 
     async def _take_skill_keyword(self, text) -> bool:
-        """端到端没有本地意图识别。重新绑定、解绑和绑定技能仍走原来的关键字。"""
+        """端到端没有本地意图识别。重新绑定、换昵称、换性格、补充性格、解绑和绑定技能仍走原来的关键字。"""
         from core.handle.voice_activation import dispatch_skill_keyword, match_skill_command
 
         command = match_skill_command(self.conn, text)

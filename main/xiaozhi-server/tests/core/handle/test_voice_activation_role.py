@@ -9,6 +9,7 @@ from core.handle.voice_activation import (
     apply_persona_voice,
     clean_supplement,
     confirm_intent,
+    dispatch_skill_keyword,
     extract_nickname,
     extract_owner_title,
     match_skill_command,
@@ -21,6 +22,9 @@ from core.handle.voice_activation import (
     resolve_skills_request,
     resolve_supplement_confirm,
     resolve_supplement_turn,
+    start_nickname_rebind,
+    start_persona_rebind,
+    start_supplement_rebind,
 )
 import core.handle.voice_activation as voice_activation
 
@@ -447,47 +451,18 @@ def test_supplement_collects_several_sentences_until_end():
 
     session.conn = _FakeConn('{"action":"end"}')
     asyncio.run(session.handle_text("没有了"))
-    assert session.state == session.CONFIRM_SUPPLEMENT
-    assert saved == []
-    assert said[-1] == "记下的补充是：说话温柔一点。少讲道理。对吗？"
-
-    session.conn = _FakeConn('{"intent":"accept"}')
-    asyncio.run(session.handle_text("对"))
     assert saved == ["说话温柔一点。少讲道理"]
+    assert "记下的补充是：" not in "".join(said)
+    assert "对吗？" not in "".join(said)
 
 
-def test_supplement_end_without_content_requires_confirmation():
+def test_supplement_end_without_content_saves_directly():
+    """性格已确认过；没有补充时也不再整体再问一次。"""
     conn = _FakeConn('{"action":"end"}')
     session, said, saved = _supplement_session(conn)
     asyncio.run(session.handle_text("没有"))
-    assert saved == []
-    assert session.state == session.CONFIRM_SUPPLEMENT
-    assert said[-1] == "那就用刚才选的角色，可以吗？"
-
-    session.conn = _FakeConn('{"intent":"accept"}')
-    asyncio.run(session.handle_text("对"))
     assert saved == [""]
-
-
-def test_supplement_confirm_can_add_more_and_restart():
-    conn = _FakeConn('{"action":"content","text":"说话温柔一点"}')
-    session, said, saved = _supplement_session(conn)
-    asyncio.run(session.handle_text("说话温柔一点"))
-    asyncio.run(session._finish_supplement())
-    assert session.state == session.CONFIRM_SUPPLEMENT
-
-    session.conn = _FakeConn('{"intent":"more","text":"少讲道理"}')
-    asyncio.run(session.handle_text("还要加一句，少讲道理"))
-    assert session.state == session.ASK_SUPPLEMENT
-    assert session.supplement_parts == ["说话温柔一点", "少讲道理"]
-    assert saved == []
-
-    asyncio.run(session._finish_supplement())
-    session.conn = _FakeConn('{"intent":"restart"}')
-    asyncio.run(session.handle_text("不对，重说"))
-    assert session.state == session.ASK_SUPPLEMENT
-    assert session.supplement_parts == []
-    assert saved == []
+    assert "那就用刚才选的角色，可以吗？" not in said
 
 
 def test_supplement_stops_at_the_eighty_char_limit():
@@ -544,6 +519,237 @@ def test_config_finished_reboots_without_asking():
     assert session.state == session.REBOOTING
     assert conn.voice_onboarding is None
     assert conn.skills_pending is False
+
+
+def test_nickname_rebind_finishes_without_role_or_skills():
+    """日常换昵称只改名字，确认后回到聊天，不进入角色或技能引导。"""
+    said = []
+    posts = []
+    refreshed = []
+    conn = _skill_conn("done")
+
+    async def _refresh():
+        refreshed.append(True)
+
+    conn.refresh_agent_prompt = _refresh
+    session = VoiceActivationSession(conn, stage="nickname", profile_rebind=True)
+    conn.voice_activation_handler = session
+    session.nickname = "豆豆"
+
+    async def _post(path, payload):
+        posts.append((path, payload))
+
+    async def _say(text):
+        said.append(text)
+
+    session._post = _post
+    session._say = _say
+    asyncio.run(session._commit_nickname())
+    assert posts == [("/device/voice-activation/nickname", {"macAddress": "aa:bb", "nickname": "豆豆"})]
+    assert refreshed == [True]
+    assert said == ["好，以后叫我豆豆。现在可以开始聊天了。"]
+    assert conn.voice_activation_handler is None
+    assert session.stage == "nickname"
+    assert conn.voice_onboarding == "done"
+
+
+def test_persona_rebind_finishes_without_skills():
+    """日常换性格只改角色设定，保存后回到聊天，不进入技能引导。"""
+    said = []
+    posts = []
+    refreshed = []
+    conn = _skill_conn("done")
+    conn.config = {"prompt": "默认角色\n[主人称呼]\n请称呼用户为「老板」。"}
+
+    async def _refresh():
+        refreshed.append(True)
+
+    conn.refresh_agent_prompt = _refresh
+    session = VoiceActivationSession(conn, stage="role", profile_rebind=True)
+    conn.voice_activation_handler = session
+    session.persona_name = "温婉珊珊"
+    session.owner_title = "老板"
+
+    async def _post(path, payload):
+        posts.append((path, payload))
+
+    async def _say(text):
+        said.append(text)
+
+    session._post = _post
+    session._say = _say
+    asyncio.run(session._save_role("说话温柔一点"))
+    assert posts == [(
+        "/device/voice-activation/role",
+        {
+            "macAddress": "aa:bb",
+            "ownerTitle": "老板",
+            "templateName": "温婉珊珊",
+            "supplement": "说话温柔一点",
+        },
+    )]
+    assert refreshed == [True]
+    assert said == ["好，性格已经换成温婉珊珊。现在可以开始聊天了。"]
+    assert conn.voice_activation_handler is None
+    assert session.stage == "role"
+    assert conn.voice_onboarding == "done"
+
+
+def test_dispatch_profile_rebind_keywords():
+    conn = _skill_conn("done")
+    started = []
+
+    async def _nick(target):
+        started.append(("nickname", target))
+
+    async def _persona(target):
+        started.append(("persona", target))
+
+    async def _supplement(target):
+        started.append(("supplement", target))
+
+    original_nick = voice_activation.start_nickname_rebind
+    original_persona = voice_activation.start_persona_rebind
+    original_supplement = voice_activation.start_supplement_rebind
+    voice_activation.start_nickname_rebind = _nick
+    voice_activation.start_persona_rebind = _persona
+    voice_activation.start_supplement_rebind = _supplement
+    try:
+        assert asyncio.run(dispatch_skill_keyword(conn, ("rebind_nickname", []))) is True
+        assert asyncio.run(dispatch_skill_keyword(conn, ("rebind_persona", []))) is True
+        assert asyncio.run(dispatch_skill_keyword(conn, ("rebind_supplement", []))) is True
+        assert started == [("nickname", conn), ("persona", conn), ("supplement", conn)]
+    finally:
+        voice_activation.start_nickname_rebind = original_nick
+        voice_activation.start_persona_rebind = original_persona
+        voice_activation.start_supplement_rebind = original_supplement
+
+
+def test_supplement_rebind_finishes_without_changing_template():
+    """日常补充性格只改补充设定，不走性格模板选择，也不进技能引导。"""
+    said = []
+    posts = []
+    refreshed = []
+    conn = _skill_conn("done")
+    conn.config = {"prompt": "默认角色\n[主人称呼]\n请称呼用户为「老板」。\n[补充设定]\n旧的补充"}
+
+    async def _refresh():
+        refreshed.append(True)
+
+    conn.refresh_agent_prompt = _refresh
+    session = VoiceActivationSession(
+        conn, stage="role", profile_rebind=True, supplement_only=True
+    )
+    conn.voice_activation_handler = session
+
+    async def _post(path, payload):
+        posts.append((path, payload))
+
+    async def _say(text):
+        said.append(text)
+
+    session._post = _post
+    session._say = _say
+    asyncio.run(session._save_role("说话温柔一点"))
+    assert posts == [(
+        "/device/voice-activation/role/supplement",
+        {"macAddress": "aa:bb", "supplement": "说话温柔一点"},
+    )]
+    assert refreshed == [True]
+    assert said == ["好，性格补充已经改好了。现在可以开始聊天了。"]
+    assert conn.voice_activation_handler is None
+    assert conn.voice_onboarding == "done"
+
+
+def test_start_supplement_rebind_asks_for_supplement():
+    said = []
+    conn = _skill_conn("done")
+    conn.config = {"prompt": "默认角色\n[主人称呼]\n请称呼用户为「老板」。"}
+
+    original_say = VoiceActivationSession._say
+
+    async def _patched_say(self, text):
+        said.append(text)
+
+    VoiceActivationSession._say = _patched_say
+    try:
+        asyncio.run(start_supplement_rebind(conn))
+    finally:
+        VoiceActivationSession._say = original_say
+    handler = conn.voice_activation_handler
+    assert isinstance(handler, VoiceActivationSession)
+    assert handler._profile_rebind is True
+    assert handler._supplement_only is True
+    assert handler.state == handler.ASK_SUPPLEMENT
+    assert any("重新补充角色性格" in text for text in said)
+    assert any("补充角色性格" in text for text in said)
+    handler._idle_task.cancel()
+
+
+def test_start_nickname_rebind_asks_for_name():
+    said = []
+    conn = _skill_conn("done")
+
+    async def _say(text):
+        said.append(text)
+
+    original_init_say = VoiceActivationSession._say
+
+    async def _patched_say(self, text):
+        said.append(text)
+
+    VoiceActivationSession._say = _patched_say
+    try:
+        asyncio.run(start_nickname_rebind(conn))
+    finally:
+        VoiceActivationSession._say = original_init_say
+    handler = conn.voice_activation_handler
+    assert isinstance(handler, VoiceActivationSession)
+    assert handler._profile_rebind is True
+    assert handler.stage == "nickname"
+    assert any("重新设置助手昵称" in text for text in said)
+    assert any("给我起个名字吧" in text for text in said)
+    handler._idle_task.cancel()
+
+
+def test_start_persona_rebind_loads_templates():
+    said = []
+    posts = []
+    conn = _skill_conn("done")
+    conn.config = {"prompt": "默认角色\n[主人称呼]\n请称呼用户为「老板」。"}
+
+    async def _post(path, payload):
+        posts.append(path)
+        return [
+            {"name": "可爱女生", "voice": "v1"},
+            {"name": "温婉珊珊", "voice": "v2"},
+        ]
+
+    original_say = VoiceActivationSession._say
+    original_post = VoiceActivationSession._post
+
+    async def _patched_say(self, text):
+        said.append(text)
+
+    async def _patched_post(self, path, payload):
+        return await _post(path, payload)
+
+    VoiceActivationSession._say = _patched_say
+    VoiceActivationSession._post = _patched_post
+    try:
+        asyncio.run(start_persona_rebind(conn))
+    finally:
+        VoiceActivationSession._say = original_say
+        VoiceActivationSession._post = original_post
+    handler = conn.voice_activation_handler
+    assert isinstance(handler, VoiceActivationSession)
+    assert handler._profile_rebind is True
+    assert handler.stage == "role"
+    assert handler.owner_title == "老板"
+    assert posts == ["/device/voice-activation/role/templates"]
+    assert any("重新选择性格" in text for text in said)
+    assert any("可爱女生" in text for text in said)
+    handler._idle_task.cancel()
 
 
 def test_complete_failure_waits_for_retry_before_reboot():
@@ -643,7 +849,68 @@ def test_finished_chat_matches_skill_keywords_without_llm():
     assert match_skill_command(named, "解绑是什么意思") is None
     assert match_skill_command(named, "能不解绑吗") is None
     assert match_skill_command(named, "重新绑定技能") == ("rebind", [])
+    assert match_skill_command(named, "换昵称") == ("rebind_nickname", [])
+    assert match_skill_command(named, "更换昵称") == ("rebind_nickname", [])
+    assert match_skill_command(named, "重新绑定昵称") == ("rebind_nickname", [])
+    assert match_skill_command(named, "改个名字") == ("rebind_nickname", [])
+    assert match_skill_command(named, "换性格") == ("rebind_persona", [])
+    assert match_skill_command(named, "更换角色性格") == ("rebind_persona", [])
+    assert match_skill_command(named, "重新绑定性格") == ("rebind_persona", [])
+    assert match_skill_command(named, "换个角色") == ("rebind_persona", [])
+    assert match_skill_command(named, "补充性格") == ("rebind_supplement", [])
+    assert match_skill_command(named, "性格补充") == ("rebind_supplement", [])
+    assert match_skill_command(named, "重新补充性格") == ("rebind_supplement", [])
+    assert match_skill_command(named, "重新补充") == ("rebind_supplement", [])
+    assert match_skill_command(named, "不要换昵称") is None
+    assert match_skill_command(named, "不要换个昵称") is None
+    assert match_skill_command(named, "换昵称是什么意思") is None
+    assert match_skill_command(named, "不要换性格") is None
+    assert match_skill_command(named, "不要换个角色") is None
+    assert match_skill_command(named, "不要补充性格") is None
+    assert match_skill_command(named, "补充性格是什么意思") is None
     assert not named.calls
+
+
+def test_skill_rebind_keywords_not_stolen_by_profile_rebind():
+    """换昵称/换性格/补充不能抢走重新绑定技能的口令。"""
+    conn = _FakeConn('{"intent":"none"}')
+    assert match_skill_command(conn, "重新绑定") == ("rebind", [])
+    assert match_skill_command(conn, "帮我重新绑定") == ("rebind", [])
+    assert match_skill_command(conn, "重新绑定技能") == ("rebind", [])
+    assert match_skill_command(conn, "重新绑定一下技能") == ("rebind", [])
+    assert match_skill_command(conn, "重新开通技能") == ("rebind", [])
+    assert match_skill_command(conn, "再绑一次") == ("rebind", [])
+    assert match_skill_command(conn, "重绑") == ("rebind", [])
+    assert match_skill_command(conn, "重新绑定瑞幸") == ("rebind", ["luckin"])
+    assert match_skill_command(conn, "重新绑定滴滴") == ("rebind", ["didi"])
+    assert match_skill_command(conn, "重新绑定瑞幸和滴滴") == ("rebind", ["luckin", "didi"])
+    assert match_skill_command(conn, "绑定技能") == ("bind", [])
+    # 同时提到技能时，仍走技能重绑，不进换昵称/换性格。
+    assert match_skill_command(conn, "重新绑定技能和昵称") == ("rebind", [])
+    assert match_skill_command(conn, "重新绑定性格技能") == ("rebind", [])
+    assert not conn.calls
+
+
+def test_dispatch_skill_rebind_still_starts_skills_onboarding():
+    conn = _skill_conn("done")
+    started = []
+
+    async def _skills(target, announce=None, rebind=False, services=None):
+        started.append((announce, rebind, tuple(services or [])))
+
+    original = voice_activation.start_skills_onboarding
+    voice_activation.start_skills_onboarding = _skills
+    try:
+        assert asyncio.run(dispatch_skill_keyword(conn, ("rebind", []))) is True
+        assert asyncio.run(dispatch_skill_keyword(conn, ("rebind", ["luckin"]))) is True
+        assert asyncio.run(dispatch_skill_keyword(conn, ("bind", []))) is True
+    finally:
+        voice_activation.start_skills_onboarding = original
+    assert started == [
+        ("好的，重新绑定授权技能。", True, ()),
+        ("好的，重新绑定授权技能。", True, ("luckin",)),
+        ("好的，开始绑定技能。", False, ()),
+    ]
 
 
 def test_unbind_keyword_asks_before_deleting():
@@ -1132,6 +1399,7 @@ def _skill_conn(onboarding="skills"):
             self.voice_onboarding = onboarding
             self.voice_activation_handler = None
             self.skills_pending = False
+            self.config = {}
 
     return _Conn()
 

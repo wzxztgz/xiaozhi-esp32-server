@@ -12,6 +12,7 @@ from core.utils.util import check_model_key
 from core.providers.tts.base import TTSProviderBase
 from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
+from core.utils.performance_trace import log_perf
 
 
 TAG = __name__
@@ -338,6 +339,9 @@ class TTSProvider(TTSProviderBase):
                 if message.sentence_type == SentenceType.FIRST:
                     # 重置流式处理状态
                     self.reset_stream_state()
+                    self._perf_first_opus_logged = False
+                    self._perf_text_dequeue_logged = False
+                    self._perf_provider_audio_logged = False
                     # 重置 opus 流式编码器跨轮残留
                     if hasattr(self, "opus_encoder") and self.opus_encoder:
                         self.opus_encoder.reset_state()
@@ -367,6 +371,9 @@ class TTSProvider(TTSProviderBase):
                 elif ContentType.TEXT == message.content_type:
                     if message.content_detail:
                         try:
+                            if not self._perf_text_dequeue_logged:
+                                log_perf(self.conn, "first_tts_text_dequeue", provider=type(self).__name__)
+                                self._perf_text_dequeue_logged = True
                             logger.bind(tag=TAG).debug(
                                 f"开始发送TTS文本: {message.content_detail}"
                             )
@@ -614,6 +621,9 @@ class TTSProvider(TTSProviderBase):
                         res.optional.event == EVENT_TTSResponse
                         and res.header.message_type == AUDIO_ONLY_RESPONSE
                     ):
+                        if not self._perf_provider_audio_logged:
+                            log_perf(self.conn, "tts_provider_first_audio", provider=type(self).__name__)
+                            self._perf_provider_audio_logged = True
                         # 处理seed-tts-2.0文本字幕
                         if self.resource_type:
                             tts_text = self.get_tts_text(self.conn.sentence_id)

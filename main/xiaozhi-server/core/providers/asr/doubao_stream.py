@@ -7,6 +7,7 @@ import websockets
 from core.providers.asr.base import ASRProviderBase
 from config.logger import setup_logging
 from core.providers.asr.dto.dto import InterfaceType
+from core.utils.performance_trace import log_perf, log_perf_at
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -115,6 +116,17 @@ class ASRProvider(ASRProviderBase):
         # 建连和发包都在后台做。麦克风线程若在这里等网络，后续帧会堆在队列里，听起来像卡住。
         self._upload_task = None
         self._want_connect = False
+        # ASR 收尾性能埋点状态；只用于日志，不参与识别逻辑。
+        self._perf_last_voice_frame = None
+        self._perf_last_voice_server_ms = 0
+        self._perf_last_voice_monotonic_ms = 0
+        self._perf_last_voice_received_logged = False
+        self._perf_last_voice_sent_logged = False
+        self._perf_last_voice_sent_server_ms = 0
+        self._perf_last_voice_sent_monotonic_ms = 0
+        self._perf_silence_sent_ms = 0.0
+        self._perf_end_window_logged = False
+        self._perf_conn = None
 
         # 配置参数
         self.appid = str(config.get("appid"))
@@ -220,6 +232,7 @@ class ASRProvider(ASRProviderBase):
                 self.forward_task = asyncio.create_task(self._forward_asr_results(conn, opened))
 
                 if flush_cache:
+                    self._perf_conn = conn
                     await self._flush_unsent(opened)
                 self.connect_failures = 0
                 return True
@@ -299,6 +312,7 @@ class ASRProvider(ASRProviderBase):
                     continue
                 frame = self._unsent.pop(0)
                 try:
+                    self._perf_conn = conn
                     await self._send_pcm(self.asr_ws, frame)
                 except asyncio.CancelledError:
                     if not self._drop_replay and not self._is_stopping:
@@ -329,6 +343,37 @@ class ASRProvider(ASRProviderBase):
         audio_request.extend(payload)
         await ws.send(audio_request)
         self._last_audio_at = time.monotonic()
+        conn = self._perf_conn
+        if conn is not None:
+            if (
+                self._perf_last_voice_frame is pcm_frame
+                and not self._perf_last_voice_sent_logged
+            ):
+                self._perf_last_voice_sent_server_ms = int(time.time() * 1000)
+                self._perf_last_voice_sent_monotonic_ms = int(time.perf_counter() * 1000)
+                self._perf_last_voice_sent_logged = True
+                self._perf_silence_sent_ms = 0.0
+                # 正常情况下等第一帧静音到达、确认它确实是最后一帧人声后再记日志。
+                # 若上传队列较慢，静音已经到达，则在这里补记。
+                if self._perf_last_voice_received_logged:
+                    log_perf_at(
+                        conn,
+                        "last_voice_sent_to_asr",
+                        self._perf_last_voice_sent_server_ms,
+                        self._perf_last_voice_sent_monotonic_ms,
+                        frame_bytes=len(pcm_frame),
+                    )
+            elif self._perf_last_voice_sent_logged and not self._perf_end_window_logged:
+                bytes_per_ms = max(1.0, float(self.rate * self.channel * (self.bits / 8)) / 1000.0)
+                self._perf_silence_sent_ms += len(pcm_frame) / bytes_per_ms
+                if self._perf_silence_sent_ms >= self.end_window_size:
+                    log_perf(
+                        conn,
+                        "asr_end_window_filled",
+                        silence_sent_ms=round(self._perf_silence_sent_ms, 1),
+                        configured_end_window_ms=self.end_window_size,
+                    )
+                    self._perf_end_window_logged = True
         if remember:
             self._recent.append(pcm_frame)
             if len(self._recent) > _SPEECH_BUFFER_FRAMES:
@@ -527,6 +572,37 @@ class ASRProvider(ASRProviderBase):
         return blocked
 
     async def receive_audio(self, conn: "ConnectionHandler", pcm_frame, audio_have_voice):
+        self._perf_conn = conn
+        # 记录最后一帧人声到达服务端的真实时刻；等第一帧静音到达后再输出，
+        # 避免每一帧人声都刷日志。
+        if audio_have_voice:
+            self._perf_last_voice_frame = pcm_frame
+            self._perf_last_voice_server_ms = int(time.time() * 1000)
+            self._perf_last_voice_monotonic_ms = int(time.perf_counter() * 1000)
+            self._perf_last_voice_received_logged = False
+            self._perf_last_voice_sent_logged = False
+            self._perf_last_voice_sent_server_ms = 0
+            self._perf_last_voice_sent_monotonic_ms = 0
+            self._perf_silence_sent_ms = 0.0
+            self._perf_end_window_logged = False
+        elif self._perf_last_voice_frame is not None and not self._perf_last_voice_received_logged:
+            log_perf_at(
+                conn,
+                "last_voice_received",
+                self._perf_last_voice_server_ms,
+                self._perf_last_voice_monotonic_ms,
+                frame_bytes=len(self._perf_last_voice_frame),
+            )
+            self._perf_last_voice_received_logged = True
+            if self._perf_last_voice_sent_logged:
+                log_perf_at(
+                    conn,
+                    "last_voice_sent_to_asr",
+                    self._perf_last_voice_sent_server_ms,
+                    self._perf_last_voice_sent_monotonic_ms,
+                    frame_bytes=len(self._perf_last_voice_frame),
+                )
+
         # 先调用父类方法处理基础逻辑
         await super().receive_audio(conn, pcm_frame, audio_have_voice)
 
@@ -635,6 +711,7 @@ class ASRProvider(ASRProviderBase):
                             for utterance in utterances:
                                 if utterance.get("definite", False):
                                     current_text = utterance["text"]
+                                    log_perf(conn, "asr_final", text_length=len(current_text))
                                     logger.bind(tag=TAG).info(
                                         f"识别到文本: {current_text}"
                                     )

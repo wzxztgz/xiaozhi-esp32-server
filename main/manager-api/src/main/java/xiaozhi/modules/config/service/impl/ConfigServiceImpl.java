@@ -156,7 +156,7 @@ public class ConfigServiceImpl implements ConfigService {
         if (template == null || StringUtils.isBlank(template.getTtsVoiceId())) {
             return null;
         }
-        TimbreDetailsVO timbre = timbreService.get(template.getTtsVoiceId());
+        TimbreDetailsVO timbre = timbreService.getFresh(template.getTtsVoiceId());
         if (timbre == null || StringUtils.isBlank(timbre.getTtsVoice())) {
             return null;
         }
@@ -216,7 +216,8 @@ public class ConfigServiceImpl implements ConfigService {
         String referenceAudio = null;
         String referenceText = null;
         String language = null;
-        TimbreDetailsVO timbre = timbreService.get(agent.getTtsVoiceId());
+        // 设备配置下发必须读到最新音色编码（Liquibase SQL 改 ai_tts_voice 不会自动清 Redis）
+        TimbreDetailsVO timbre = timbreService.getFresh(agent.getTtsVoiceId());
         if (timbre != null) {
             voice = timbre.getTtsVoice();
             referenceAudio = timbre.getReferenceAudio();

@@ -44,6 +44,7 @@ import xiaozhi.modules.device.dto.VoiceActivationRoleDTO;
 import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.service.impl.DeviceServiceImpl;
 import xiaozhi.modules.device.vo.VoiceActivationBindVO;
+import xiaozhi.modules.device.vo.VoiceActivationTemplateVO;
 import xiaozhi.modules.sms.service.SmsGatewaySender;
 import xiaozhi.modules.sms.service.VoiceSmsCodeService;
 import xiaozhi.modules.sys.entity.SysUserEntity;
@@ -52,6 +53,7 @@ import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserService;
 import xiaozhi.modules.sys.service.SysUserUtilService;
 import xiaozhi.modules.timbre.service.TimbreService;
+import xiaozhi.modules.timbre.vo.TimbreDetailsVO;
 
 @DisplayName("语音绑定按手机号动态建号与一智能体一设备约束测试")
 class VoiceActivationDynamicAccountTest {
@@ -235,6 +237,71 @@ class VoiceActivationDynamicAccountTest {
         service.saveRole(roleDto);
 
         assertEquals("老周", boundAgent.getOwnerTitle());
+    }
+
+    @Test
+    @DisplayName("语音绑定列出角色模板及保存霸道总裁时同步切换音色与语言")
+    void roleTemplatesAndSaveRoleSwitchTimbreForOverbearingCeo() {
+        DeviceService deviceService = mock(DeviceService.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentTemplateService templateService = mock(AgentTemplateService.class);
+        TimbreService timbreService = mock(TimbreService.class);
+
+        VoiceActivationService service = new VoiceActivationService(
+                deviceService,
+                agentService,
+                templateService,
+                timbreService,
+                mock(AgentMcpAccessPointService.class),
+                mock(VoiceSmsCodeService.class),
+                mock(SmsGatewaySender.class),
+                mock(SysUserService.class),
+                mock(SysParamsService.class),
+                mock(RedisUtils.class),
+                mock(RestTemplate.class),
+                new ObjectMapper());
+
+        DeviceEntity device = new DeviceEntity();
+        device.setId("aa:bb:cc:dd:ee:04");
+        device.setMacAddress("aa:bb:cc:dd:ee:04");
+        device.setAgentId("agent-4");
+        device.setOnboardingStatus("role");
+        when(deviceService.getDeviceByMacAddress("aa:bb:cc:dd:ee:04")).thenReturn(device);
+
+        AgentEntity agent = new AgentEntity();
+        agent.setId("agent-4");
+        agent.setTtsModelId("TTS_HSDSTTS_V2");
+        agent.setTtsVoiceId("TTS_HSDSTTS_V2_0003");
+        agent.setTtsLanguage("英语");
+        when(agentService.selectById("agent-4")).thenReturn(agent);
+
+        AgentTemplateEntity ceo = new AgentTemplateEntity();
+        ceo.setAgentName("霸道总裁");
+        ceo.setTtsModelId("TTS_HSDSTTS_V2");
+        ceo.setTtsVoiceId("TTS_HSDSTTS_V2_0041");
+        ceo.setTtsLanguage("普通话");
+        ceo.setSystemPrompt("[角色设定]\n你是{{assistant_name}}，一位霸道总裁。");
+        when(templateService.list(any(QueryWrapper.class))).thenReturn(List.of(ceo));
+
+        TimbreDetailsVO timbre = new TimbreDetailsVO();
+        timbre.setId("TTS_HSDSTTS_V2_0041");
+        timbre.setTtsVoice("ICL_uranus_zh_male_badaozongcai_tob");
+        when(timbreService.get("TTS_HSDSTTS_V2_0041")).thenReturn(timbre);
+
+        List<VoiceActivationTemplateVO> templates = service.listRoleTemplates("aa:bb:cc:dd:ee:04");
+        assertEquals(1, templates.size());
+        assertEquals("霸道总裁", templates.get(0).getName());
+        assertEquals("ICL_uranus_zh_male_badaozongcai_tob", templates.get(0).getVoice());
+
+        VoiceActivationRoleDTO roleDto = new VoiceActivationRoleDTO();
+        roleDto.setMacAddress("aa:bb:cc:dd:ee:04");
+        roleDto.setOwnerTitle("老板");
+        roleDto.setTemplateName("霸道总裁");
+        service.saveRole(roleDto);
+
+        assertEquals("TTS_HSDSTTS_V2", agent.getTtsModelId());
+        assertEquals("TTS_HSDSTTS_V2_0041", agent.getTtsVoiceId());
+        assertEquals("普通话", agent.getTtsLanguage());
     }
 
     private VoiceActivationService createVoiceActivationService(

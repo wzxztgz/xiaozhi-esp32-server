@@ -87,12 +87,22 @@ public class TimbreServiceImpl extends BaseServiceImpl<TimbreDao, TimbreEntity> 
         // 转换为VO对象
         TimbreDetailsVO details = ConvertUtils.sourceToTarget(entity, TimbreDetailsVO.class);
 
-        // 存入Redis缓存
+        // 存入Redis缓存（带过期，避免 Liquibase SQL 改表后旧音色编码长期残留）
         if (details != null) {
-            redisUtils.set(key, details);
+            redisUtils.set(key, details, 3600);
         }
 
         return details;
+    }
+
+    @Override
+    public TimbreDetailsVO getFresh(String timbreId) {
+        if (StringUtils.isBlank(timbreId)) {
+            return null;
+        }
+        redisUtils.delete(RedisKeys.getTimbreDetailsKey(timbreId));
+        redisUtils.delete(RedisKeys.getTimbreNameById(timbreId));
+        return get(timbreId);
     }
 
     @Override

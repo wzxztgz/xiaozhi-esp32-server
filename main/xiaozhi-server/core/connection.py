@@ -986,9 +986,12 @@ class ConnectionHandler:
         except Exception as e:
             self.logger.bind(tag=TAG).warning(f"刷新助手提示词失败: {e}")
             return
-        prompt = private.get("prompt") if private else None
-        if private and private.get("owner_title"):
+        if not private:
+            return
+        if private.get("owner_title"):
             self.config["owner_title"] = private.get("owner_title")
+        self._sync_refreshed_tts_voice(private)
+        prompt = private.get("prompt")
         if not prompt:
             return
         self.config["prompt"] = prompt
@@ -999,6 +1002,11 @@ class ConnectionHandler:
             emoji_enabled=(self.features or {}).get("emoji", True),
         )
         self.change_system_prompt(enhanced or prompt)
+
+    def _sync_refreshed_tts_voice(self, private):
+        from core.handle.voice_activation import sync_refreshed_tts_voice
+
+        sync_refreshed_tts_voice(self.config, self.tts, private)
 
     async def _failover_missing_module(self, module_type: str):
         """关键组件初始化失败（如选中的 ASR 缺必填配置）时的救场切换。

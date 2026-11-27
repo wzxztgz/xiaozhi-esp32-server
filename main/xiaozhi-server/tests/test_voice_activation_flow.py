@@ -29,7 +29,7 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         session.conn.complete_voice_bind_setup = AsyncMock(return_value=True)
         session.conn.refresh_agent_prompt = AsyncMock()
         session._post.side_effect = [
-            None, None, None, ["可爱女生", "星际游子"], None, None,
+            None, None, None, ["可爱女生", "霸道总裁"], None, None,
             {"status": "waiting_code", "taskId": "luckin-test"},
             {"status": "done"}, {"status": "waiting_code", "taskId": "didi-test"},
             None, None,
@@ -60,7 +60,7 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(session.auth_skipped, ["滴滴出行"])
         role_call = session._post.await_args_list[4]
         self.assertEqual(role_call.args[1]["ownerTitle"], "老周")
-        self.assertEqual(role_call.args[1]["templateName"], "星际游子")
+        self.assertEqual(role_call.args[1]["templateName"], "霸道总裁")
         self.assertEqual(role_call.args[1]["supplement"], "说话温柔一点")
         self.assertEqual(session._post.await_args.args[0], "/device/voice-activation/skills/complete")
         session._reboot_device.assert_awaited_once()
@@ -172,12 +172,12 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         session.conn.config["prompt"] = "默认角色\n[主人称呼]\n请称呼用户为「老周」。"
         resumed = voice.VoiceActivationSession(session.conn, stage="role")
         resumed._start_idle_watch = Mock()
-        resumed._post = AsyncMock(return_value=["可爱女生", "星际游子"])
+        resumed._post = AsyncMock(return_value=["可爱女生", "霸道总裁"])
         resumed._say = AsyncMock()
         await resumed.start()
         self.assertEqual(resumed.owner_title, "老周")
         self.assertEqual(resumed.state, resumed.ASK_PERSONA)
-        self.assertIn("星际游子", resumed._say.await_args.args[0])
+        self.assertIn("霸道总裁", resumed._say.await_args.args[0])
 
     async def test_sms_cooldown_missing_seconds_uses_last_successful_send(self):
         session = self.make_session()

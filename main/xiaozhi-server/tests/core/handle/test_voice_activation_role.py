@@ -54,7 +54,7 @@ class _FakeConn:
             raise self.reply
         return self.reply
 
-TEMPLATES = ["可爱女生", "甜美小源", "温婉珊珊", "星际游子", "英语老师"]
+TEMPLATES = ["可爱女生", "甜美小源", "温婉珊珊", "霸道总裁", "英语老师"]
 
 
 def test_parse_nickname_reply():
@@ -288,15 +288,16 @@ def test_extract_owner_title():
 def test_persona_catalog_keeps_voice_codes():
     names, voices = parse_persona_catalog(
         [
-            {"name": "湾湾小何", "voice": "zh_female_xiaohe_uranus_bigtts"},
-            {"name": "星际游子", "voice": "zh_male_m191_uranus_bigtts"},
+            {"name": "可爱女生", "voice": "saturn_zh_female_keainvsheng_tob"},
+            {"name": "霸道总裁", "voice": "ICL_uranus_zh_male_badaozongcai_tob"},
             {"name": "英语老师", "voice": "zh_female_vv_uranus_bigtts"},
         ]
     )
-    assert names == ["湾湾小何", "星际游子", "英语老师"]
+    assert names == ["可爱女生", "霸道总裁", "英语老师"]
+    assert voices["霸道总裁"] == "ICL_uranus_zh_male_badaozongcai_tob"
     assert voices["英语老师"] == "zh_female_vv_uranus_bigtts"
-    plain, empty = parse_persona_catalog(["湾湾小何"])
-    assert plain == ["湾湾小何"]
+    plain, empty = parse_persona_catalog(["可爱女生"])
+    assert plain == ["可爱女生"]
     assert empty == {}
 
 
@@ -359,17 +360,69 @@ def test_apply_persona_voice_updates_tts():
         voice = "old"
 
     tts = _TTS()
-    assert apply_persona_voice(tts, "zh_male_m191_uranus_bigtts") is True
-    assert tts.voice == "zh_male_m191_uranus_bigtts"
+    assert apply_persona_voice(tts, "ICL_uranus_zh_male_badaozongcai_tob") is True
+    assert tts.voice == "ICL_uranus_zh_male_badaozongcai_tob"
     assert apply_persona_voice(tts, "") is False
+
+
+def test_selecting_badaozongcai_persona_switches_tts_voice():
+    class _TTS:
+        voice = "saturn_zh_female_keainvsheng_tob"
+
+    said = []
+    conn = _FakeConn('{"intent":"answer","template":"霸道总裁"}')
+    conn.tts = _TTS()
+    session = VoiceActivationSession(conn, stage="role")
+    session.persona_templates = list(TEMPLATES)
+    session.persona_voices = {
+        "可爱女生": "saturn_zh_female_keainvsheng_tob",
+        "霸道总裁": "ICL_uranus_zh_male_badaozongcai_tob",
+    }
+
+    async def _say(text):
+        said.append(text)
+
+    session._say = _say
+    asyncio.run(session._handle_persona_turn("选霸道总裁"))
+    assert session.persona_name == "霸道总裁"
+    assert conn.tts.voice == "ICL_uranus_zh_male_badaozongcai_tob"
+    assert said == ["性格用霸道总裁，对吗？"]
+
+
+def test_sync_refreshed_tts_voice_updates_config_and_active_tts():
+    from core.handle.voice_activation import sync_refreshed_tts_voice
+
+    class _TTS:
+        voice = "saturn_zh_female_keainvsheng_tob"
+
+    config = {
+        "selected_module": {"TTS": "TTS_HSDSTTS_V2"},
+        "TTS": {"TTS_HSDSTTS_V2": {"private_voice": "saturn_zh_female_keainvsheng_tob"}},
+    }
+    tts = _TTS()
+    updated = sync_refreshed_tts_voice(
+        config,
+        tts,
+        {
+            "selected_module": {"TTS": "TTS_HSDSTTS_V2"},
+            "TTS": {
+                "TTS_HSDSTTS_V2": {
+                    "private_voice": "ICL_uranus_zh_male_badaozongcai_tob"
+                }
+            },
+        },
+    )
+    assert updated is True
+    assert config["TTS"]["TTS_HSDSTTS_V2"]["private_voice"] == "ICL_uranus_zh_male_badaozongcai_tob"
+    assert tts.voice == "ICL_uranus_zh_male_badaozongcai_tob"
 
 
 def test_resolve_persona_always_asks_the_model():
     named = _FakeConn('{"intent":"answer","template":"英语老师"}')
     assert asyncio.run(resolve_persona(named, "英语老师", TEMPLATES)) == "英语老师"
     assert named.calls
-    indexed = _FakeConn('{"intent":"answer","template":"星际游子"}')
-    assert asyncio.run(resolve_persona(indexed, "第三个", TEMPLATES)) == "星际游子"
+    indexed = _FakeConn('{"intent":"answer","template":"霸道总裁"}')
+    assert asyncio.run(resolve_persona(indexed, "第四个", TEMPLATES)) == "霸道总裁"
     assert indexed.calls
 
     described = _FakeConn('{"intent":"answer","template":"温婉珊珊"}')
@@ -1171,6 +1224,7 @@ def test_supplement_and_menu():
     assert clean_supplement("  说话温柔一点。 ") == "说话温柔一点"
     menu = persona_menu(TEMPLATES)
     assert menu.startswith("接下来选一个性格。一，可爱女生，也就是现在的我，不换也可以。二，甜美小源。")
+    assert "四，霸道总裁" in menu
     assert "五，英语老师" in menu
 
 

@@ -34,6 +34,15 @@ public interface TimbreService extends BaseService<TimbreEntity> {
     TimbreDetailsVO get(String timbreId);
 
     /**
+     * 强制绕过 Redis 缓存读取音色详情（用于设备配置下发等需与 DB 一致的路径）。
+     * Liquibase SQL 直接改 {@code ai_tts_voice} 时不会自动清缓存，避免下发旧 {@code tts_voice}。
+     *
+     * @param timbreId 音色表id
+     * @return 音色信息
+     */
+    TimbreDetailsVO getFresh(String timbreId);
+
+    /**
      * 保存音色信息
      * 
      * @param dto 需要保存数据

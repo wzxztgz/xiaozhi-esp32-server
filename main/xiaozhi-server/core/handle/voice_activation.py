@@ -933,6 +933,37 @@ def apply_persona_voice(tts, voice):
     return True
 
 
+def sync_refreshed_tts_voice(config, tts, private):
+    """刷新私有配置后，把新的音色同步回内存配置和当前匹配的 TTS 实例。"""
+    if not isinstance(private, dict):
+        return False
+    tts_blocks = private.get("TTS")
+    if not isinstance(tts_blocks, dict):
+        return False
+    selected = (private.get("selected_module") or {}).get("TTS")
+    if not selected and isinstance(config, dict):
+        selected = (config.get("selected_module") or {}).get("TTS")
+    if not selected or not isinstance(tts_blocks.get(selected), dict):
+        return False
+    voice = str(tts_blocks[selected].get("private_voice") or "").strip()
+    if not voice:
+        return False
+    if isinstance(config, dict):
+        config.setdefault("TTS", {})
+        if isinstance(config["TTS"].get(selected), dict):
+            config["TTS"][selected]["private_voice"] = voice
+        else:
+            config["TTS"][selected] = dict(tts_blocks[selected])
+    current_selected = (
+        (config.get("selected_module") or {}).get("TTS")
+        if isinstance(config, dict)
+        else None
+    )
+    if current_selected == selected:
+        apply_persona_voice(tts, voice)
+    return True
+
+
 def spoken_ordinal(number):
     """序号用「二」，不用「两」。"""
     if number == 2:

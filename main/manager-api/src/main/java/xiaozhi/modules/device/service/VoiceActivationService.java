@@ -209,7 +209,7 @@ public class VoiceActivationService {
         if (StringUtils.isBlank(ttsVoiceId)) {
             return null;
         }
-        TimbreDetailsVO timbre = timbreService.get(ttsVoiceId);
+        TimbreDetailsVO timbre = timbreService.getFresh(ttsVoiceId);
         if (timbre == null || StringUtils.isBlank(timbre.getTtsVoice())) {
             return null;
         }
@@ -241,6 +241,12 @@ public class VoiceActivationService {
         }
         if (StringUtils.isNotBlank(template.getTtsVoiceId())) {
             agent.setTtsVoiceId(template.getTtsVoiceId());
+            String ttsLanguage = StringUtils.isNotBlank(template.getTtsLanguage())
+                    ? template.getTtsLanguage().trim()
+                    : timbreService.getDefaultLanguageById(template.getTtsVoiceId());
+            if (StringUtils.isNotBlank(ttsLanguage)) {
+                agent.setTtsLanguage(ttsLanguage);
+            }
         }
         agentService.updateById(agent);
         // 首次引导推进到技能绑定；之后说「换性格」只改角色，不重走技能引导。

@@ -77,7 +77,7 @@
 
 请求：`{ "macAddress": "..." }`
 
-首次引导（`onboarding_status=role`）或绑定完成后，按排序返回仍在使用的性格模板。每项包含名称和豆包音色编码，例如 `[{"name":"可爱女生","voice":"saturn_zh_female_keainvsheng_tob"},{"name":"甜美小源","voice":"zh_female_tianmeixiaoyuan_uranus_bigtts"},{"name":"温婉珊珊","voice":"saturn_zh_female_wenwanshanshan_cs_tob"}]`。`sort < 0` 的模板不返回。
+首次引导（`onboarding_status=role`）或绑定完成后，按排序返回仍在使用的性格模板。每项包含名称和豆包音色编码，例如 `[{"name":"可爱女生","voice":"saturn_zh_female_keainvsheng_tob"},{"name":"甜美小源","voice":"zh_female_tianmeixiaoyuan_uranus_bigtts"},{"name":"温婉珊珊","voice":"saturn_zh_female_wenwanshanshan_cs_tob"},{"name":"霸道总裁","voice":"ICL_uranus_zh_male_badaozongcai_tob"}]`。`sort < 0` 的模板不返回。
 
 `POST /device/voice-activation/role`
 
@@ -245,6 +245,11 @@
 - 绑定完成后支持重新设置助手昵称和角色性格。日常对话认「换昵称」「更换昵称」「重新绑定昵称」「改个名字」和「换性格」「更换角色性格」「重新绑定性格」「换个角色」等关键字，不走意图识别；「重新绑定」仍只重绑授权技能。
 - `/nickname`、`/role`、`/role/templates` 在首次引导之外也可调用：只更新对应字段，不把 `onboarding_status` 推回后续阶段。换完后刷新提示词并回到聊天，不重启设备。
 - 也可单独重做性格补充：认「补充性格」「性格补充」「重新补充」等关键字，走 `/role/supplement`，保留当前性格模板和主人称呼，只改或清除 `[补充设定]`。
+
+### 2026-11-27
+
+- 角色模板「星际游子」替换为「霸道总裁」（保持 `sort=4`），补齐角色设定；豆包语音合成2.0（`TTS_HSDSTTS_V2`）新增音色 `TTS_HSDSTTS_V2_0041`（`ICL_uranus_zh_male_badaozongcai_tob`，带官方试听链接）并绑定到该模板，控制台与语音绑定选到「霸道总裁」时同步切换对应音色。变更在 `db/changelog/202611271700.sql`、`202611271730.sql`、`202611271800.sql`、`202611271830.sql`。
+- 语音保存角色模板（`saveRole`）同步更新智能体的 `ttsLanguage`，`xiaozhi-server` 刷新配置（`refresh_agent_prompt`）时同步刷新内存中的 TTS 音色配置。
 
 ## 后续操作
 

@@ -998,3 +998,31 @@ databaseChangeLog:
         - sqlFile:
             encoding: utf8
             path: classpath:db/changelog/202611271600.sql
+  - changeSet:
+      id: 202611271700
+      author: qiniu
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202611271700.sql
+  - changeSet:
+      id: 202611271730
+      author: qiniu
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202611271730.sql
+  - changeSet:
+      id: 202611271800
+      author: qiniu
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202611271800.sql
+  - changeSet:
+      id: 202611271830
+      author: qiniu
+      changes:
+        - sqlFile:
+            encoding: utf8
+            path: classpath:db/changelog/202611271830.sql

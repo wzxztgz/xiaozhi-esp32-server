@@ -1735,6 +1735,7 @@ export default {
   'serverLog.startTime': 'Startzeit',
   'serverLog.endTime': 'Endzeit',
   'serverLog.keywordPlaceholder': 'Protokolltext suchen',
+  'serverLog.deviceIdPlaceholder': 'Vollständige Geräte-ID (MAC)',
   'serverLog.search': 'Suchen',
   'serverLog.newestFirst': 'Neueste',
   'serverLog.oldestFirst': 'Älteste',

@@ -14,6 +14,8 @@
                   :clearable="false" />
                 <el-input :placeholder="$t('serverLog.keywordPlaceholder')" v-model="keyword" class="search-input"
                   clearable @keyup.enter.native="handleSearch" />
+                <el-input :placeholder="$t('serverLog.deviceIdPlaceholder')" v-model.trim="deviceId"
+                  class="search-input" clearable @clear="handleSearch" @keyup.enter.native="handleSearch" />
                 <el-switch v-model="descending" class="order-switch" :disabled="realtime"
                   :active-text="$t('serverLog.newestFirst')" :inactive-text="$t('serverLog.oldestFirst')"
                   @change="handleOrderChange" />
@@ -70,6 +72,8 @@ export default {
     return {
       dateRange: [dayStart, minuteNow],
       keyword: "",
+      deviceId: "",
+      appliedDeviceId: "",
       descending: true,
       realtime: false,
       lines: [],
@@ -123,6 +127,7 @@ export default {
       return selected && selected > minuteNow ? selected : minuteNow;
     },
     handleSearch() {
+      this.appliedDeviceId = this.deviceId;
       this.currentPage = 1;
       if (this.realtime) {
         this.startLive();
@@ -159,7 +164,7 @@ export default {
     },
     requestLogs(params, onOk, onFail) {
       Api.admin.getServerLog(
-        params,
+        { ...params, deviceId: this.appliedDeviceId },
         ({ data }) => {
           if (data.code === 0) {
             onOk(data.data || {});
@@ -544,6 +549,7 @@ export default {
 
 .right-operations {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-left: auto;
   align-items: center;

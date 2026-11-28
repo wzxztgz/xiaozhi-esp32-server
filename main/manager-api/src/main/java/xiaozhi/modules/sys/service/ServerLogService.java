@@ -18,7 +18,8 @@ public interface ServerLogService {
      * @param order     desc 为时间倒序，asc 为正序；其他值按倒序
      * @param after    可空，只保留晚于该时间的行，格式 yyyy-MM-dd HH:mm:ss 或带毫秒
      * @param before   可空，只保留不晚于该时间的行
+     * @param deviceId 可空，按设备 ID 精确筛选
      */
     ServerLogPageVO query(String startDate, String endDate, String keyword, Integer page, Integer limit, String order,
-            String after, String before);
+            String after, String before, String deviceId);
 }

@@ -1742,6 +1742,7 @@ export default {
   'serverLog.startTime': '开始时间',
   'serverLog.endTime': '结束时间',
   'serverLog.keywordPlaceholder': '搜索日志内容',
+  'serverLog.deviceIdPlaceholder': '输入完整设备 ID（MAC）',
   'serverLog.search': '查询',
   'serverLog.newestFirst': '倒序',
   'serverLog.oldestFirst': '正序',

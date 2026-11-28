@@ -30,12 +30,13 @@ public class ServerLogController {
             @RequestParam String startDate,
             @RequestParam String endDate,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String deviceId,
             @RequestParam(defaultValue = "1") Integer page,
             @RequestParam(defaultValue = "100") Integer limit,
             @RequestParam(defaultValue = "desc") String order,
             @RequestParam(required = false) String after,
             @RequestParam(required = false) String before) {
-        ServerLogPageVO pageData = serverLogService.query(startDate, endDate, keyword, page, limit, order, after, before);
+        ServerLogPageVO pageData = serverLogService.query(startDate, endDate, keyword, page, limit, order, after, before, deviceId);
         return new Result<ServerLogPageVO>().ok(pageData);
     }
 }

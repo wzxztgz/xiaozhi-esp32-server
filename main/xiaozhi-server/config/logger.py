@@ -1,6 +1,7 @@
 import os
 import sys
 import asyncio
+import re
 from loguru import logger
 from config.config_loader import load_config
 from config.settings import check_config_file
@@ -41,6 +42,7 @@ def formatter(record):
     record["extra"].setdefault("tag", record["name"])
     # 如果没有设置 selected_module，使用默认值
     record["extra"].setdefault("selected_module", "00000000000000")
+    record["extra"].setdefault("device_prefix", "")
     # 将 selected_module 从 extra 提取到顶级，以支持 {selected_module} 格式
     record["selected_module"] = record["extra"]["selected_module"]
     return record["message"]
@@ -77,6 +79,7 @@ def setup_logging(config=None):
         )
         log_format = log_format.replace("{version}", SERVER_VERSION)
         log_format_file = log_format_file.replace("{version}", SERVER_VERSION)
+        log_format_file = log_format_file.replace("{message}", "{extra[device_prefix]}{message}")
 
         log_level = log_config.get("log_level", "INFO")
         log_dir = log_config.get("log_dir", "tmp")
@@ -115,6 +118,9 @@ def setup_logging(config=None):
     return logger
 
 
-def create_connection_logger(selected_module_str):
+def create_connection_logger(selected_module_str, device_id=None):
     """为连接创建独立的日志器，绑定特定的模块字符串"""
-    return logger.bind(selected_module=selected_module_str)
+    device_prefix = ""
+    if device_id and re.fullmatch(r"[a-zA-Z0-9:_.-]{1,128}", device_id):
+        device_prefix = f"[device_id={device_id}] "
+    return logger.bind(selected_module=selected_module_str, device_prefix=device_prefix)

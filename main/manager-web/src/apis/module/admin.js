@@ -114,6 +114,9 @@ export default {
         if (params.keyword) {
             queryParams.set('keyword', params.keyword);
         }
+        if (params.deviceId) {
+            queryParams.set('deviceId', params.deviceId);
+        }
         if (params.order) {
             queryParams.set('order', params.order);
         }

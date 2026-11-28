@@ -1735,6 +1735,7 @@ export default {
   'serverLog.startTime': 'Thời gian bắt đầu',
   'serverLog.endTime': 'Thời gian kết thúc',
   'serverLog.keywordPlaceholder': 'Tìm nội dung nhật ký',
+  'serverLog.deviceIdPlaceholder': 'Nhập ID thiết bị đầy đủ (MAC)',
   'serverLog.search': 'Tìm',
   'serverLog.newestFirst': 'Mới nhất',
   'serverLog.oldestFirst': 'Cũ nhất',

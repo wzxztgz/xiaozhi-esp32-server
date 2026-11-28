@@ -1735,6 +1735,7 @@ export default {
   'serverLog.startTime': '開始時間',
   'serverLog.endTime': '結束時間',
   'serverLog.keywordPlaceholder': '搜尋日誌內容',
+  'serverLog.deviceIdPlaceholder': '輸入完整裝置 ID（MAC）',
   'serverLog.search': '查詢',
   'serverLog.newestFirst': '倒序',
   'serverLog.oldestFirst': '正序',

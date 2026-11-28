@@ -56,6 +56,9 @@ public class ServerLogServiceImpl implements ServerLogService {
     static final int MAX_KEYWORD_LENGTH = 200;
 
     private static final Pattern FILE_NAME = Pattern.compile("^server(?:\\..+)?\\.log$");
+    private static final Pattern TAGGED_DEVICE = Pattern.compile(" - \\[device_id=([^\\]]+)\\] ");
+    private static final Pattern LEGACY_DEVICE = Pattern.compile(
+            "\\bdevice_id=([a-zA-Z0-9:_.-]+)|['\"]device-id['\"]\\s*:\\s*['\"]([a-zA-Z0-9:_.-]+)['\"]");
     private static final Pattern LINE_TIME = Pattern.compile(
             "^(\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?)");
     private static final DateTimeFormatter TIMESTAMP = new DateTimeFormatterBuilder()
@@ -72,7 +75,7 @@ public class ServerLogServiceImpl implements ServerLogService {
 
     @Override
     public ServerLogPageVO query(String startDate, String endDate, String keyword, Integer page, Integer limit,
-            String order, String after, String before) {
+            String order, String after, String before, String deviceId) {
         LocalDateTime startTime = parseDateTime(startDate, false);
         LocalDateTime endTime = parseDateTime(endDate, true);
         LocalDateTime afterTime = parseCursor(after);
@@ -83,6 +86,7 @@ public class ServerLogServiceImpl implements ServerLogService {
         int pageNo = page == null || page < 1 ? 1 : page;
         int pageSize = limit == null || limit < 1 ? 100 : Math.min(limit, MAX_LIMIT);
         String needle = StringUtils.trimToEmpty(keyword).toLowerCase(Locale.ROOT);
+        String device = StringUtils.trimToEmpty(deviceId);
         if (needle.length() > MAX_KEYWORD_LENGTH) {
             needle = needle.substring(0, MAX_KEYWORD_LENGTH);
         }
@@ -125,6 +129,9 @@ public class ServerLogServiceImpl implements ServerLogService {
                     if (!needle.isEmpty() && !line.toLowerCase(Locale.ROOT).contains(needle)) {
                         continue;
                     }
+                    if (!device.isEmpty() && !matchesDevice(line, device)) {
+                        continue;
+                    }
                     if (line.length() > MAX_LINE_LENGTH) {
                         line = line.substring(0, MAX_LINE_LENGTH);
                     }
@@ -163,6 +170,16 @@ public class ServerLogServiceImpl implements ServerLogService {
         vo.setTotal(sorted.size());
         vo.setTruncated(truncated);
         return vo;
+    }
+
+    private static boolean matchesDevice(String line, String device) {
+        Matcher tagged = TAGGED_DEVICE.matcher(line);
+        if (tagged.find()) {
+            return device.equalsIgnoreCase(tagged.group(1));
+        }
+        Matcher legacy = LEGACY_DEVICE.matcher(line);
+        return legacy.find()
+                && device.equalsIgnoreCase(legacy.group(1) == null ? legacy.group(2) : legacy.group(1));
     }
 
     private Path resolveDir() {

@@ -232,6 +232,7 @@ class ConnectionHandler:
             # 获取并验证headers
             self.headers = dict(ws.request.headers)
             self.device_id = self.headers.get("device-id", None)
+            self.logger = create_connection_logger("00000000000000", self.device_id)
             public_ip = None
             location_lookup_ms = None
             cell_location_reason = "未查询（未启用管理端配置或无设备ID）"
@@ -745,7 +746,7 @@ class ConnectionHandler:
             self.selected_module_str = build_module_string(
                 self.config.get("selected_module", {})
             )
-            self.logger = create_connection_logger(self.selected_module_str)
+            self.logger = create_connection_logger(self.selected_module_str, self.device_id)
 
             """初始化组件"""
             if self.config.get("prompt") is not None:

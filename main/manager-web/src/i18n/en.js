@@ -1742,6 +1742,7 @@ export default {
   'serverLog.startTime': 'Start time',
   'serverLog.endTime': 'End time',
   'serverLog.keywordPlaceholder': 'Search log text',
+  'serverLog.deviceIdPlaceholder': 'Enter full device ID (MAC)',
   'serverLog.search': 'Search',
   'serverLog.newestFirst': 'Newest',
   'serverLog.oldestFirst': 'Oldest',

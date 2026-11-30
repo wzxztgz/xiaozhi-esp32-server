@@ -821,13 +821,70 @@ def clean_supplement(text):
     return raw.strip("，。,.!！?？、 \n\t")
 
 
+# 没点名其他角色时，这些说法就是保持列表第一项（当前正在用的性格）。
+_KEEP_CURRENT_PERSONA_PHRASES = (
+    "不用换了",
+    "不用换",
+    "不要换了",
+    "不要换",
+    "不换了",
+    "不换",
+    "就这个吧",
+    "就这个",
+    "就这样吧",
+    "就这样",
+    "就当前这个",
+    "就当前",
+    "就现在这个",
+    "就现在的",
+    "就现在",
+    "当前这个",
+    "现在这个",
+    "保持现在的",
+    "保持现在",
+    "保持当前",
+    "保持这个",
+    "随便吧",
+    "随便",
+)
+_OTHER_PERSONA_ORDINAL = re.compile(r"第(?:[2-9]|[1-9][0-9]|[二三四五六七八九]|十)个")
+_KEEP_CURRENT_FILLER = re.compile(r"[的吧啊呀了呢嘛好我还是]")
+
+
+def keeps_current_persona_phrase(text, names):
+    """整句只是在说保持当前性格，没有改选别的。"""
+    compact = compact_text(unwrap_user_text(text))
+    if not compact or not names:
+        return False
+    if _OTHER_PERSONA_ORDINAL.search(compact):
+        return False
+    others = [compact_text(name) for name in names[1:] if compact_text(name)]
+    if any(name and name in compact for name in others):
+        return False
+    rest = compact.replace(compact_text(names[0]), "")
+    rest = re.sub(r"第[1一]个", "", rest)
+    matched = False
+    for phrase in _KEEP_CURRENT_PERSONA_PHRASES:
+        if phrase in rest:
+            rest = rest.replace(phrase, "")
+            matched = True
+    if not matched:
+        return False
+    rest = _KEEP_CURRENT_FILLER.sub("", rest)
+    return not rest
+
+
 async def resolve_persona(conn, text, names, candidate=None):
     """Interpret the full utterance and validate any selection against the catalog."""
     raw = unwrap_user_text(text).strip()
     if not names or not compact_text(raw):
         return None
+    # 还没进入某一项的确认时，保持当前这一项不靠模型。
+    if candidate is None and keeps_current_persona_phrase(raw, names):
+        _log_guide(conn, "info", f"选择性格: {raw} -> 保持{names[0]}")
+        return names[0]
     options = "、".join(f"{index}. {name}" for index, name in enumerate(names, 1))
-    prompt = f"按用户整句话处理角色选择。可选角色：{options}。当前正在使用「{names[0]}」。"
+    prompt = f"按用户整句话处理角色选择。可选角色：{options}。第一个、也就是当前正在使用的是「{names[0]}」。"
     if candidate:
         prompt += f"当前待确认的候选是「{candidate}」。"
     prompt += (
@@ -841,7 +898,9 @@ async def resolve_persona(conn, text, names, candidate=None):
         '不清楚用 {"intent":"unclear"}。'
         '有待确认候选时，明确同意用 {"intent":"accept"}，'
         '仅否定候选而没有改选用 {"intent":"decline"}。'
-        "改选后须返回新的选择。用户明确希望维持正在使用的角色时选择该角色。"
+        "改选后须返回新的选择。"
+        "「不换了」「就这个吧」「就当前这个」「不用换」「保持现在的」都是选择第一个，"
+        "也就是当前正在使用的角色。"
     )
     data = await _ask_turn_json(conn, prompt, raw, "选择性格")
     intent = _intent_of(data, {"answer", "repeat", "wait", "accept", "decline", "unclear"})
@@ -1315,6 +1374,10 @@ class VoiceActivationSession:
         self._unbind_code = None
 
     async def start(self):
+        if self.stage in ("bind", "nickname", "role"):
+            self.conn.logger.bind(tag=TAG).info(
+                f"语音激活二次确认: {'开启' if self._confirm_enabled() else '关闭'}"
+            )
         self._start_idle_watch()
         drafts = getattr(getattr(self.conn, "server", None), "_voice_onboarding_drafts", {})
         draft = drafts.pop((self._mac(), self.stage), None)
@@ -1543,18 +1606,39 @@ class VoiceActivationSession:
         missing = 11 - len(self.phone_digits)
         await self._prompt_and_listen(f"还差{spoken_count(missing)}位，请继续说。")
 
+    def _confirm_enabled(self):
+        """系统参数 server.voice_activation.confirm_enabled；缺省或非 false 都开确认。"""
+        server = (getattr(self.conn, "config", None) or {}).get("server") or {}
+        voice = server.get("voice_activation") if isinstance(server, dict) else None
+        if not isinstance(voice, dict):
+            return True
+        value = voice.get("confirm_enabled", True)
+        if isinstance(value, bool):
+            return value
+        return str(value).strip().lower() not in {"0", "false", "no", "off"}
+
     async def _accept_phone(self, phone):
         self._invalidate_phone_wait()
         self.phone_digits = ""
         self.phone = phone
-        self.state = self.CONFIRM_PHONE
-        await self._say(f"您的手机号是，{spoken_digits(phone)}。对吗？")
+        if self._confirm_enabled():
+            self.state = self.CONFIRM_PHONE
+            await self._say(f"您的手机号是，{spoken_digits(phone)}。对吗？")
+            return
+        await self._send_sms()
 
     async def _start_phone(self):
         """进入报号；未设置的称呼留到取名后补问。"""
         self.state = self.ASK_PHONE
         self.phone_digits = ""
         await self._prompt_and_listen("好的，请说出您的手机号码，一共十一位。")
+
+    async def _proceed_after_greet(self):
+        self.state = self.ASK_PHONE
+        self.phone_digits = ""
+        await self._prompt_and_listen(
+            f"好的，{self.owner_title}。请说出您的手机号码，一共十一位。"
+        )
 
     async def _on_greet(self, text):
         title = await extract_owner_title(self.conn, text)
@@ -1563,8 +1647,11 @@ class VoiceActivationSession:
             return
         if title and title is not SKIP:
             self.owner_title = title
-            self.state = self.CONFIRM_GREET
-            await self._say(f"我称呼您为{title}，对吗？")
+            if self._confirm_enabled():
+                self.state = self.CONFIRM_GREET
+                await self._say(f"我称呼您为{title}，对吗？")
+                return
+            await self._proceed_after_greet()
             return
         await self._say(_ASK_OWNER_PROMPT)
 
@@ -1580,11 +1667,7 @@ class VoiceActivationSession:
             await self._say(f"我称呼您为{self.owner_title}，对吗？")
             return
         if intent == "accept" or title == self.owner_title:
-            self.state = self.ASK_PHONE
-            self.phone_digits = ""
-            await self._prompt_and_listen(
-                f"好的，{self.owner_title}。请说出您的手机号码，一共十一位。"
-            )
+            await self._proceed_after_greet()
             return
         if intent == "decline":
             self.owner_title = None
@@ -1773,12 +1856,19 @@ class VoiceActivationSession:
         self.announce_bind_success = True
         await self.start()
 
+    async def _propose_nickname(self, nickname, prompt):
+        self._nickname_misses = 0
+        self.nickname = nickname
+        if self._confirm_enabled():
+            self.state = self.CONFIRM_NICKNAME
+            await self._say(prompt)
+            return
+        await self._commit_nickname()
+
     async def _on_nickname(self, text):
         nickname = await extract_nickname(self.conn, text)
         if nickname is SUGGEST_NAME:
-            self.nickname = "小七"
-            self.state = self.CONFIRM_NICKNAME
-            await self._say("那叫我小七怎么样？")
+            await self._propose_nickname("小七", "那叫我小七怎么样？")
             return
         if nickname is REPEAT:
             await self._repeat_prompt()
@@ -1790,25 +1880,19 @@ class VoiceActivationSession:
             self._nickname_misses += 1
             await self._say(self._nickname_retry_hint())
             return
-        self._nickname_misses = 0
-        self.nickname = nickname
-        self.state = self.CONFIRM_NICKNAME
-        await self._say(f"我的名字是{nickname}，对吗？")
+        await self._propose_nickname(nickname, f"我的名字是{nickname}，对吗？")
 
     def _nickname_retry_hint(self):
         index = min(self._nickname_misses, len(_NICKNAME_RETRY_HINTS)) - 1
         return _NICKNAME_RETRY_HINTS[max(index, 0)]
 
     async def _skip_nickname(self):
-        """用户明确放弃设置时给一个出口：默认昵称走确认，仍可当场改口。
+        """用户明确放弃设置时给一个出口：默认开启确认时可改口；关掉确认则直接提交。
 
         后端靠 saveNickname 把 onboarding 从 nickname 推进到 role，
-        所以必须走确认再提交，不能直接切到下一步，否则重连会退回本步。
+        关掉确认时也必须走 _commit_nickname，不能只切本地状态。
         """
-        self._nickname_misses = 0
-        self.nickname = "助手"
-        self.state = self.CONFIRM_NICKNAME
-        await self._say(f"好，那我先叫{self.nickname}，可以吗？")
+        await self._propose_nickname("助手", "好，那我先叫助手，可以吗？")
 
     async def _on_confirm_nickname(self, text):
         intent, nickname = await confirm_turn(self.conn, text, f"助手昵称是不是{self.nickname}")
@@ -1844,6 +1928,8 @@ class VoiceActivationSession:
         if self._profile_rebind:
             await self._finish_profile_rebind(f"好，以后叫我{self.nickname}。")
             return
+        # 二次确认关掉时也会复述，这句不是再问一次。
+        await self._say(f"好的，我叫{self.nickname}。")
         self.stage = "role"
         self.conn.voice_onboarding = "role"
         await self._begin_persona()
@@ -1918,9 +2004,12 @@ class VoiceActivationSession:
             await self._reask_persona()
         elif isinstance(matched, str):
             self.persona_name = matched
-            self.state = self.CONFIRM_PERSONA
             self._use_persona_voice(matched)
-            await self._say(self._persona_confirm_text())
+            if self._confirm_enabled():
+                self.state = self.CONFIRM_PERSONA
+                await self._say(self._persona_confirm_text())
+            else:
+                await self._ask_supplement()
         else:
             await self._repeat_prompt()
 

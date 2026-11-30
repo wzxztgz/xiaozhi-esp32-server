@@ -103,6 +103,7 @@ public class ConfigServiceImpl implements ConfigService {
                 Map<String, Object> cached = JsonUtils.toStringObjectMap(cachedConfig);
                 // 默认模板换过音色之后，老缓存会一直播旧声音，对不上就丢掉重建
                 if (Objects.equals(cachedActivationVoice(cached), activationVoice)) {
+                    applyVoiceActivationConfirm(cached);
                     return cached;
                 }
                 redisUtils.delete(RedisKeys.getServerConfigKey());
@@ -139,10 +140,41 @@ public class ConfigServiceImpl implements ConfigService {
                 result,
                 isCache);
 
+        applyVoiceActivationConfirm(result);
         // 将配置存入Redis
         redisUtils.set(RedisKeys.getServerConfigKey(), result);
 
         return result;
+    }
+
+    /**
+     * 二次确认开关按当前系统参数覆盖。server:config 是整包缓存，
+     * 参数改完后缓存里可能还是旧值。
+     */
+    @SuppressWarnings("unchecked")
+    private void applyVoiceActivationConfirm(Map<String, Object> config) {
+        if (config == null) {
+            return;
+        }
+        Object serverObj = config.get("server");
+        Map<String, Object> server;
+        if (serverObj instanceof Map<?, ?>) {
+            server = (Map<String, Object>) serverObj;
+        } else {
+            server = new HashMap<>();
+            config.put("server", server);
+        }
+        Object voiceObj = server.get("voice_activation");
+        Map<String, Object> voice;
+        if (voiceObj instanceof Map<?, ?>) {
+            voice = (Map<String, Object>) voiceObj;
+        } else {
+            voice = new HashMap<>();
+            server.put("voice_activation", voice);
+        }
+        String raw = StringUtils.trimToEmpty(
+                sysParamsService.getValue("server.voice_activation.confirm_enabled", false));
+        voice.put("confirm_enabled", !"false".equalsIgnoreCase(raw));
     }
 
     /**

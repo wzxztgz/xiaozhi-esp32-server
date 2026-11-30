@@ -67,17 +67,8 @@ async def get_config_from_api_async(config):
         "url": config["manager-api"].get("url", ""),
         "secret": config["manager-api"].get("secret", ""),
     }
-    auth_enabled = config_data.get("server", {}).get("auth", {}).get("enabled", False)
-    # server的配置以本地为准
-    if config.get("server"):
-        config_data["server"] = {
-            "ip": config["server"].get("ip", ""),
-            "port": config["server"].get("port", ""),
-            "http_port": config["server"].get("http_port", ""),
-            "vision_explain": config["server"].get("vision_explain", ""),
-            "auth_key": config["server"].get("auth_key", ""),
-        }
-    config_data["server"]["auth"] = {"enabled": auth_enabled}
+    # 监听地址和密钥以本地为准；系统参数里的 server.*（如 voice_activation）要留下来。
+    apply_local_server_overrides(config_data, config)
     # 如果服务器没有prompt_template，则从本地配置读取
     if not config_data.get("prompt_template"):
         config_data["prompt_template"] = config.get("prompt_template")
@@ -145,6 +136,28 @@ def ensure_directories(config):
             os.makedirs(dir_path, exist_ok=True)
         except PermissionError:
             print(f"警告：无法创建目录 {dir_path}，请检查写入权限")
+
+
+_LOCAL_SERVER_KEYS = ("ip", "port", "http_port", "vision_explain", "auth_key")
+
+
+def apply_local_server_overrides(api_config, local_config):
+    """保留接口下发的 server 子配置，只用本地覆盖监听地址和密钥。"""
+    api_server = api_config.get("server")
+    if not isinstance(api_server, dict):
+        api_server = {}
+    local_server = (local_config or {}).get("server")
+    if not isinstance(local_server, dict):
+        local_server = {}
+    auth = api_server.get("auth")
+    auth_enabled = bool(auth.get("enabled", False)) if isinstance(auth, dict) else False
+    merged = dict(api_server)
+    for key in _LOCAL_SERVER_KEYS:
+        if key in local_server:
+            merged[key] = local_server.get(key, "")
+    merged["auth"] = {"enabled": auth_enabled}
+    api_config["server"] = merged
+    return api_config
 
 
 def merge_configs(default_config, custom_config):

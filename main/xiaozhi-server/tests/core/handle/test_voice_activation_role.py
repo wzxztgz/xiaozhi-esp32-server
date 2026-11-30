@@ -12,6 +12,7 @@ from core.handle.voice_activation import (
     dispatch_skill_keyword,
     extract_nickname,
     extract_owner_title,
+    keeps_current_persona_phrase,
     match_skill_command,
     parse_nickname_reply,
     parse_persona_catalog,
@@ -189,13 +190,17 @@ def test_denied_title_keeps_asking_for_name():
 
 
 def test_keeping_the_current_persona_is_offered_and_worded_as_no_change():
-    conn = _FakeConn('{"intent":"answer","template":"可爱女生"}')
-    assert asyncio.run(resolve_persona(conn, "不用换了，就这样", TEMPLATES)) == "可爱女生"
-    assert "第一个" in conn.calls[0][0]
+    conn = _FakeConn('{"intent":"unclear"}')
+    for utterance in ("不换了", "就这个吧", "就当前这个", "不用换了，就这样"):
+        assert asyncio.run(resolve_persona(conn, utterance, TEMPLATES)) == "可爱女生"
+    assert conn.calls == []
+    assert asyncio.run(resolve_persona(conn, "第二个", TEMPLATES)) is None
+    assert "第一个" in conn.calls[-1][0]
+    assert "就当前这个" in conn.calls[-1][0]
 
     session, said = _guided_session(conn, "role", VoiceActivationSession.ASK_PERSONA)
     session.persona_templates = TEMPLATES
-    asyncio.run(session.handle_text("不用换了，就这样"))
+    asyncio.run(session.handle_text("就这个吧"))
     assert session.state == session.CONFIRM_PERSONA
     assert session.persona_name == "可爱女生"
     assert said == ["性格就保持可爱女生，不换了，对吗？"]
@@ -235,8 +240,64 @@ def test_nickname_skip_uses_default():
     session, said = _guided_session(conn, "nickname", VoiceActivationSession.ASK_NICKNAME)
     asyncio.run(session.handle_text("算了"))
     assert session.state == session.CONFIRM_NICKNAME
-    assert session.nickname == "牛小七"
-    assert "牛小七" in said[-1]
+    assert session.nickname == "助手"
+    assert "助手" in said[-1]
+
+
+def test_confirm_disabled_skips_greet_and_phone_readback():
+    """系统参数关掉二次确认后，称呼和手机号不再回读。"""
+    session, conn, said, asked = _greet_session('{"intent":"answer","title":"老王"}')
+    conn.config = {"server": {"voice_activation": {"confirm_enabled": False}}}
+
+    asyncio.run(session.handle_text("叫我老王"))
+    assert session.owner_title == "老王"
+    assert session.state == session.ASK_PHONE
+    assert asked == ["好的，老王。请说出您的手机号码，一共十一位。"]
+    assert said == []
+
+    sent = []
+
+    async def _send_sms(*_args, **_kwargs):
+        sent.append(session.phone)
+
+    session._send_sms = _send_sms
+    asyncio.run(session._accept_phone("13800138000"))
+    assert sent == ["13800138000"]
+    assert session.state != session.CONFIRM_PHONE
+
+
+def test_confirm_disabled_skips_nickname_and_persona_readback():
+    conn = _FakeConn('{"intent":"answer","nickname":"豆豆"}')
+    conn.config = {"server": {"voice_activation": {"confirm_enabled": False}}}
+    session, said = _guided_session(conn, "nickname", VoiceActivationSession.ASK_NICKNAME)
+    committed = []
+
+    async def _commit():
+        committed.append(session.nickname)
+
+    session._commit_nickname = _commit
+    asyncio.run(session.handle_text("叫你豆豆"))
+    assert committed == ["豆豆"]
+    assert session.state == session.ASK_NICKNAME
+    assert said == []
+
+    persona_conn = _FakeConn('{"intent":"answer","template":"可爱女生"}')
+    persona_conn.config = {"server": {"voice_activation": {"confirm_enabled": False}}}
+    persona, persona_said = _guided_session(
+        persona_conn, "role", VoiceActivationSession.ASK_PERSONA
+    )
+    persona.persona_templates = TEMPLATES
+    asked_supplement = []
+
+    async def _ask_supplement():
+        asked_supplement.append(persona.persona_name)
+        persona.state = persona.ASK_SUPPLEMENT
+
+    persona._ask_supplement = _ask_supplement
+    asyncio.run(persona.handle_text("不用换了，就这样"))
+    assert asked_supplement == ["可爱女生"]
+    assert persona.state == persona.ASK_SUPPLEMENT
+    assert persona_said == []
 
 
 def test_misheard_owner_title_is_corrected_in_one_turn():
@@ -572,6 +633,47 @@ def test_config_finished_reboots_without_asking():
     assert session.state == session.REBOOTING
     assert conn.voice_onboarding is None
     assert conn.skills_pending is False
+
+
+def test_nickname_commit_restates_the_name_before_persona():
+    """昵称写入后复述「好的，我叫xxx」，二次确认开关不影响这句。"""
+    said = []
+    begun = []
+    conn = _FakeConn("{}")
+    conn.config = {"server": {"voice_activation": {"confirm_enabled": False}}}
+    conn.headers = {"device-id": "aa:bb"}
+
+    async def _refresh():
+        return None
+
+    conn.refresh_agent_prompt = _refresh
+    session = VoiceActivationSession(conn, stage="nickname")
+    session.nickname = "豆豆"
+
+    async def _post(path, payload):
+        assert path == "/device/voice-activation/nickname"
+        assert payload["nickname"] == "豆豆"
+
+    async def _say(text):
+        said.append(text)
+
+    async def _begin():
+        begun.append(session.stage)
+
+    session._post = _post
+    session._say = _say
+    session._begin_persona = _begin
+    asyncio.run(session._commit_nickname())
+    assert said == ["好的，我叫豆豆。"]
+    assert begun == ["role"]
+
+
+def test_keep_current_persona_phrases_do_not_select_another_role():
+    assert keeps_current_persona_phrase("不换了", TEMPLATES)
+    assert keeps_current_persona_phrase("就这个吧", TEMPLATES)
+    assert keeps_current_persona_phrase("就当前这个", TEMPLATES)
+    assert not keeps_current_persona_phrase("就这个霸道总裁", TEMPLATES)
+    assert not keeps_current_persona_phrase("不要第二个", TEMPLATES)
 
 
 def test_nickname_rebind_finishes_without_role_or_skills():

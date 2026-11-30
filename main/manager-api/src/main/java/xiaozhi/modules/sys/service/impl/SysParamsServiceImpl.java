@@ -17,6 +17,8 @@ import lombok.AllArgsConstructor;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
+import xiaozhi.common.redis.RedisKeys;
+import xiaozhi.common.redis.RedisUtils;
 import xiaozhi.common.page.PageData;
 import xiaozhi.common.service.impl.BaseServiceImpl;
 import xiaozhi.common.utils.ConvertUtils;
@@ -37,6 +39,7 @@ import xiaozhi.modules.sys.service.SysParamsService;
 public class SysParamsServiceImpl extends BaseServiceImpl<SysParamsDao, SysParamsEntity> implements SysParamsService {
     private final SysParamsRedis sysParamsRedis;
     private final AgentPluginMappingService agentPluginMappingService;
+    private final RedisUtils redisUtils;
 
     @Override
     public PageData<SysParamsDTO> page(Map<String, Object> params) {
@@ -82,6 +85,7 @@ public class SysParamsServiceImpl extends BaseServiceImpl<SysParamsDao, SysParam
         insert(entity);
 
         sysParamsRedis.set(entity.getParamCode(), entity.getParamValue());
+        clearServerConfigCache();
     }
 
     @Override
@@ -93,6 +97,12 @@ public class SysParamsServiceImpl extends BaseServiceImpl<SysParamsDao, SysParam
         updateById(entity);
 
         sysParamsRedis.set(entity.getParamCode(), entity.getParamValue());
+        clearServerConfigCache();
+    }
+
+    /** 参数会打进 server:config，改完后丢掉整包缓存，避免语音服务拉到旧开关。 */
+    private void clearServerConfigCache() {
+        redisUtils.delete(RedisKeys.getServerConfigKey());
     }
 
     /**
@@ -157,6 +167,7 @@ public class SysParamsServiceImpl extends BaseServiceImpl<SysParamsDao, SysParam
         String[] paramCodes = paramCodeList.toArray(new String[paramCodeList.size()]);
         if (paramCodes.length > 0) {
             sysParamsRedis.delete(paramCodes);
+            clearServerConfigCache();
         }
 
         // 删除
@@ -198,6 +209,7 @@ public class SysParamsServiceImpl extends BaseServiceImpl<SysParamsDao, SysParam
     public int updateValueByCode(String paramCode, String paramValue) {
         int count = baseDao.updateValueByCode(paramCode, paramValue);
         sysParamsRedis.set(paramCode, paramValue);
+        clearServerConfigCache();
         return count;
     }
 

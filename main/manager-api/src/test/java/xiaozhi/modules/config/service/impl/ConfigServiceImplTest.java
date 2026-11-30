@@ -55,6 +55,24 @@ class ConfigServiceImplTest {
     }
 
     @Test
+    void cachedServerConfigUsesTheLiveVoiceActivationConfirmSwitch() {
+        SysParamsService sysParamsService = mock(SysParamsService.class);
+        when(sysParamsService.getValue(eq("server.voice_activation.confirm_enabled"), eq(false)))
+                .thenReturn("false");
+        ConfigServiceImpl service = newService(sysParamsService, mock(RedisUtils.class));
+        Map<String, Object> cached = new HashMap<>();
+        Map<String, Object> voice = new HashMap<>();
+        voice.put("confirm_enabled", true);
+        Map<String, Object> server = new HashMap<>();
+        server.put("voice_activation", voice);
+        cached.put("server", server);
+
+        ReflectionTestUtils.invokeMethod(service, "applyVoiceActivationConfirm", cached);
+
+        assertEquals(false, voice.get("confirm_enabled"));
+    }
+
+    @Test
     void nestedSystemParametersStillShareAndPopulateTheSameConfigBranch() {
         SysParamsService sysParamsService = mock(SysParamsService.class);
         SysParamsDTO enabled = parameter("server.features.enabled", "true", "boolean");

@@ -1,4 +1,5 @@
 import os
+import math
 import uuid
 import json
 import queue
@@ -8,8 +9,10 @@ import websockets
 
 from typing import Callable, Any
 from config.logger import setup_logging
+from core.utils import opus_encoder_utils
 from core.utils.util import check_model_key
 from core.providers.tts.base import TTSProviderBase
+from core.utils.pcm_silence_trimmer import PcmSilenceTrimmer
 from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
 from core.utils.performance_trace import log_perf
@@ -206,17 +209,67 @@ class TTSProvider(TTSProviderBase):
         self.header = {"Authorization": f"{self.authorization}{self.access_token}"}
         enable_ws_reuse_value = config.get("enable_ws_reuse", True)
         self.enable_ws_reuse = False if str(enable_ws_reuse_value).lower() == 'false' else True
+        enable_silence_trim_value = config.get("enable_silence_trim", True)
+        self.enable_silence_trim = (
+            False if str(enable_silence_trim_value).lower() == "false" else True
+        )
+        self._silence_trimmer = PcmSilenceTrimmer(
+            sample_rate=int(self.audio_params.get("sample_rate", 24000) or 24000)
+        )
+        self._session_opus_frames = 0
         self.tts_text = ""
 
         model_key_msg = check_model_key("TTS", self.access_token)
         if model_key_msg:
             logger.bind(tag=TAG).error(model_key_msg)
 
+    def _get_logger(self):
+        conn_logger = getattr(getattr(self, "conn", None), "logger", None)
+        return (conn_logger or logger).bind(tag=TAG)
+
+    def _current_session_id(self) -> str:
+        return str(getattr(getattr(self, "conn", None), "sentence_id", None) or "-")
+
+    def _current_sample_rate(self) -> int:
+        encoder = getattr(self, "opus_encoder", None)
+        rate = int(
+            getattr(encoder, "sample_rate", 0)
+            or self.audio_params.get("sample_rate", 0)
+            or getattr(getattr(self, "conn", None), "sample_rate", 0)
+            or 24000
+        )
+        return rate if rate > 0 else 24000
+
+    def _reset_silence_trimmer(self, reason: str = ""):
+        if (
+            reason
+            and self._silence_trimmer is not None
+            and self._silence_trimmer._received_any_pcm
+        ):
+            self._get_logger().debug(
+                f"TTS静音裁剪器重置({reason}): session={self._current_session_id()}, "
+                f"speaker={self.voice}, {self._silence_trimmer.format_summary()}, "
+                f"opus_frames={self._session_opus_frames}"
+            )
+        if self._silence_trimmer is not None:
+            self._silence_trimmer.reset(self._current_sample_rate())
+        self._session_opus_frames = 0
+
     async def open_audio_channels(self, conn):
         try:
             await super().open_audio_channels(conn)
             # 更新 audio_params 中的采样率为实际的 conn.sample_rate
             self.audio_params["sample_rate"] = conn.sample_rate
+            self._reset_silence_trimmer()
+            if self._silence_trimmer is not None:
+                self._get_logger().debug(
+                    f"TTS静音裁剪已就绪: enabled={self.enable_silence_trim}, "
+                    f"speaker={self.voice}, sr={conn.sample_rate}, "
+                    f"lead_keep={self._silence_trimmer.lead_keep_ms}ms, "
+                    f"tail_keep={self._silence_trimmer.tail_keep_ms}ms, "
+                    f"thr=(std={self._silence_trimmer.ac_std_threshold}, "
+                    f"diff={self._silence_trimmer.diff_rms_threshold})"
+                )
         except Exception as e:
             logger.bind(tag=TAG).error(f"Failed to open audio channels: {str(e)}")
             self.ws = None
@@ -465,7 +518,8 @@ class TTSProvider(TTSProviderBase):
             
             # 设置会话激活标志
             self.activate_session = True
-            
+            self._reset_silence_trimmer()
+
             # 确保连接建立
             await self._ensure_connection()
 
@@ -515,6 +569,7 @@ class TTSProvider(TTSProviderBase):
 
     async def cancel_session(self,session_id):
         logger.bind(tag=TAG).debug(f"取消会话，释放服务端资源～～{session_id}")
+        self._reset_silence_trimmer(reason="cancel_session")
         try:
             if self.ws:
                 header = Header(
@@ -552,6 +607,7 @@ class TTSProvider(TTSProviderBase):
         if self._abort_cancel_sent:
             return
         self._abort_cancel_sent = True
+        self._reset_silence_trimmer(reason="abort")
         logger.bind(tag=TAG).info("播放被打断，停止继续合成")
         ws = self.ws
         if ws is None:
@@ -833,8 +889,107 @@ class TTSProvider(TTSProviderBase):
             sample_rate=self.conn.sample_rate, opus_encoder=None
         )
 
-    def wav_to_opus_data_audio_raw_stream(self, raw_data_var, is_end=False, callback: Callable[[Any], Any]=None):
-        return self.opus_encoder.encode_pcm_to_opus_stream(raw_data_var, is_end, callback=callback)
+    def wav_to_opus_data_audio_raw_stream(
+        self, raw_data_var, is_end=False, callback: Callable[[Any], Any] = None
+    ):
+        raw_in = raw_data_var or b""
+        pcm_data = raw_in
+        trimmer = self._silence_trimmer if self.enable_silence_trim else None
+        cur_sr = self._current_sample_rate()
+        log = self._get_logger()
+        session_id = self._current_session_id()
+
+        if trimmer is not None:
+            if not trimmer._received_any_pcm and trimmer.sample_rate != cur_sr:
+                trimmer.reset(cur_sr)
+            was_received = trimmer._received_any_pcm
+            was_started = trimmer._speech_started
+            pcm_data = trimmer.process(raw_in, is_end=is_end)
+
+            if not was_received and trimmer._received_any_pcm:
+                chunk_ms = (len(raw_in) // 2) * 1000.0 / cur_sr
+                log.debug(
+                    f"TTS首包PCM到达: session={session_id}, speaker={self.voice}, "
+                    f"sr={cur_sr}, chunk_bytes={len(raw_in)}, chunk_ms={chunk_ms:.0f}ms"
+                )
+
+            if not was_started and trimmer._speech_started:
+                log_perf(
+                    getattr(self, "conn", None),
+                    "tts_first_voiced_pcm",
+                    provider=type(self).__name__,
+                    speaker=self.voice,
+                    lead_cut_ms=round(trimmer.trimmed_lead_ms),
+                    onset_reason=trimmer.onset_reason,
+                )
+                if trimmer.onset_reason == "max_lead_limit":
+                    log.warning(
+                        f"TTS句首静音超上限强制放行: session={session_id}, "
+                        f"speaker={self.voice}, limit={trimmer.max_lead_trim_ms}ms, "
+                        f"lead_cut={trimmer.trimmed_lead_ms:.0f}ms, "
+                        f"noise_max=(std={trimmer.lead_noise_max_std:.1f}, "
+                        f"diff={trimmer.lead_noise_max_diff:.1f})"
+                    )
+                else:
+                    onset_ms = trimmer.onset_ms if trimmer.onset_ms is not None else 0.0
+                    log.debug(
+                        f"TTS检测到人声起点: session={session_id}, speaker={self.voice}, "
+                        f"chunk#{trimmer.chunk_count}, onset={onset_ms:.0f}ms, "
+                        f"lead_cut={trimmer.trimmed_lead_ms:.0f}ms, "
+                        f"reason={trimmer.onset_reason}, "
+                        f"onset_metric=(std={trimmer.onset_ac_std:.1f}, "
+                        f"diff={trimmer.onset_diff_rms:.1f}), "
+                        f"lead_noise_max=(std={trimmer.lead_noise_max_std:.1f}, "
+                        f"diff={trimmer.lead_noise_max_diff:.1f})"
+                    )
+            elif not trimmer._speech_started and not is_end and len(raw_in) > 0:
+                log.debug(
+                    f"TTS句首静音缓冲中: session={session_id}, speaker={self.voice}, "
+                    f"chunk#{trimmer.chunk_count}, buffered={trimmer.buffered_lead_ms:.0f}ms, "
+                    f"noise_max=(std={trimmer.lead_noise_max_std:.1f}, "
+                    f"diff={trimmer.lead_noise_max_diff:.1f})"
+                )
+
+        if not pcm_data and not is_end:
+            return None
+
+        def _counted_callback(opus_frame):
+            self._session_opus_frames += 1
+            if callback is not None:
+                return callback(opus_frame)
+            return None
+
+        encoded = self.opus_encoder.encode_pcm_to_opus_stream(
+            pcm_data,
+            is_end,
+            callback=_counted_callback if callback is not None else None,
+        )
+
+        if is_end:
+            if trimmer is not None and trimmer._received_any_pcm:
+                frame_ms = max(
+                    1, int(getattr(self.opus_encoder, "frame_size_ms", 60) or 60)
+                )
+                raw_opus_frames = math.ceil(trimmer.input_ms / frame_ms)
+                saved_frames = max(0, raw_opus_frames - self._session_opus_frames)
+                if trimmer.onset_reason == "pure_silence":
+                    log.warning(
+                        f"TTS整句未检测到有效人声(纯静音兜底): session={session_id}, "
+                        f"speaker={self.voice}, sr={cur_sr}, "
+                        f"{trimmer.format_summary()}, "
+                        f"opus_frames={self._session_opus_frames}/{raw_opus_frames}"
+                    )
+                else:
+                    log.info(
+                        f"TTS静音裁剪汇总: session={session_id}, speaker={self.voice}, "
+                        f"sr={cur_sr}, {trimmer.format_summary()}, "
+                        f"opus_frames={self._session_opus_frames}/{raw_opus_frames}(-{saved_frames})"
+                    )
+            if trimmer is not None:
+                trimmer.reset(cur_sr)
+            self._session_opus_frames = 0
+
+        return encoded
 
     async def _cancel_monitor_task(self):
         """取消监听任务"""
@@ -865,6 +1020,30 @@ class TTSProvider(TTSProviderBase):
 
             # 存储音频数据
             audio_data = []
+            sample_rate = self._current_sample_rate()
+            self.audio_params["sample_rate"] = sample_rate
+            local_encoder = opus_encoder_utils.OpusEncoderUtils(
+                sample_rate=sample_rate, channels=1, frame_size_ms=60
+            )
+            local_trimmer = (
+                PcmSilenceTrimmer(sample_rate=sample_rate)
+                if self.enable_silence_trim
+                else None
+            )
+
+            def _encode_chunk(raw_pcm: bytes, is_end: bool = False):
+                pcm_bytes = (
+                    local_trimmer.process(raw_pcm, is_end=is_end)
+                    if local_trimmer is not None
+                    else (raw_pcm or b"")
+                )
+                if not pcm_bytes and not is_end:
+                    return
+                local_encoder.encode_pcm_to_opus_stream(
+                    pcm_bytes,
+                    is_end,
+                    callback=lambda opus_frame: audio_data.append(opus_frame),
+                )
 
             async def _generate_audio():
                 # 创建新的WebSocket连接
@@ -928,15 +1107,10 @@ class TTSProvider(TTSProviderBase):
                             res.optional.event == EVENT_TTSResponse
                             and res.header.message_type == AUDIO_ONLY_RESPONSE
                         ):
-                            self.wav_to_opus_data_audio_raw_stream(res.payload, callback=lambda opus_frame: audio_data.append(opus_frame))
+                            _encode_chunk(res.payload, is_end=False)
                         elif res.optional.event == EVENT_SessionFinished:
-                            # 句尾冲刷流式 opus 编码器不足一帧的 PCM 残量
-                            if hasattr(self, "opus_encoder") and self.opus_encoder:
-                                self.wav_to_opus_data_audio_raw_stream(
-                                    b"",
-                                    is_end=True,
-                                    callback=lambda opus_frame: audio_data.append(opus_frame),
-                                )
+                            # 句尾冲刷流式静音裁剪器及 opus 编码器残量
+                            _encode_chunk(b"", is_end=True)
                             break
 
                 finally:
@@ -947,8 +1121,30 @@ class TTSProvider(TTSProviderBase):
                         pass
 
             # 运行异步任务
-            loop.run_until_complete(_generate_audio())
-            loop.close()
+            try:
+                loop.run_until_complete(_generate_audio())
+            finally:
+                local_encoder.close()
+                loop.close()
+
+            if local_trimmer is not None and local_trimmer._received_any_pcm:
+                raw_opus_frames = math.ceil(local_trimmer.input_ms / 60.0)
+                saved_frames = max(0, raw_opus_frames - len(audio_data))
+                log = self._get_logger()
+                if local_trimmer.onset_reason == "pure_silence":
+                    log.warning(
+                        f"TTS同步合成未检测到有效人声(纯静音兜底): session={session_id}, "
+                        f"speaker={self.voice}, sr={sample_rate}, "
+                        f"{local_trimmer.format_summary()}, "
+                        f"opus_frames={len(audio_data)}/{raw_opus_frames}"
+                    )
+                else:
+                    log.info(
+                        f"TTS同步合成静音裁剪汇总: session={session_id}, "
+                        f"speaker={self.voice}, sr={sample_rate}, "
+                        f"{local_trimmer.format_summary()}, "
+                        f"opus_frames={len(audio_data)}/{raw_opus_frames}(-{saved_frames})"
+                    )
 
             return audio_data
 

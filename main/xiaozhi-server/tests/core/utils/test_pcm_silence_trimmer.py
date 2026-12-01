@@ -274,3 +274,43 @@ def test_silence_trim_emits_diagnostic_logs():
         for m in info_msgs
     )
 
+
+@pytest.mark.parametrize("onset_ms", [350, 360])
+def test_first_chunk_375ms_late_onset_emits_first_opus_immediately(onset_ms: int):
+    """复现 TC04/TC05 边界：火山首包固定 375ms，当起声落在 350~360ms（原本裁 320~330ms 仅剩 40~50ms < 60ms）时，
+    首帧对齐自动多保留 10~20ms 前置静音凑满 60ms，无需等待 chunk#2 即可在首包立即产出首个 Opus 包。
+    """
+    sample_rate = 24000
+    chunk1 = np.concatenate((
+        _vocoder_dc_silence(onset_ms, sample_rate=sample_rate),
+        _sine_pcm(375 - onset_ms, sample_rate=sample_rate),
+    )).tobytes()
+    assert len(chunk1) == 18000  # 24kHz * 375ms * 2B
+
+    tts = HuoshanDoubleStreamTTS(
+        {
+            "appid": "app",
+            "access_token": "token",
+            "resource_id": "seed-tts-2.0",
+            "ws_url": "ws://127.0.0.1:1/tts",
+            "speaker": "saturn_zh_female_keainvsheng_tob",
+        },
+        True,
+    )
+    tts.conn = types.SimpleNamespace(sample_rate=sample_rate, sentence_id="tc04_tc05")
+    tts.opus_encoder = opus_encoder_utils.OpusEncoderUtils(
+        sample_rate=sample_rate, channels=1, frame_size_ms=60
+    )
+    frames: list[bytes] = []
+    try:
+        # 仅喂入 chunk#1（尚未收到 chunk#2），就应当立即编出第 1 个 60ms Opus 包
+        tts.wav_to_opus_data_audio_raw_stream(
+            chunk1, is_end=False, callback=frames.append
+        )
+        assert len(frames) == 1
+        assert tts._silence_trimmer.trimmed_lead_ms == 310.0
+        assert tts._silence_trimmer.align_backoff_ms == float(onset_ms - 340)
+    finally:
+        tts.opus_encoder.close()
+
+

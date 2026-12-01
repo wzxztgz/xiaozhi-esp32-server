@@ -20,19 +20,31 @@ class PcmSilenceTrimmer:
 
     def __init__(
         self,
-        sample_rate: int = 24000,
-        window_ms: int = 10,
-        lead_keep_ms: int = 30,
-        tail_keep_ms: int = 50,
-        max_lead_trim_ms: int = 1000,
-        max_hold_silence_ms: int = 800,
-        fade_in_ms: int = 5,
-        fade_out_ms: int = 10,
-        ac_std_threshold: float = 45.0,
-        diff_rms_threshold: float = 20.0,
-        strong_ac_std_threshold: float = 180.0,
-        strong_diff_rms_threshold: float = 45.0,
+        sample_rate: int = 24000,               # 输入 PCM 采样率（Hz），常见 16000 / 24000
+        window_ms: int = 10,                    # 能量检测分帧窗口时长（ms），越小起音定位越细
+        lead_keep_ms: int = 30,                 # 句首起音前保留的前置过渡时长（ms），防止切掉轻辅音气口
+        tail_keep_ms: int = 50,                 # 句尾末个人声窗后保留的尾音余韵时长（ms），防止收音生硬截断
+        max_lead_trim_ms: int = 1000,           # 句首最多允许缓冲/裁剪的静音上限（ms），超限强制放行防死等
+        max_hold_silence_ms: int = 800,         # 句中连续静音最多暂存时长（ms），超限先吐出早段避免流式积压
+        fade_in_ms: int = 5,                    # 句首发生裁剪时施加的线性淡入时长（ms），消除截断阶跃爆音
+        fade_out_ms: int = 10,                  # 句尾发生裁剪时施加的线性淡出时长（ms），平滑归零衔接尾帧补零
+        first_frame_align_ms: int = 0,          # 流式首帧对齐目标时长（ms，0=关闭；接 60ms Opus 编码器时设为 60）
+        max_align_backoff_ms: int = 30,         # 为凑满首帧最多允许额外多留的前置静音上限（ms），避免等下一块网络包
+        ac_std_threshold: float = 45.0,         # 弱激活：去直流标准差阈值，过滤幅度接近零的微弱底噪
+        diff_rms_threshold: float = 20.0,       # 弱激活：相邻采样一阶差分 RMS 阈值，过滤声码器极低频直流漂移
+        strong_ac_std_threshold: float = 180.0, # 强激活：单窗即可确认起声的去直流标准差阈值（无需等双窗连续确认）
+        strong_diff_rms_threshold: float = 45.0,# 强激活：单窗即可确认起声的一阶差分 RMS 阈值
     ):
+        """初始化流式 PCM 静音裁剪器。
+
+        检测原理说明：
+        豆包 2.0 / 复刻声码器在首尾静音段存在两类典型伪影：
+        1) 极低频基线漂移（峰值可达 ~300，ac_std 偏高但相邻采样变化极慢，diff_rms 很低）；
+        2) 句尾极微弱高频抖动（diff_rms 略高但整体振幅 ac_std 极低）。
+        因此采用「去直流标准差 ac_std + 一阶差分均方根 diff_rms」联合门限：
+        - 强激活（strong）：单窗同时满足高标准差与高差分能量，单窗立即确认人声；
+        - 弱激活（active）：满足常规轻辅音门限，需连续两窗同时命中才确认人声，兼顾轻擦音保留与抗脉冲毛刺。
+        """
         self.window_ms = max(5, int(window_ms))
         self.lead_keep_ms = max(0, int(lead_keep_ms))
         self.tail_keep_ms = max(0, int(tail_keep_ms))
@@ -40,36 +52,45 @@ class PcmSilenceTrimmer:
         self.max_hold_silence_ms = max(self.tail_keep_ms + self.window_ms, int(max_hold_silence_ms))
         self.fade_in_ms = max(0, int(fade_in_ms))
         self.fade_out_ms = max(0, int(fade_out_ms))
+        self.first_frame_align_ms = max(0, int(first_frame_align_ms))
+        self.max_align_backoff_ms = max(0, int(max_align_backoff_ms))
         self.ac_std_threshold = float(ac_std_threshold)
         self.diff_rms_threshold = float(diff_rms_threshold)
         self.strong_ac_std_threshold = float(strong_ac_std_threshold)
         self.strong_diff_rms_threshold = float(strong_diff_rms_threshold)
 
+        # 按采样率折算后的内部窗口/采样点参数（在 reset 中根据实际 sample_rate 重算）
         self.sample_rate = 24000
-        self._win_samples = 240
-        self._lead_keep_wins = 3
-        self._tail_keep_wins = 5
-        self._fade_out_wins = 1
-        self._immediate_post_wins = 4
-        self._max_lead_samples = 24000
-        self._max_hold_wins = 80
-        self._fade_in_samples = 120
-        self._fade_out_samples = 240
+        self._win_samples = 240          # 单个检测窗口包含的采样点数
+        self._lead_keep_wins = 3         # 句首保留窗口数
+        self._tail_keep_wins = 5         # 句尾总保留窗口数
+        self._fade_out_wins = 1          # 句尾需留待 is_end 做淡出的窗口数
+        self._immediate_post_wins = 4    # 流式阶段人声后可立即下发的尾随窗口数（tail_keep - fade_out）
+        self._first_frame_align_wins = 0 # 首帧对齐所需的最小完整窗口数
+        self._max_align_backoff_wins = 3 # 首帧对齐最多回退借用的前置窗口数
+        self._max_lead_samples = 24000   # 句首缓冲采样点上限
+        self._max_hold_wins = 80         # 句中静音缓存窗口上限
+        self._fade_in_samples = 120      # 句首淡入采样点数
+        self._fade_out_samples = 240     # 句尾淡出采样点数
 
-        self._odd_byte = b""
-        self._lead_buf = np.empty(0, dtype=np.int16)
-        self._tail_buf = np.empty(0, dtype=np.int16)
-        self._speech_started = False
-        self._received_any_pcm = False
-        self._prev_win_active = False
-        self._post_voice_emitted_wins = 0
+        # 流式状态缓存
+        self._odd_byte = b""             # 跨分片奇数字节暂存（16-bit PCM 每采样占 2 字节）
+        self._lead_buf = np.empty(0, dtype=np.int16)  # 检出起音前的句首 PCM 缓冲区
+        self._tail_buf = np.empty(0, dtype=np.int16)  # 检出起音后的句中停顿/句尾候选静音缓冲区
+        self._speech_started = False     # 当前会话是否已检出人声起点并进入活跃放行态
+        self._received_any_pcm = False   # 当前会话是否收到过至少 1 个有效采样点
+        self._prev_win_active = False    # 上一批已吐出末尾窗口是否为 active（用于跨分片双窗连续确认）
+        self._post_voice_emitted_wins = 0  # 最近一次人声后已立即放出的静音窗口数
 
-        # 统计与诊断指标（用于日志观测与问题排查）
+        # 统计与诊断指标（用于日志观测与问题排查）：
+        # onset_reason 取值："strong"(单窗强激活) | "pair"(双窗连续激活) | "short_end"(极短句收尾激活)
+        #                  | "max_lead_limit"(句首超上限强制放行) | "pure_silence"(整句纯静音兜底) | "none"
         self.chunk_count = 0
         self.input_samples = 0
         self.output_samples = 0
         self.trimmed_lead_ms = 0.0
         self.trimmed_tail_ms = 0.0
+        self.align_backoff_ms = 0.0
         self.mid_force_flush_ms = 0.0
         self.onset_ms: float | None = None
         self.onset_reason = "none"
@@ -96,7 +117,17 @@ class PcmSilenceTrimmer:
             if self.fade_out_ms > 0 and self._tail_keep_wins > 0
             else 0
         )
+        # 流式过程中无需等 is_end 即可紧跟人声立即下发的尾音窗口数；
+        # 仅预留最后 _fade_out_wins 个窗口，以便若此处真是句尾时能施加平滑淡出。
         self._immediate_post_wins = max(0, self._tail_keep_wins - self._fade_out_wins)
+        self._first_frame_align_wins = (
+            math.ceil(self.first_frame_align_ms / self.window_ms)
+            if self.first_frame_align_ms > 0
+            else 0
+        )
+        self._max_align_backoff_wins = max(
+            0, round(self.max_align_backoff_ms / self.window_ms)
+        )
         self._max_lead_samples = max(
             self._win_samples * (self._lead_keep_wins + 2),
             (sr * self.max_lead_trim_ms) // 1000,
@@ -121,6 +152,7 @@ class PcmSilenceTrimmer:
         self.output_samples = 0
         self.trimmed_lead_ms = 0.0
         self.trimmed_tail_ms = 0.0
+        self.align_backoff_ms = 0.0
         self.mid_force_flush_ms = 0.0
         self.onset_ms = None
         self.onset_reason = "none"
@@ -133,14 +165,17 @@ class PcmSilenceTrimmer:
 
     @property
     def input_ms(self) -> float:
+        """当前会话累计输入的 PCM 总时长（ms）。"""
         return self.input_samples * 1000.0 / self.sample_rate
 
     @property
     def output_ms(self) -> float:
+        """当前会话累计输出的 PCM 总时长（ms）。"""
         return self.output_samples * 1000.0 / self.sample_rate
 
     @property
     def buffered_lead_ms(self) -> float:
+        """起音前当前仍在句首缓冲区等待判定的 PCM 时长（ms）。"""
         return len(self._lead_buf) * 1000.0 / self.sample_rate
 
     def get_stats(self) -> dict[str, Any]:
@@ -152,6 +187,7 @@ class PcmSilenceTrimmer:
             "output_ms": round(self.output_ms, 1),
             "trimmed_lead_ms": round(self.trimmed_lead_ms, 1),
             "trimmed_tail_ms": round(self.trimmed_tail_ms, 1),
+            "align_backoff_ms": round(self.align_backoff_ms, 1),
             "mid_force_flush_ms": round(self.mid_force_flush_ms, 1),
             "onset_ms": round(self.onset_ms, 1) if self.onset_ms is not None else None,
             "onset_reason": self.onset_reason,
@@ -170,6 +206,8 @@ class PcmSilenceTrimmer:
             f"onset={onset_str}, reason={self.onset_reason}, "
             f"onset_std={self.onset_ac_std:.1f}, onset_diff={self.onset_diff_rms:.1f}"
         )
+        if self.align_backoff_ms > 0:
+            lead_detail += f", align_backoff={self.align_backoff_ms:.0f}ms"
         if self.trimmed_lead_ms > 0:
             lead_detail += (
                 f", noise_max=({self.lead_noise_max_std:.1f}/{self.lead_noise_max_diff:.1f})"
@@ -192,7 +230,7 @@ class PcmSilenceTrimmer:
     def _classify_windows(
         self, samples: np.ndarray
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """计算每个完整窗口的 (active, strong, ac_std, diff_rms)。"""
+        """按固定窗口计算 (active, strong, ac_std, diff_rms)。"""
         n_wins = len(samples) // self._win_samples
         if n_wins <= 0:
             empty_bool = np.zeros(0, dtype=bool)
@@ -202,11 +240,15 @@ class PcmSilenceTrimmer:
         frames = samples[: n_wins * self._win_samples].reshape(
             n_wins, self._win_samples
         ).astype(np.float32)
+        # 先减窗口均值消除直流偏置（DC offset），再算标准差衡量真实交流振幅
         centered = frames - np.mean(frames, axis=1, keepdims=True)
         ac_std = np.sqrt(np.mean(centered * centered, axis=1))
+        # 计算一阶差分 RMS，衡量高频/中频语音动态变化（区分平稳基线漂移与真实发声）
         diffs = np.diff(frames, axis=1)
         diff_rms = np.sqrt(np.mean(diffs * diffs, axis=1))
 
+        # 附加兜底分支 (ac_std >= 350 & diff_rms >= 10) / (ac_std >= 600)：
+        # 兼容极低基频男声鼻音/元音（振幅足够高但相邻点差分偏小的情况）。
         active = (
             (ac_std >= self.ac_std_threshold) & (diff_rms >= self.diff_rms_threshold)
         ) | ((ac_std >= 350.0) & (diff_rms >= 10.0))
@@ -218,6 +260,7 @@ class PcmSilenceTrimmer:
 
     @staticmethod
     def _apply_fade(samples: np.ndarray, fade_samples: int, fade_in: bool) -> np.ndarray:
+        """对首部（fade_in=True）或尾部（fade_in=False）施加线性包络淡入/淡出。"""
         n = len(samples)
         if fade_samples <= 0 or n == 0:
             return samples
@@ -239,7 +282,13 @@ class PcmSilenceTrimmer:
         return out
 
     def process(self, pcm_bytes: bytes, is_end: bool = False) -> bytes:
-        """处理一段流式 PCM 字节并返回当前可立即编码的 PCM 字节。"""
+        """处理一段流式 PCM 字节并返回当前可立即送入编码器的 PCM 字节。
+
+        Args:
+            pcm_bytes: 本次收到的原始 16-bit 小端单声道 PCM 字节流（允许任意字节长度）
+            is_end: 当前是否为整轮 TTS 流的结束冲刷标志
+        """
+        # 对齐 2 字节采样边界：网络分片若出现奇数字节，尾字节留到下一包拼接
         raw = self._odd_byte + (pcm_bytes or b"")
         if len(raw) % 2 == 1:
             if not is_end:
@@ -271,6 +320,7 @@ class PcmSilenceTrimmer:
         return out_bytes
 
     def _process_leading(self, samples: np.ndarray, is_end: bool) -> bytes:
+        """阶段一（起音前）：缓冲并剥离句首静音，一旦检出起音立即切入活跃态。"""
         if len(samples) > 0:
             self._lead_buf = (
                 samples.copy()
@@ -284,6 +334,7 @@ class PcmSilenceTrimmer:
         onset_win = None
         onset_reason = "none"
         if n_wins > 0:
+            # 单窗强能量直接确认；弱能量需相邻双窗连续命中才确认为有效起音
             confirmed = strong.copy()
             if n_wins >= 2:
                 confirmed[:-1] |= active[:-1] & active[1:]
@@ -310,6 +361,20 @@ class PcmSilenceTrimmer:
 
         if onset_win is not None:
             keep_start_win = max(0, onset_win - self._lead_keep_wins)
+            # 流式首帧对齐：若当前块检出起声后剩余完整窗口不足一帧 Opus（如 375ms 首包裁 330ms 后仅剩 40ms），
+            # 从已缓冲的前置静音里适度多留 10~30ms 凑满 60ms，避免为等下一块网络 PCM 白白卡顿 80~90ms。
+            if not is_end and self._first_frame_align_wins > 0:
+                avail_wins = n_wins - keep_start_win
+                if 0 < avail_wins < self._first_frame_align_wins:
+                    needed_backoff = self._first_frame_align_wins - avail_wins
+                    if (
+                        needed_backoff <= self._max_align_backoff_wins
+                        and keep_start_win >= needed_backoff
+                    ):
+                        keep_start_win -= needed_backoff
+                        self.align_backoff_ms = (
+                            needed_backoff * self._win_samples * 1000.0 / self.sample_rate
+                        )
             if keep_start_win > 0 and n_wins > 0:
                 cut_stat_wins = min(keep_start_win, n_wins)
                 self.lead_noise_max_std = max(
@@ -380,6 +445,14 @@ class PcmSilenceTrimmer:
         return b""
 
     def _process_active(self, samples: np.ndarray, is_end: bool) -> bytes:
+        """阶段二（起音后）：活跃人声零延迟直通，暂存尾部静音并在流结束时裁除多余尾包。
+
+        流式策略：
+        - 只要 _tail_buf 中出现确认的人声窗口，其之前暂存的所有句中停顿连同该人声窗口一起原样吐出，
+          从而保证句中自然停连 0 损伤；
+        - 人声窗口之后紧跟的前 _immediate_post_wins 个窗口也立即吐出，仅扣留后续静音作为“疑似句尾”；
+        - 当 is_end=True 到达时，确认剩余缓冲确系句尾静音，仅补齐到 tail_keep_ms 并做淡出，其余全部丢弃。
+        """
         if len(samples) > 0:
             self._tail_buf = (
                 samples.copy()
@@ -391,6 +464,7 @@ class PcmSilenceTrimmer:
         n_wins = len(active)
 
         confirmed = strong.copy()
+        # 若上一批刚吐出的最后一个窗口已是 active，本批首窗仍为 active 时同样构成跨批连续双窗确认
         if n_wins >= 1 and self._prev_win_active and active[0]:
             confirmed[0] = True
         if n_wins >= 2:
@@ -403,6 +477,7 @@ class PcmSilenceTrimmer:
         if not is_end:
             emitted_chunks = []
             if len(voice_wins) > 0:
+                # 发现后续人声：此前暂存的句中静音 + 当前人声 + 前段尾随过渡全部立即下发
                 last_vw = int(voice_wins[-1])
                 emit_wins = min(n_wins, last_vw + 1 + self._immediate_post_wins)
                 if emit_wins > 0:
@@ -412,6 +487,7 @@ class PcmSilenceTrimmer:
                     emitted_chunks.append(self._tail_buf[:cut])
                     self._tail_buf = self._tail_buf[cut:]
             else:
+                # 当前块全为静音：若距上一人声尚未放满 _immediate_post_wins，先补放该前段尾音
                 can_emit_post = max(
                     0, self._immediate_post_wins - self._post_voice_emitted_wins
                 )
@@ -440,7 +516,7 @@ class PcmSilenceTrimmer:
                 return emitted_chunks[0].tobytes()
             return np.concatenate(emitted_chunks).tobytes()
 
-        # is_end == True：收尾并裁掉会话末尾多余静音
+        # is_end == True：收尾阶段，先检查末尾不足一个完整窗口的残余采样点是否仍为人声
         rem_offset = n_wins * self._win_samples
         tail_rem = self._tail_buf[rem_offset:]
         rem_has_voice = False
@@ -463,6 +539,7 @@ class PcmSilenceTrimmer:
             ):
                 rem_has_voice = True
 
+        # 计算句尾最终保留采样数：距最后一个人声窗口累计保留 _tail_keep_wins 个窗口，其余尾部静音全部裁除
         if rem_has_voice:
             keep_samples = len(self._tail_buf)
         elif len(voice_wins) > 0:

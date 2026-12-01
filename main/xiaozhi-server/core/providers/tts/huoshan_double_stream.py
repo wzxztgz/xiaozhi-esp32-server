@@ -214,7 +214,8 @@ class TTSProvider(TTSProviderBase):
             False if str(enable_silence_trim_value).lower() == "false" else True
         )
         self._silence_trimmer = PcmSilenceTrimmer(
-            sample_rate=int(self.audio_params.get("sample_rate", 24000) or 24000)
+            sample_rate=int(self.audio_params.get("sample_rate", 24000) or 24000),
+            first_frame_align_ms=60,
         )
         self._session_opus_frames = 0
         self.tts_text = ""
@@ -252,6 +253,8 @@ class TTSProvider(TTSProviderBase):
                 f"opus_frames={self._session_opus_frames}"
             )
         if self._silence_trimmer is not None:
+            frame_ms = int(getattr(getattr(self, "opus_encoder", None), "frame_size_ms", 60) or 60)
+            self._silence_trimmer.first_frame_align_ms = max(0, frame_ms)
             self._silence_trimmer.reset(self._current_sample_rate())
         self._session_opus_frames = 0
 
@@ -914,12 +917,19 @@ class TTSProvider(TTSProviderBase):
                 )
 
             if not was_started and trimmer._speech_started:
+                first_emit_ms = round((len(pcm_data) // 2) * 1000.0 / cur_sr)
                 log_perf(
                     getattr(self, "conn", None),
                     "tts_first_voiced_pcm",
                     provider=type(self).__name__,
                     speaker=self.voice,
                     lead_cut_ms=round(trimmer.trimmed_lead_ms),
+                    align_backoff_ms=(
+                        round(trimmer.align_backoff_ms)
+                        if trimmer.align_backoff_ms > 0
+                        else None
+                    ),
+                    first_emit_ms=first_emit_ms,
                     onset_reason=trimmer.onset_reason,
                 )
                 if trimmer.onset_reason == "max_lead_limit":

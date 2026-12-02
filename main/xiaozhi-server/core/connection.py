@@ -174,6 +174,7 @@ class ConnectionHandler:
         self.last_is_voice = False
         # 每轮上行只记一次「开始收到设备端音频」，供与 clock.sync 对齐
         self._audio_rx_turn_logged = False
+        self.asr_trace_segment_id = 0
 
         # asr相关变量
         # 因为实际部署时可能会用到公共的本地ASR，不能把变量暴露给公共ASR
@@ -2128,6 +2129,7 @@ class ConnectionHandler:
         """
         重置所有音频相关状态(VAD + ASR)
         """
+        self.asr_trace_segment_id += 1
         # Reset VAD states
         self.client_audio_buffer.clear()
         self.client_have_voice = False

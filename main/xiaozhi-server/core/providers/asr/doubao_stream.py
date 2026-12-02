@@ -82,6 +82,9 @@ class ASRProvider(ASRProviderBase):
         super().__init__()
         self.interface_type = InterfaceType.STREAM
         self.config = config
+        self.trace_text_device_id = str(
+            config.get("trace_text_device_id") or ""
+        ).strip().lower()
         self.text = ""
         self.asr_ws = None
         self.forward_task = None
@@ -657,16 +660,28 @@ class ASRProvider(ASRProviderBase):
             self._kick_uploader(conn, connect=connect and not self._session_alive())
 
     async def _forward_asr_results(self, conn: "ConnectionHandler", ws):
+        trace_segment_id = conn.asr_trace_segment_id
+        previous_partial = ""
+        candidate_text = ""
+        candidate_at_ms = None
         try:
             while ws and not conn.stop_event.is_set():
                 # 获取当前连接的音频数据
                 audio_data = conn.asr_audio
                 try:
                     response = await ws.recv()
+                    received_monotonic_ms = int(time.perf_counter() * 1000)
+                    received_server_ms = int(time.time() * 1000)
+                    if trace_segment_id != conn.asr_trace_segment_id:
+                        trace_segment_id = conn.asr_trace_segment_id
+                        previous_partial = candidate_text = ""
+                        candidate_at_ms = None
                     result = self.parse_response(response)
                     logger.bind(tag=TAG).debug(f"收到ASR结果: {result}")
                     # 提示音尾音可能被麦收进去。播完之前不把结果当成手机号，也不因此关掉连接。
                     if self._ignore_results:
+                        previous_partial = candidate_text = ""
+                        candidate_at_ms = None
                         payload_msg = result.get("payload_msg")
                         if isinstance(payload_msg, dict) and "error" in payload_msg:
                             error_msg = payload_msg.get("error", "未知错误")
@@ -680,11 +695,31 @@ class ASRProvider(ASRProviderBase):
                         payload = result["payload_msg"]
                         # 检查是否是错误码1013（无有效语音）
                         if "code" in payload and payload["code"] == 1013:
+                            previous_partial = candidate_text = ""
+                            candidate_at_ms = None
                             # 静默处理，不记录错误日志
                             continue
 
                         if "result" in payload:
                             utterances = payload["result"].get("utterances", [])
+                            # Observation only: two consecutive equal partial texts
+                            # are a candidate, not a guarantee of a final result.
+                            if (
+                                conn.client_listen_mode == "auto"
+                                and not any(u.get("definite", False) for u in utterances)
+                            ):
+                                partial = (payload["result"].get("text") or "").strip()
+                                if partial and partial == previous_partial and candidate_at_ms is None:
+                                    candidate_text = partial
+                                    candidate_at_ms = received_monotonic_ms
+                                    log_perf_at(
+                                        conn, "asr_partial_candidate",
+                                        received_server_ms, received_monotonic_ms,
+                                        segment_id=trace_segment_id,
+                                        text_length=len(partial),
+                                        stability_rule="two_equal_partials",
+                                    )
+                                previous_partial = partial
                             # 检查duration和空文本的情况
                             if (
                                 not self.enable_multilingual  # 注意：多语种模式不返回中间结果，需要等待最终结果
@@ -711,7 +746,51 @@ class ASRProvider(ASRProviderBase):
                             for utterance in utterances:
                                 if utterance.get("definite", False):
                                     current_text = utterance["text"]
-                                    log_perf(conn, "asr_final", text_length=len(current_text))
+                                    final_monotonic_ms = int(time.perf_counter() * 1000)
+                                    final_server_ms = int(time.time() * 1000)
+                                    candidate_match = (
+                                        candidate_text == current_text.strip()
+                                        if candidate_at_ms is not None else None
+                                    )
+                                    log_perf_at(
+                                        conn, "asr_provider_final_rx",
+                                        received_server_ms, received_monotonic_ms,
+                                        segment_id=trace_segment_id,
+                                        text_length=len(current_text),
+                                        candidate_monotonic_ms=candidate_at_ms,
+                                        candidate_lead_ms=(
+                                            received_monotonic_ms - candidate_at_ms
+                                            if candidate_at_ms is not None else None
+                                        ),
+                                        candidate_match=candidate_match,
+                                        has_candidate=candidate_at_ms is not None,
+                                    )
+                                    if (
+                                        candidate_match is False
+                                        and self.trace_text_device_id
+                                        and self.trace_text_device_id
+                                        == (conn.device_id or "").lower()
+                                    ):
+                                        log_perf_at(
+                                            conn, "asr_candidate_mismatch",
+                                            received_server_ms, received_monotonic_ms,
+                                            segment_id=trace_segment_id,
+                                            candidate_monotonic_ms=candidate_at_ms,
+                                            candidate_text=json.dumps(
+                                                candidate_text, ensure_ascii=False
+                                            ),
+                                            final_text=json.dumps(
+                                                current_text, ensure_ascii=False
+                                            ),
+                                        )
+                                    previous_partial = candidate_text = ""
+                                    candidate_at_ms = None
+                                    log_perf_at(
+                                        conn, "asr_final",
+                                        final_server_ms, final_monotonic_ms,
+                                        segment_id=trace_segment_id,
+                                        text_length=len(current_text),
+                                    )
                                     logger.bind(tag=TAG).info(
                                         f"识别到文本: {current_text}"
                                     )

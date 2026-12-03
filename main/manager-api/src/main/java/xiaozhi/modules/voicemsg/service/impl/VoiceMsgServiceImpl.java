@@ -1,0 +1,711 @@
+package xiaozhi.modules.voicemsg.service.impl;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+
+import org.apache.commons.lang3.StringUtils;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import xiaozhi.common.exception.RenException;
+import xiaozhi.modules.agent.entity.AgentEntity;
+import xiaozhi.modules.agent.service.AgentService;
+import xiaozhi.modules.agent.service.impl.AgentServiceImpl;
+import xiaozhi.modules.device.entity.DeviceEntity;
+import xiaozhi.modules.device.service.DeviceService;
+import xiaozhi.modules.voicemsg.client.VoiceMsgClient;
+import xiaozhi.modules.voicemsg.client.VoiceMsgClient.VoiceMsgApiResponse;
+import xiaozhi.modules.voicemsg.dto.VoiceMsgAddFriendsDTO;
+import xiaozhi.modules.voicemsg.dto.VoiceMsgPrepareSendDTO;
+import xiaozhi.modules.voicemsg.matcher.NicknamePhoneticMatcher;
+import xiaozhi.modules.voicemsg.matcher.NicknamePhoneticMatcher.FriendCandidate;
+import xiaozhi.modules.voicemsg.matcher.NicknamePhoneticMatcher.MatchResult;
+import xiaozhi.modules.voicemsg.service.VoiceMsgService;
+import xiaozhi.modules.voicemsg.vo.VoiceMsgAddFriendsVO;
+import xiaozhi.modules.voicemsg.vo.VoiceMsgPrepareSendVO;
+
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class VoiceMsgServiceImpl implements VoiceMsgService {
+
+    private static final int MAX_BATCH_TARGETS = 50;
+    private static final Set<String> INTEGRATION_ERROR_CODES = Set.of(
+            "BAD_REQUEST",
+            "UNAUTHORIZED",
+            "REQUEST_CONFLICT",
+            "REQUEST_TOO_LARGE",
+            "UNSUPPORTED_CONTENT_TYPE");
+
+    private final VoiceMsgClient voiceMsgClient;
+    private final NicknamePhoneticMatcher nicknameMatcher;
+    private final DeviceService deviceService;
+    private final AgentService agentService;
+    private final ObjectMapper objectMapper;
+
+    @Override
+    public VoiceMsgAddFriendsVO addFriends(VoiceMsgAddFriendsDTO dto) {
+        if (!voiceMsgClient.isEnabledAndConfigured()) {
+            return buildAddFriendsVO("SERVICE_DISABLED", "留言功能暂未开启。", true, List.of());
+        }
+
+        String callerMac = VoiceMsgClient.normalizeMac(dto.getCallerMac());
+        if (callerMac == null) {
+            return buildAddFriendsVO("BAD_REQUEST", "", false, List.of());
+        }
+
+        DeviceEntity callerDevice = findDeviceByMac(callerMac);
+        if (callerDevice == null || callerDevice.getUserId() == null) {
+            return buildAddFriendsVO("CALLER_UNBOUND", "本机尚未绑定账号，暂时不能添加好友。", true, List.of());
+        }
+        String callerAccountId = String.valueOf(callerDevice.getUserId());
+
+        List<String> targetMacs = new ArrayList<>();
+        Set<String> seenMacs = new LinkedHashSet<>();
+        if (dto.getMacs() != null) {
+            for (String rawMac : dto.getMacs()) {
+                String norm = VoiceMsgClient.normalizeMac(rawMac);
+                if (norm != null && seenMacs.add(norm)) {
+                    targetMacs.add(norm);
+                }
+            }
+        }
+        if (targetMacs.isEmpty()) {
+            return buildAddFriendsVO("BAD_REQUEST", "", false, List.of());
+        }
+
+        Map<String, DeviceEntity> targetDeviceMap = mapDevicesByNormalizedMac(deviceService.listByMacAddresses(targetMacs));
+        Set<String> agentIds = new LinkedHashSet<>();
+        for (DeviceEntity dev : targetDeviceMap.values()) {
+            if (StringUtils.isNotBlank(dev.getAgentId())) {
+                agentIds.add(dev.getAgentId());
+            }
+        }
+        Map<String, AgentEntity> agentMap = mapAgentsById(agentService.listByIds(agentIds));
+
+        Map<String, PeerTarget> uniquePeers = new LinkedHashMap<>();
+        List<Map<String, Object>> resultItems = new ArrayList<>();
+        int unboundCount = 0;
+
+        for (String mac : targetMacs) {
+            DeviceEntity targetDev = targetDeviceMap.get(mac);
+            if (targetDev == null || targetDev.getUserId() == null) {
+                unboundCount++;
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("mac", mac);
+                item.put("code", "TARGET_UNBOUND");
+                item.put("message", "目标设备尚未绑定账号。");
+                resultItems.add(item);
+                continue;
+            }
+            String peerAccountId = String.valueOf(targetDev.getUserId());
+            String ownerTitle = AgentServiceImpl.resolveOwnerTitle(agentMap.get(targetDev.getAgentId()));
+            String initialNickname = VoiceMsgClient.normalizeNicknameOrFallback(ownerTitle, mac);
+            boolean hasOwnerTitle = StringUtils.isNotBlank(ownerTitle);
+
+            PeerTarget existing = uniquePeers.get(peerAccountId);
+            if (existing == null || (!existing.hasOwnerTitle() && hasOwnerTitle)) {
+                uniquePeers.put(peerAccountId, new PeerTarget(peerAccountId, initialNickname, mac, hasOwnerTitle));
+            }
+        }
+
+        if (uniquePeers.isEmpty()) {
+            return buildAddFriendsVO("TARGET_UNBOUND", "未找到可添加的已绑定设备。", true, resultItems);
+        }
+
+        List<String> addedNames = new ArrayList<>();
+        List<String> alreadyFriendsNames = new ArrayList<>();
+        String singleBroadcastMsg = null;
+        boolean allReplayed = true;
+        boolean anySelf = false;
+        boolean anyUncertain = false;
+        boolean anyIntegrationError = false;
+        String lastFailureMsg = null;
+
+        int index = 0;
+        int totalPeers = uniquePeers.size();
+        for (PeerTarget peer : uniquePeers.values()) {
+            index++;
+            String reqId = buildSubRequestId(dto.getRequestId(), "friend-add", index, totalPeers);
+            VoiceMsgApiResponse resp;
+            try {
+                resp = voiceMsgClient.addFriendship(reqId, callerAccountId, peer.accountId(), peer.nickname());
+            } catch (RenException e) {
+                log.warn("addFriendship config error: {}", e.getMessage());
+                return buildAddFriendsVO("CONFIG_ERROR", "", false, resultItems);
+            }
+
+            if (!resp.idempotentReplayed()) {
+                allReplayed = false;
+            }
+
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("peer_account_id", peer.accountId());
+            item.put("mac", peer.mac());
+            item.put("nickname", peer.nickname());
+            item.put("code", resp.code());
+            item.put("message", resp.message());
+
+            if (resp.isOk()) {
+                String status = resp.data() != null ? resp.data().path("status").asText("ADDED") : "ADDED";
+                item.put("status", status);
+                if ("ALREADY_FRIENDS".equals(status)) {
+                    alreadyFriendsNames.add(peer.nickname());
+                    singleBroadcastMsg = StringUtils.defaultIfBlank(
+                            resp.message(), peer.nickname() + "已经是你的好友了。");
+                } else {
+                    addedNames.add(peer.nickname());
+                    singleBroadcastMsg = StringUtils.defaultIfBlank(
+                            resp.message(), "你已添加" + peer.nickname() + "为好友。");
+                }
+            } else if ("SELF".equals(resp.code())) {
+                anySelf = true;
+                singleBroadcastMsg = StringUtils.defaultIfBlank(resp.message(), "不能加自己为好友。");
+            } else if (resp.uncertain()) {
+                anyUncertain = true;
+            } else if (INTEGRATION_ERROR_CODES.contains(resp.code())) {
+                anyIntegrationError = true;
+            } else {
+                lastFailureMsg = resp.message();
+            }
+            resultItems.add(item);
+        }
+
+        if (allReplayed) {
+            return buildAddFriendsVO("OK", "", false, resultItems);
+        }
+
+        if (totalPeers == 1 && unboundCount == 0) {
+            if (singleBroadcastMsg != null) {
+                String finalCode = addedNames.isEmpty() && alreadyFriendsNames.isEmpty() ? "SELF" : "OK";
+                return buildAddFriendsVO(finalCode, singleBroadcastMsg, true, resultItems);
+            }
+            if (anyUncertain) {
+                return buildAddFriendsVO("COMMIT_UNCERTAIN", "现在还确认不了结果。", true, resultItems);
+            }
+            if (anyIntegrationError) {
+                return buildAddFriendsVO("INTEGRATION_ERROR", "", false, resultItems);
+            }
+            return buildAddFriendsVO("FAILED",
+                    StringUtils.defaultIfBlank(lastFailureMsg, "添加好友失败，请稍后再试。"), true, resultItems);
+        }
+
+        String mergedMessage = composeMultiFriendAddMessage(
+                addedNames, alreadyFriendsNames, anySelf, anyUncertain, lastFailureMsg);
+        if (StringUtils.isBlank(mergedMessage) && anyIntegrationError) {
+            return buildAddFriendsVO("INTEGRATION_ERROR", "", false, resultItems);
+        }
+        String overallCode = (!addedNames.isEmpty() || !alreadyFriendsNames.isEmpty()) ? "OK"
+                : (anyUncertain ? "COMMIT_UNCERTAIN" : (anySelf ? "SELF" : "FAILED"));
+        return buildAddFriendsVO(
+                overallCode,
+                StringUtils.defaultIfBlank(mergedMessage, "添加好友失败，请稍后再试。"),
+                true,
+                resultItems);
+    }
+
+    @Override
+    public VoiceMsgPrepareSendVO prepareSendMessage(VoiceMsgPrepareSendDTO dto) {
+        if (!voiceMsgClient.isEnabledAndConfigured()) {
+            return buildPrepareVO("SERVICE_DISABLED", "留言功能暂未开启。", true, null);
+        }
+
+        String senderMac = VoiceMsgClient.normalizeMac(dto.getSenderMac());
+        if (senderMac == null) {
+            return buildPrepareVO("BAD_REQUEST", "无法识别当前设备信息。", true, null);
+        }
+
+        DeviceEntity senderDevice = findDeviceByMac(senderMac);
+        if (senderDevice == null || senderDevice.getUserId() == null) {
+            return buildPrepareVO("SENDER_UNBOUND", "本机尚未绑定账号，暂时不能发留言。", true, null);
+        }
+        String senderAccountId = String.valueOf(senderDevice.getUserId());
+
+        String senderOwnerTitle = null;
+        if (StringUtils.isNotBlank(senderDevice.getAgentId())) {
+            List<AgentEntity> senderAgents = agentService.listByIds(List.of(senderDevice.getAgentId()));
+            if (!senderAgents.isEmpty()) {
+                senderOwnerTitle = AgentServiceImpl.resolveOwnerTitle(senderAgents.get(0));
+            }
+        }
+        String senderNickname = VoiceMsgClient.normalizeNicknameOrFallback(senderOwnerTitle, senderMac);
+
+        List<String> queryNicknames = sanitizeNicknameList(dto.getNicknames());
+        if (queryNicknames.isEmpty()) {
+            return buildPrepareVO("BAD_REQUEST", "请告诉我要给哪位好友发留言。", true, null);
+        }
+
+        VoiceMsgApiResponse listResp;
+        try {
+            listResp = voiceMsgClient.listFriendships(null, senderAccountId);
+        } catch (RenException e) {
+            log.warn("listFriendships config error: {}", e.getMessage());
+            return buildPrepareVO("CONFIG_ERROR", "留言服务暂不可用，请稍后再试。", true, null);
+        }
+
+        if (!listResp.isOk()) {
+            if (listResp.uncertain()) {
+                return buildPrepareVO("COMMIT_UNCERTAIN", "现在还确认不了结果。", true, null);
+            }
+            return buildPrepareVO(listResp.code(), "留言服务暂不可用，请稍后再试。", true, null);
+        }
+
+        JsonNode friendsNode = listResp.data() != null ? listResp.data().path("friends") : null;
+        if (friendsNode == null || !friendsNode.isArray() || friendsNode.isEmpty()) {
+            return buildPrepareVO("NO_FRIENDS", "你还没有添加好友，暂时不能发留言。", true, null);
+        }
+
+        List<FriendEntry> friendEntries = new ArrayList<>();
+        Set<Long> friendUserIds = new LinkedHashSet<>();
+        for (JsonNode item : friendsNode) {
+            String accId = item.path("account_id").asText(null);
+            if (StringUtils.isBlank(accId)) {
+                continue;
+            }
+            String initNick = item.has("nickname_at_friendship_creation")
+                    && !item.get("nickname_at_friendship_creation").isNull()
+                            ? item.get("nickname_at_friendship_creation").asText(null)
+                            : null;
+            Long uid = parseLongOrNull(accId);
+            if (uid != null) {
+                friendUserIds.add(uid);
+            }
+            friendEntries.add(new FriendEntry(accId, uid, initNick));
+        }
+
+        if (friendEntries.isEmpty()) {
+            return buildPrepareVO("NO_FRIENDS", "你还没有添加好友，暂时不能发留言。", true, null);
+        }
+
+        // 批量查出所有好友名下当前绑定的全部最新设备及智能体最新 owner_title
+        List<DeviceEntity> allFriendDevices = deviceService.listByUserIds(friendUserIds);
+        List<AgentEntity> userAgents = agentService.listByUserIds(friendUserIds);
+
+        Set<String> extraAgentIds = new LinkedHashSet<>();
+        Map<String, AgentEntity> agentById = mapAgentsById(userAgents);
+        for (DeviceEntity dev : allFriendDevices) {
+            if (StringUtils.isNotBlank(dev.getAgentId()) && !agentById.containsKey(dev.getAgentId())) {
+                extraAgentIds.add(dev.getAgentId());
+            }
+        }
+        if (!extraAgentIds.isEmpty()) {
+            for (AgentEntity extra : agentService.listByIds(extraAgentIds)) {
+                agentById.put(extra.getId(), extra);
+            }
+        }
+
+        Map<Long, List<DeviceEntity>> devicesByUser = new HashMap<>();
+        for (DeviceEntity dev : allFriendDevices) {
+            if (dev.getUserId() != null) {
+                devicesByUser.computeIfAbsent(dev.getUserId(), ignored -> new ArrayList<>()).add(dev);
+            }
+        }
+        Map<Long, List<AgentEntity>> agentsByUser = new HashMap<>();
+        for (AgentEntity agent : userAgents) {
+            if (agent.getUserId() != null) {
+                agentsByUser.computeIfAbsent(agent.getUserId(), ignored -> new ArrayList<>()).add(agent);
+            }
+        }
+
+        Map<String, List<String>> validMacsByAccount = new HashMap<>();
+        List<FriendCandidate> candidates = new ArrayList<>(friendEntries.size());
+        for (FriendEntry fe : friendEntries) {
+            List<String> receiverMacs = new ArrayList<>();
+            Set<String> seenReceiverMacs = new LinkedHashSet<>();
+            List<String> latestNicknames = new ArrayList<>();
+            Set<String> seenTitles = new LinkedHashSet<>();
+
+            if (fe.userId() != null) {
+                for (DeviceEntity dev : devicesByUser.getOrDefault(fe.userId(), List.of())) {
+                    String normMac = VoiceMsgClient.normalizeMac(dev.getMacAddress());
+                    if (normMac != null && seenReceiverMacs.add(normMac)) {
+                        receiverMacs.add(normMac);
+                    }
+                    AgentEntity boundAgent = agentById.get(dev.getAgentId());
+                    String title = AgentServiceImpl.resolveOwnerTitle(boundAgent);
+                    if (StringUtils.isNotBlank(title) && seenTitles.add(title.trim())) {
+                        latestNicknames.add(title.trim());
+                    }
+                }
+                for (AgentEntity ag : agentsByUser.getOrDefault(fe.userId(), List.of())) {
+                    String title = AgentServiceImpl.resolveOwnerTitle(ag);
+                    if (StringUtils.isNotBlank(title) && seenTitles.add(title.trim())) {
+                        latestNicknames.add(title.trim());
+                    }
+                }
+            }
+
+            validMacsByAccount.put(fe.accountId(), receiverMacs);
+            candidates.add(new FriendCandidate(fe.accountId(), fe.initialNickname(), latestNicknames));
+        }
+
+        Map<String, String> matchedFriends = new LinkedHashMap<>();
+        Set<String> noDeviceNames = new LinkedHashSet<>();
+        Set<String> unmatchedNames = new LinkedHashSet<>();
+
+        for (String queryName : queryNicknames) {
+            Optional<MatchResult> matchOpt = nicknameMatcher.matchBest(queryName, candidates);
+            if (matchOpt.isEmpty()) {
+                unmatchedNames.add(queryName);
+                continue;
+            }
+            MatchResult match = matchOpt.get();
+            List<String> macs = validMacsByAccount.getOrDefault(match.accountId(), List.of());
+            if (macs.isEmpty()) {
+                noDeviceNames.add(match.displayNickname());
+            } else {
+                matchedFriends.putIfAbsent(match.accountId(), match.displayNickname());
+            }
+        }
+
+        if (matchedFriends.isEmpty()) {
+            return buildPrepareVO(
+                    "NO_MATCHED_TARGETS",
+                    composeLocalNoTargetMessage(unmatchedNames, noDeviceNames),
+                    true,
+                    null);
+        }
+
+        List<Map<String, String>> targets = new ArrayList<>();
+        Set<String> targetKeys = new LinkedHashSet<>();
+        for (String peerAccId : matchedFriends.keySet()) {
+            for (String mac : validMacsByAccount.getOrDefault(peerAccId, List.of())) {
+                if (targetKeys.add(peerAccId + "|" + mac)) {
+                    Map<String, String> target = new LinkedHashMap<>();
+                    target.put("account_id", peerAccId);
+                    target.put("receiver_mac", mac);
+                    targets.add(target);
+                }
+            }
+        }
+
+        if (targets.size() > MAX_BATCH_TARGETS) {
+            return buildPrepareVO(
+                    "TOO_MANY_TARGETS",
+                    "一次最多只能向50台设备发送留言，请减少接收人后再试。",
+                    true,
+                    null);
+        }
+
+        VoiceMsgApiResponse batchResp = voiceMsgClient.createMessageBatch(
+                null, senderAccountId, senderMac, senderNickname, targets);
+
+        if (batchResp.isOk() && batchResp.data() != null && batchResp.data().has("upload")) {
+            Map<String, Object> dataMap = objectMapper.convertValue(
+                    batchResp.data(), new TypeReference<LinkedHashMap<String, Object>>() {});
+            String broadcastMsg = composeBatchSuccessMessage(
+                    batchResp, matchedFriends, unmatchedNames, noDeviceNames);
+            return buildPrepareVO("OK", broadcastMsg, true, dataMap);
+        }
+
+        if ("NO_VALID_TARGETS".equals(batchResp.code())) {
+            String msg = StringUtils.defaultIfBlank(batchResp.message(), "你的留言暂时发不出去。");
+            return buildPrepareVO("NO_VALID_TARGETS", msg, true, null);
+        }
+
+        if (batchResp.uncertain()) {
+            return buildPrepareVO("COMMIT_UNCERTAIN", "现在还确认不了结果。", true, null);
+        }
+
+        return buildPrepareVO(batchResp.code(), "留言服务暂不可用，请稍后再试。", true, null);
+    }
+
+    @Override
+    public void cleanupOnUnbind(Long userId, String macAddress) {
+        if (!voiceMsgClient.isEnabledAndConfigured()) {
+            log.debug("voice_msg not enabled/configured, skip unbind cleanup: mac={}", macAddress);
+            return;
+        }
+        if (userId == null || StringUtils.isBlank(macAddress)) {
+            return;
+        }
+        String normalizedMac = VoiceMsgClient.normalizeMac(macAddress);
+        if (normalizedMac == null) {
+            log.warn("skip voice_msg unbind cleanup due to invalid mac={}", macAddress);
+            return;
+        }
+
+        String requestId = "unbind-" + UUID.randomUUID().toString().replace("-", "");
+        VoiceMsgApiResponse resp = voiceMsgClient.removeFriendship(
+                requestId, String.valueOf(userId), null, normalizedMac);
+
+        if (resp.isOk()) {
+            log.info("voice_msg unbind cleanup succeeded: userId={} mac={}", userId, normalizedMac);
+            return;
+        }
+
+        if ("UNAUTHORIZED".equals(resp.code())) {
+            throw new RenException("留言服务口令错误");
+        }
+        if ("RATE_LIMITED".equals(resp.code())) {
+            throw new RenException("操作太频繁，请稍后再试");
+        }
+        if (resp.uncertain() || "SERVICE_UNAVAILABLE".equals(resp.code())) {
+            throw new RenException("留言服务连不上，请稍后再试");
+        }
+        throw new RenException("留言服务解绑清理失败");
+    }
+
+    private String composeMultiFriendAddMessage(
+            List<String> addedNames,
+            List<String> alreadyFriendsNames,
+            boolean anySelf,
+            boolean anyUncertain,
+            String lastFailureMsg) {
+        StringBuilder sb = new StringBuilder();
+        if (!addedNames.isEmpty()) {
+            sb.append("你已添加").append(formatGroupedNicknames(addedNames)).append("为好友。");
+        }
+        if (!alreadyFriendsNames.isEmpty()) {
+            Set<String> uniqueAlready = new LinkedHashSet<>(alreadyFriendsNames);
+            sb.append(String.join("、", uniqueAlready)).append("已经是你的好友了。");
+        }
+        if (sb.length() == 0) {
+            if (anySelf) {
+                return "不能加自己为好友。";
+            }
+            if (anyUncertain) {
+                return "现在还确认不了结果。";
+            }
+            return lastFailureMsg;
+        }
+        return sb.toString();
+    }
+
+    private static String formatGroupedNicknames(List<String> names) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (String name : names) {
+            counts.merge(name, 1, Integer::sum);
+        }
+        List<String> parts = new ArrayList<>(counts.size());
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            int count = entry.getValue();
+            if (count <= 1) {
+                parts.add(entry.getKey());
+            } else {
+                parts.add(toChineseCount(count) + "位昵称为" + entry.getKey() + "的好友");
+            }
+        }
+        if (parts.size() == 1 && counts.values().iterator().next() > 1) {
+            // 避免生成 "你已添加两位昵称为小蓝的好友为好友。"
+            int count = counts.values().iterator().next();
+            String name = counts.keySet().iterator().next();
+            return toChineseCount(count) + "位昵称为" + name + "的用户";
+        }
+        return String.join("、", parts);
+    }
+
+    private String composeBatchSuccessMessage(
+            VoiceMsgApiResponse batchResp,
+            Map<String, String> matchedFriends,
+            Set<String> unmatchedNames,
+            Set<String> noDeviceNames) {
+        JsonNode resultsNode = batchResp.data().path("results");
+        Map<String, int[]> countsByAccount = new LinkedHashMap<>();
+        for (String accId : matchedFriends.keySet()) {
+            countsByAccount.put(accId, new int[] { 0, 0 }); // [total, passed]
+        }
+        if (resultsNode != null && resultsNode.isArray()) {
+            for (JsonNode r : resultsNode) {
+                String accId = r.path("account_id").asText("");
+                int[] counters = countsByAccount.computeIfAbsent(accId, ignored -> new int[] { 0, 0 });
+                counters[0]++;
+                if ("pending".equals(r.path("status").asText()) || "OK".equals(r.path("code").asText())) {
+                    counters[1]++;
+                }
+            }
+        }
+
+        List<String> passedFriendNames = new ArrayList<>();
+        List<String> partialDeviceNames = new ArrayList<>();
+        List<String> failedFriendNames = new ArrayList<>();
+
+        for (Map.Entry<String, int[]> entry : countsByAccount.entrySet()) {
+            String display = matchedFriends.getOrDefault(entry.getKey(), "对方");
+            int total = entry.getValue()[0];
+            int passed = entry.getValue()[1];
+            if (total > 0 && passed == total) {
+                passedFriendNames.add(display);
+            } else if (passed > 0) {
+                passedFriendNames.add(display);
+                partialDeviceNames.add(display);
+            } else if (total > 0) {
+                failedFriendNames.add(display);
+            }
+        }
+
+        boolean allClean = partialDeviceNames.isEmpty()
+                && failedFriendNames.isEmpty()
+                && unmatchedNames.isEmpty()
+                && noDeviceNames.isEmpty();
+        if (allClean) {
+            return StringUtils.defaultIfBlank(batchResp.message(), "你可以发送这条留言了。");
+        }
+
+        // 若本地没有过滤掉任何昵称，也没有部分设备失败，且留言服务已生成非匿名完整提示，优先使用响应 message
+        if (unmatchedNames.isEmpty()
+                && noDeviceNames.isEmpty()
+                && partialDeviceNames.isEmpty()
+                && StringUtils.isNotBlank(batchResp.message())
+                && !batchResp.message().contains("接收方")
+                && !batchResp.message().contains("有一位")) {
+            return batchResp.message();
+        }
+
+        StringBuilder sb = new StringBuilder();
+        if (!passedFriendNames.isEmpty()) {
+            sb.append("可以给").append(String.join("、", passedFriendNames)).append("留言。");
+        } else {
+            sb.append("你可以发送这条留言了。");
+        }
+        if (!partialDeviceNames.isEmpty()) {
+            sb.append(String.join("、", partialDeviceNames)).append("只有部分设备能接收这条留言。");
+        }
+        Set<String> allUnavailable = new LinkedHashSet<>(failedFriendNames);
+        allUnavailable.addAll(noDeviceNames);
+        if (!allUnavailable.isEmpty()) {
+            sb.append(String.join("、", allUnavailable)).append("这次收不到。");
+        }
+        if (!unmatchedNames.isEmpty()) {
+            sb.append("没有在你的好友里找到").append(String.join("、", unmatchedNames)).append("。");
+        }
+        return sb.toString();
+    }
+
+    private static String composeLocalNoTargetMessage(Set<String> unmatchedNames, Set<String> noDeviceNames) {
+        StringBuilder sb = new StringBuilder();
+        if (!unmatchedNames.isEmpty()) {
+            sb.append("没有在你的好友里找到").append(String.join("、", unmatchedNames)).append("。");
+        }
+        if (!noDeviceNames.isEmpty()) {
+            sb.append(String.join("、", noDeviceNames)).append("当前没有可用设备，暂时无法发送留言。");
+        }
+        return sb.length() > 0 ? sb.toString() : "你的留言暂时发不出去。";
+    }
+
+    private DeviceEntity findDeviceByMac(String normalizedMac) {
+        List<DeviceEntity> list = deviceService.listByMacAddresses(List.of(normalizedMac));
+        return list.isEmpty() ? null : list.get(0);
+    }
+
+    private static Map<String, DeviceEntity> mapDevicesByNormalizedMac(List<DeviceEntity> devices) {
+        if (devices == null || devices.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, DeviceEntity> map = new LinkedHashMap<>();
+        for (DeviceEntity dev : devices) {
+            String norm = VoiceMsgClient.normalizeMac(dev.getMacAddress());
+            if (norm != null) {
+                map.putIfAbsent(norm, dev);
+            }
+        }
+        return map;
+    }
+
+    private static Map<String, AgentEntity> mapAgentsById(List<AgentEntity> agents) {
+        if (agents == null || agents.isEmpty()) {
+            return new HashMap<>();
+        }
+        Map<String, AgentEntity> map = new HashMap<>(agents.size());
+        for (AgentEntity agent : agents) {
+            if (agent != null && StringUtils.isNotBlank(agent.getId())) {
+                map.put(agent.getId(), agent);
+            }
+        }
+        return map;
+    }
+
+    private static List<String> sanitizeNicknameList(List<String> rawList) {
+        if (rawList == null || rawList.isEmpty()) {
+            return List.of();
+        }
+        List<String> result = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String item : rawList) {
+            if (StringUtils.isNotBlank(item)) {
+                String cleaned = item.replaceAll("\\p{Cntrl}+", "").trim();
+                if (!cleaned.isEmpty() && seen.add(cleaned)) {
+                    result.add(cleaned);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static String buildSubRequestId(String baseRequestId, String prefix, int index, int total) {
+        if (StringUtils.isBlank(baseRequestId)) {
+            return VoiceMsgClient.normalizeOrGenerateRequestId(null, prefix);
+        }
+        String safeBase = VoiceMsgClient.normalizeOrGenerateRequestId(baseRequestId, prefix);
+        if (total <= 1) {
+            return safeBase;
+        }
+        String suffix = "-" + index;
+        if (safeBase.length() + suffix.length() > 80) {
+            safeBase = safeBase.substring(0, 80 - suffix.length());
+        }
+        return safeBase + suffix;
+    }
+
+    private static Long parseLongOrNull(String val) {
+        try {
+            return Long.valueOf(val.trim());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String toChineseCount(int count) {
+        return switch (count) {
+            case 2 -> "两";
+            case 3 -> "三";
+            case 4 -> "四";
+            case 5 -> "五";
+            case 6 -> "六";
+            case 7 -> "七";
+            case 8 -> "八";
+            case 9 -> "九";
+            case 10 -> "十";
+            default -> String.valueOf(count);
+        };
+    }
+
+    private static VoiceMsgAddFriendsVO buildAddFriendsVO(
+            String code, String message, boolean shouldBroadcast, List<Map<String, Object>> results) {
+        VoiceMsgAddFriendsVO vo = new VoiceMsgAddFriendsVO();
+        vo.setCode(code);
+        vo.setMessage(message);
+        vo.setShouldBroadcast(shouldBroadcast && StringUtils.isNotBlank(message));
+        vo.setResults(results);
+        return vo;
+    }
+
+    private static VoiceMsgPrepareSendVO buildPrepareVO(
+            String code, String message, boolean shouldBroadcast, Map<String, Object> data) {
+        VoiceMsgPrepareSendVO vo = new VoiceMsgPrepareSendVO();
+        vo.setCode(code);
+        vo.setMessage(message);
+        vo.setShouldBroadcast(shouldBroadcast && StringUtils.isNotBlank(message));
+        vo.setData(data);
+        return vo;
+    }
+
+    private record PeerTarget(String accountId, String nickname, String mac, boolean hasOwnerTitle) {
+    }
+
+    private record FriendEntry(String accountId, Long userId, String initialNickname) {
+    }
+}

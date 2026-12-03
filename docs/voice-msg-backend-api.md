@@ -1,727 +1,460 @@
 # 设备后台接口文档
 
-版本：1.0.0 评审稿，更新于 2026-12-01。供设备后台调用本服务，尚未实现、部署或通过真机验证。设备直接调用的接口见[设备端接口文档](device-api.md)。
+本文定义设备后台服务调用留言业务服务的接口。后台提供每次操作所需的账号、昵称和设备信息；留言业务服务不反查设备后台。本文是待实现的接口契约，不代表运行中的服务已切换。
 
 ## 1. 接口目录
 
-点击接口名称查看请求、响应和错误处理。设备与设备后台之间如何交互，不属于本文范围。
-
-| 分类 | 接口 | 方法与路径 |
-| --- | --- | --- |
-| 设备 | [增加设备](#31-增加设备) | POST `/v1/devices/add` |
-| 设备 | [修改设备](#32-修改设备) | POST `/v1/devices/update` |
-| 设备 | [删除设备](#33-删除设备) | POST `/v1/devices/delete` |
-| 好友 | [建立好友关系](#41-建立好友关系) | POST `/v1/friendships/add` |
-| 好友 | [删除好友关系](#42-删除好友关系) | POST `/v1/friendships/remove` |
-| 好友 | [查询好友列表](#43-查询好友列表) | GET `/v1/friendships` |
-| 留言 | [申请发送留言](#51-申请发送留言) | POST `/v1/message-batches` |
-
-联调前由部署方提供服务地址及后台凭据。设备后台是可信调用方，服务端验证后台凭据，不再检查后台能管理哪些账号、设备或接口；后台内部的用户授权由后台负责。参数、设备归属、好友关系及音频授权仍按各接口规则检查。示例地址、凭据和 ID 均为占位值，不能直接用于生产。
+| 接口 | 方法与路径 |
+| --- | --- |
+| [建立好友关系](#31-建立好友关系) | `POST /v1/friendships/add` |
+| [删除好友关系](#32-删除好友关系) | `POST /v1/friendships/remove` |
+| [查询好友列表](#33-查询好友列表) | `GET /v1/friendships` |
+| [申请发送留言](#41-申请发送留言) | `POST /v1/message-batches` |
 
 ## 2. 公共请求与响应
 
-本节说明所有后台接口共用的请求头、JSON 参数、响应字段和错误处理。各接口的业务参数及完整示例见第 3～5 节。
-
-“来源”统一使用设备后台服务、留言业务服务两个名称，说明字段由哪一方提供。留言业务服务指本文被调用的服务；生成、回显或取自已有资料等具体方式见说明列。
-
 ### 2.1 公共请求格式
 
-**服务地址与请求头**
-
-Base URL 由部署方提供，例如 `https://voice.example.com`，此示例不是已部署地址。全部接口使用 HTTPS 并验证证书。
-
-| 请求头 | 必填 | 来源 | 填写方式 |
-| --- | --- | --- | --- |
-| `Authorization` | 是 | 留言业务服务 | 部署时提供的后台凭据，填 `Bearer <backend_service_token>`；不能使用音频 token |
-| `Content-Type` | POST 是 | 设备后台服务 | 固定 `application/json`；GET 无请求体 |
-| `Accept` | 否 | 设备后台服务 | 建议 `application/json`，省略仍返回 JSON |
-| `X-Request-ID` | 否，GET 使用 | 设备后台服务 | 自行生成查询跟踪编号；省略则由留言业务服务生成，不用于查询去重 |
-
-后台凭据仅用于本文后台接口，不放入 URL、日志或下发给设备，不能用于音频 PUT/GET。
-
-**公共请求参数**
-
-本文统一称“请求参数”，括号标明填写位置：POST 参数放 JSON 正文，GET 参数放 URL 查询串；Authorization 等请求头另列，不放入正文。
-
-POST 使用 JSON 正文，公共字段与各接口的业务字段放在同一层，不另包一层 `data`。以下两项适用于所有 POST；各接口参数表补充具体用途。
-
-| 公共 JSON 参数 | 类型 | 必填 | 来源 | 含义与填写方式 |
-| --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务接口版本，默认 `"1.0.0"`，建议显式传入；不是固件版本 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成，1～80 个 ASCII 字母、数字、`.`、`-`、`_`，建议 UUID；设备及好友变更共用去重编号空间，重试沿用原值；发送申请仅用于匹配响应，每次重新申请使用新编号，不保证去重 |
-
-例如，[增加设备](#31-增加设备)的请求正文为：
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "device-add-001",
-  "mac": "02:00:00:00:00:01",
-  "account_id": "account-a"
-}
-```
-
-其中 `version`、`request_id` 是公共参数；`mac`、`account_id` 是增加设备的业务参数，不是所有接口都要传。
-
-GET 无请求体：`version` 和业务查询参数放查询串；跟踪编号放可选请求头 `X-Request-ID`，格式同上，省略由服务端生成，不用于去重。路径仍为 `/v1`。
-
-**请求约定**
-
-- POST 请求使用 UTF-8 JSON，最大 64 KiB；参数类型须符合定义，必填项不能省略或为 `null`。
-- 仅传文档定义的请求字段；未知字段、重复 JSON 键或类型错误返回 HTTP 400、`BAD_REQUEST`。
-- `version` 默认 `"1.0.0"`，目前仅支持该版本；不支持的版本返回 HTTP 400、`BAD_REQUEST`。
-- 设备及好友变更超时重试使用原 `request_id`、版本和参数；发送申请重试允许创建新批次，见 2.4 节。
-- 路径及查询参数须正确 URL 编码。
+- 所有接口使用 HTTPS，请求头 `Authorization: Bearer <后台凭据>`，凭据由留言业务服务提供，不能转给设备。POST 使用 `Content-Type: application/json`，参数在 UTF-8 JSON 正文；GET 参数在查询串。
+- `version` 可省略，默认且当前仅支持字符串 `"1.0.0"`。POST 在正文传，GET 在查询串传。POST 必须由后台生成 `request_id`（1～80 个字母、数字、`.`、`_`、`-`）；GET 可通过 `X-Request-ID` 提供，未提供时由留言业务服务生成。
+- 账号 ID 为 1～80 个 UTF-8 字节、不含控制字符，不自动裁剪；MAC 为六组冒号分隔的十六进制字节，去首尾空白并转大写。昵称为 1～24 个 Unicode 码点，不全为空白、不含控制字符。必填参数不得省略或传 `null`；拒绝未知字段、重复 JSON 键和不符类型的值。
 
 ### 2.2 公共响应格式
 
-本文各接口的响应示例均使用以下外层结构，接口内的“响应字段”解释 `data`。必返表示字段始终存在；可为 `null` 不等于可省略。
+HTTP 状态码和 JSON 正文里的 `code` 是两回事：前者是 HTTP 响应状态（如 `200`、`400`），后者是留言业务服务定义的字符串业务结果码（如 `"OK"`、`"BAD_REQUEST"`）。这四个接口处理成功时统一返回 HTTP `200` 和 `"code": "OK"`。响应字段均由留言业务服务生成。
 
-成功响应统一使用 HTTP 200、`code=OK`；错误按对应错误码表返回 HTTP 状态和业务码。申请发送成功只表示取得上传授权，不代表音频已发送。
-
-与上面的增加设备请求对应，成功响应为：
+**成功示例：建立好友，HTTP 200**
 
 ```json
 {
   "version": "1.0.0",
-  "request_id": "device-add-001",
+  "request_id": "friend-add-a",
   "code": "OK",
-  "message": "设备已增加。",
-  "data": {
-    "mac": "02:00:00:00:00:01",
-    "account_id": "account-a",
-    "deleted": false
-  },
-  "error": null
+  "message": "你已添加小蓝为好友。",
+  "data": {"account_id":"account-a","peer_account_id":"account-b","status":"ADDED"}
 }
 ```
 
-| 字段 | 类型 | 返回条件 | 来源 | 含义与用途 |
-| --- | --- | --- | --- | --- |
-| `version` | string | 必返 | 留言业务服务 | 返回实际处理的业务接口版本，当前为 `"1.0.0"`；不支持版本的错误也按该格式返回 |
-| `request_id` | string | 必返 | 留言业务服务 | POST 回显设备后台服务编号；GET 回显跟踪编号，省略或无法解析时自行生成 |
-| `code` | string | 必返 | 留言业务服务 | 生成业务码，成功为 `OK`；结合接口结果判断 |
-| `message` | string | 必返 | 留言业务服务 | 生成完整中文反馈，仅用于展示，不解析文字判断状态 |
-| `data` | object 或 null | 必返 | 留言业务服务 | 组装接口结果；无数据为 null，具体字段见对应接口 |
-| `error` | object 或 null | 必返 | 留言业务服务 | 成功为 null；错误时仅包含补充数据 details，业务判断使用 code |
-| `error.details` | object | error 非 null 时必返 | 留言业务服务 | 返回有权提供的补充信息，无内容为 `{}`，不含凭据或内部异常 |
+**失败示例：建立好友时漏传对方账号，HTTP 400**
 
-服务端 JSON 响应带 `Content-Type: application/json`、`Cache-Control: no-store` 和 `X-Request-ID`，后者与正文编号一致。响应可增加字段，调用方忽略未知响应字段。GET 每次读取当前状态，不因跟踪编号相同返回旧快照。
+本次请求未建立好友关系，没有业务结果，因此 `data` 是 `null`。错误原因看 `code`，`message` 仅供展示。
+
+```json
+{
+  "version": "1.0.0",
+  "request_id": "friend-add-missing-peer",
+  "code": "BAD_REQUEST",
+  "message": "缺少对方账号。",
+  "data": null
+}
+```
+
+| 字段 | 类型 | 返回条件 | 说明 |
+| --- | --- | --- | --- |
+| `version` | string | 必返 | 实际处理版本 |
+| `request_id` | string | 必返 | 匹配本次请求；正常回显请求编号，GET 未提供时由留言业务服务生成 |
+| `code` | string | 必返 | **本次接口调用的业务结果码，不是 HTTP 状态码。** `OK` 表示该接口处理成功；例如查询好友成功，即使列表为空也是 `OK`。申请发送返回 `OK` 仅表示至少一个目标通过检查并取得上传信息，不代表留言已发送。失败码见[通用错误](#23-通用错误)及各接口的错误码表 |
+| `message` | string | 必返 | 给人看的提示，部分场景可直接播报；不用于判断结果 |
+| `data` | object 或 null | 必返 | 成功时为各接口的结果对象；失败时没有业务数据则为 `null`。例如 `NO_VALID_TARGETS` 仍返回 `data.results` |
+
+申请发送留言时，**部分目标通过**返回 `200 / OK`；**全部目标未通过**返回 `422 / NO_VALID_TARGETS`。两种情况都用 `data.results` 查看每个目标的结果。见[申请发送留言](#41-申请发送留言)的两个响应示例。
+
+设备后台根据接口、`code` 和 `data` 决定是否播报，不解析 `message` 做业务判断，也不把每条响应都读出来。查询成功、重复回执和鉴权、参数、去重等对接错误默认不播报。若用户正在等结果且结果暂时无法确认，可提示「现在还确认不了结果。」不要提示操作已经失败。
 
 ### 2.3 通用错误
 
-以下错误适用于满足触发条件的接口；各接口另列专有错误。拒绝一次请求不代表其他并发请求或已有业务失败。
-
-| HTTP | code | 含义与处理 |
+| HTTP | `code` | 含义 |
 | --- | --- | --- |
-| 400 | `BAD_REQUEST` | 参数、JSON、类型或必填项错误；修正请求，不用原编号提交不同内容 |
-| 401 | `UNAUTHORIZED` | 凭据缺失、无效或过期；核对后台凭据，不泄露资源资料 |
-| 409 | `REQUEST_CONFLICT` | 仅设备及好友变更：同一去重键内容不同；原结果不变，核对原请求 |
-| 409 | `REQUEST_IN_PROGRESS` | 仅设备及好友变更：原请求仍在处理；有界等待后用原路径、原编号、原正文重试 |
-| 413 | `REQUEST_TOO_LARGE` | POST JSON 超过上限；不是音频文件超限 |
-| 415 | `UNSUPPORTED_CONTENT_TYPE` | POST 不是 application/json；修正请求 |
-| 429 | `RATE_LIMITED` | 尚未受理即被限流，无新操作副作用；按 `Retry-After` 秒数退避 |
-| 500 | `INTERNAL` | 已确认操作未提交且处理失败；保留原请求供排查，不换编号自动重做 |
-| 503 | `SERVICE_UNAVAILABLE` | 暂不可受理或读取，写请求确认未提交；GET 可有界重试，变更按原请求重试，发送申请可重新申请 |
-| 503 | `COMMIT_UNCERTAIN` | 写操作是否提交无法确认；不当作确定失败，设备及好友变更按原请求重试，发送申请按 2.4 节重新申请 |
-
-`REQUEST_CONFLICT`、`REQUEST_IN_PROGRESS` 仅用于设备及好友变更，不用于留言发送申请；以上写操作错误均不适用于无副作用的好友列表 GET。
-
-调用方按 `code` 和错误表处理，不解析 `message` 判断结果。
-
-错误示例：
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "device-add-001",
-  "code": "DEVICE_ALREADY_EXISTS",
-  "message": "设备已存在，不能重复增加。",
-  "data": null,
-  "error": {
-    "details": {}
-  }
-}
-```
-
-代理错误、断网或超时可能没有本服务 JSON，不能据此认定操作未执行。
+| 400 | `BAD_REQUEST` | 参数或版本不合法；修正请求 |
+| 401 | `UNAUTHORIZED` | 后台凭据缺失或无效 |
+| 409 | `REQUEST_CONFLICT` | 好友变更同一 `request_id` 用了不同接口或参数 |
+| 409 | `REQUEST_IN_PROGRESS` | 原好友变更仍在处理 |
+| 413 | `REQUEST_TOO_LARGE` | JSON 正文超限，不是音频超限 |
+| 415 | `UNSUPPORTED_CONTENT_TYPE` | POST 未使用 JSON |
+| 429 | `RATE_LIMITED` | 按响应头 `Retry-After` 指定的秒数等待后，再决定是否重试 |
+| 500 | `INTERNAL` | 已确认未提交的服务端错误 |
+| 503 | `SERVICE_UNAVAILABLE` | 暂不可受理，写操作确认未提交 |
+| 503 | `COMMIT_UNCERTAIN` | 无法确认提交结果；未收到响应时也不能认定未执行 |
 
 ### 2.4 请求超时后如何重试
 
-**没收到响应，不代表操作失败。不同接口的重试规则不同：**
+超时、断网或代理未返回本服务的 JSON 时，不能据此认定本服务没有执行。后台仅对这类通信问题，或明确可稍后再试的 `RATE_LIMITED`、`SERVICE_UNAVAILABLE`、`REQUEST_IN_PROGRESS` 和 `COMMIT_UNCERTAIN`，按下表决定是否自动重试。参数、鉴权、请求编号冲突等确定错误不自动重试。
 
-| 接口范围 | 重试方式 |
+建议每次业务操作首次调用后**最多自动重试 2 次**，分别等待 1 秒和 2 秒；如果有 `Retry-After`，至少等待该头指定的秒数。拿到明确结果、达到重试上限，或本次业务的总等待时间已用完，就停止自动重试；等待加下一次请求会超出总时限时，不发起下一次请求。解绑沿用本节及 [3.2 节](#32-删除好友关系)的处理约定。
+
+| 接口 | 处理方式 |
 | --- | --- |
-| 设备增加、修改、删除；好友建立、删除 | 保留原 request_id、版本和完整正文，取回原处理结果，不重复执行 |
-| 申请发送留言 | 可重新申请并使用新 request_id；每次成功申请创建新批次、签发新地址，不恢复旧结果 |
+| 建立、删除好友 | 需要核实时，沿用原接口、`request_id`、版本和完整正文，不换编号重做 |
 | 查询好友列表 | 可重新查询，返回当前结果 |
+| 申请发送留言 | 可重新申请，每次申请独立处理，不恢复旧批次或旧上传地址 |
 
-**设备及好友变更**
+好友建立和删除按稳定调用方身份及 `request_id` 去重。默认保留 30 天，这是**服务端去重期限**，不是后台重试时长；重试不延长期限，超过期限不得重放旧请求。
 
-1. 首次请求时，保存接口地址、request_id 和完整 JSON 正文。
-2. 请求超时或响应丢失时，用同一调用方身份向原接口重新提交原正文，版本和参数都不改。
-3. 在去重期限内，服务端若已处理，返回原处理结果，不重复执行；若尚未处理，则处理这一次请求。重试仍验证后台凭据，使用同一稳定调用方身份。
-
-同一调用方的设备及好友变更不能将同一个 request_id 用于不同接口或不同参数，否则返回 `REQUEST_CONFLICT`。同一编号也不能通过更换 MAC、账号或版本变成新操作。返回原结果不代表资源当前仍处于当时状态。
-
-| 重试响应 code | 怎么处理 |
-| --- | --- |
-| `OK` | 按原操作成功处理；这是当时的结果，不是资源当前状态 |
-| `REQUEST_IN_PROGRESS` | 原请求仍在处理，稍后重试；限制重试次数，不无限循环 |
-| `COMMIT_UNCERTAIN` | 暂时无法确认结果，保留原请求，稍后原样重试，不新建操作 |
-| `REQUEST_CONFLICT` | 同一编号的内容不一致，核对原正文，不换编号盲目重试 |
-
-其他错误按对应错误表处理。设备或好友关系真正发起新变更时，才使用新的 request_id。
-
-| 响应头 | 来源 | 含义与使用方式 |
+| 响应头 | 何时返回 | 如何使用 |
 | --- | --- | --- |
-| `Idempotent-Replayed: true` | 留言业务服务 | 仅设备及好友变更：返回原处理结果，没有重复执行 |
-| `Idempotency-Expires-At` | 留言业务服务 | 仅已保存去重结果的设备及好友变更返回：原请求可安全重试的截止时间，RFC 3339 带时区；重试不延长期限 |
+| `Retry-After` | 本服务返回 `429 / RATE_LIMITED` 时 | 十进制整数，单位为秒。例如 `2` 表示至少等 2 秒 |
+| `Idempotent-Replayed` | 好友建立或删除命中去重记录、返回原结果时 | 值为 `true`；未重放时不返回这个头 |
+| `Idempotency-Expires-At` | 好友建立或删除已经保存去重结果，或重放已有结果时 | 原记录去重截止时间，RFC 3339 格式；没有去重记录时不返回这个头 |
 
-去重记录默认保留 30 天，可配置，到期分批清理；期限从原操作完成时计算。超过期限即不保证去重，无论记录是否已被物理清理，后台都不能自动重放旧变更，应先人工核实并协调处理。后台最大重试时间须小于该保留期，不能无限重试；耗尽联调确定的次数后停止自动重试，也不继续提交该资源的后续变更。
+## 3. 好友接口
 
-**申请发送留言**
+### 3.1 建立好友关系
 
-未收到响应或返回 COMMIT_UNCERTAIN 时，可以重新申请，不保证恢复原批次；即使复用旧 request_id，服务端也不会按该编号去重。后台只向设备转交选定的一组上传信息，丢弃其他迟到结果。旧批次无人上传则超时失败；两个批次都上传成功会生成两次留言。
+`POST /v1/friendships/add`。下表为除公共字段外的请求参数，均由设备后台服务提供。
 
-**上述规则只适用于申请。设备 PUT 上传音频超时后不能自动重传，也不能因此自动重新申请并重发录音。**
-
-## 3. 设备接口
-
-### 3.1 增加设备
-
-`POST /v1/devices/add`。增加一台设备及其所属账号；不覆盖已有设备，也不注册账号。
-
-**请求参数（JSON 正文）**
-
-| 参数 | 类型 | 必填 | 来源 | 说明 |
+| 字段 | 类型 | 必填 | 来源 | 说明 |
 | --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务版本，默认 `"1.0.0"`；重试保持不变 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成本次新增编号；恢复同一操作沿用原值 |
-| `mac` | string | 是 | 设备后台服务 | 从设备资料取得；六组冒号分隔十六进制字节，去首尾空白并转大写，如 `02:00:00:00:00:01` |
-| `account_id` | string | 是 | 设备后台服务 | 从账号资料取得设备所属账号，1～80 UTF-8 字节，无控制字符、不自动裁剪；不是昵称 |
+| `account_id` | string | 是 | 设备后台服务 | 本方向的账号 |
+| `peer_account_id` | string | 是 | 设备后台服务 | 已确认的对方账号 |
+| `peer_nickname_at_friendship_creation` | string | 是 | 设备后台服务 | 建立好友时看到的对方昵称，不用于身份或权限判断 |
+
+近场两边分别调用一次。第一侧建立双向关系，并保存自己看到的对方昵称；第二侧即使已经是好友，仍补齐本方向尚未保存的昵称。已有快照不覆盖，补齐不更新时间或关系代次；后续改名不自动同步。解除后重新建立，才保存新一轮快照。
+
+接口结果仅通过本次 HTTPS 响应返回设备后台服务。
+
+**请求示例**
 
 ```json
-{
-  "version": "1.0.0",
-  "request_id": "device-add-001",
-  "mac": "02:00:00:00:00:01",
-  "account_id": "account-a"
-}
+{"request_id":"friend-add-a","account_id":"account-a","peer_account_id":"account-b","peer_nickname_at_friendship_creation":"小蓝"}
 ```
 
-**成功响应：HTTP 200**
+**响应字段**
 
-```json
-{
-  "version": "1.0.0",
-  "request_id": "device-add-001",
-  "code": "OK",
-  "message": "设备已增加。",
-  "data": {
-    "mac": "02:00:00:00:00:01",
-    "account_id": "account-a",
-    "deleted": false
-  },
-  "error": null
-}
-```
+以下字段位于成功响应的 `data` 中。外层字段见[公共响应格式](#22-公共响应格式)。
 
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
+| `data` 字段 | 类型 | 返回条件 | 来源 | 说明 |
 | --- | --- | --- | --- | --- |
-| `mac` | string | 必返 | 留言业务服务 | 回显规范化后的请求 MAC |
-| `account_id` | string | 必返 | 留言业务服务 | 返回本次保存的所属账号，取自设备后台服务提交值，不新建账号 |
-| `deleted` | boolean | 必返 | 留言业务服务 | 返回设备状态，新增成功为 false |
+| `account_id` | string | 必返 | 留言业务服务 | 回显本次提交的发起方账号 |
+| `peer_account_id` | string | 必返 | 留言业务服务 | 回显本次提交的对方账号 |
+| `status` | string | 必返 | 留言业务服务 | `ADDED` 表示建立关系；`ALREADY_FRIENDS` 表示关系已建立，仍可能补齐本方向昵称 |
 
-**专有错误**
+**错误与异常**
 
-| HTTP / code | 含义与处理 |
+| HTTP | `code` | 含义与处理 |
+| --- | --- | --- |
+| 400 | `BAD_REQUEST` | 账号、昵称缺失或格式不合法，不建立关系；修正请求 |
+| 400 | `SELF` | 两个账号相同，不建立关系；核对账号 |
+
+双方已是好友不是错误：返回 `200 / OK`，`status=ALREADY_FRIENDS`，仍可补齐本方向缺失的昵称。超时及重复请求见[公共重试规则](#24-请求超时后如何重试)。
+
+| 场景 | 建议 `message` |
 | --- | --- |
-| 409 `DEVICE_ALREADY_EXISTS` | 已有有效设备；不覆盖，不自动转为修改 |
+| `ADDED` | 你已添加{对方昵称}为好友。 |
+| `ALREADY_FRIENDS` | {对方昵称}已经是你的好友了。 |
+| `SELF` | 不能加自己为好友。 |
 
-删除完成后重新增加使用新的 request_id。超时用原路径、原编号、原正文恢复，不能重新生成新增请求。
-
-### 3.2 修改设备
-
-`POST /v1/devices/update`。修改已有设备所属账号，MAC 不可修改，设备不存在时不自动新增。
-
-**请求参数（JSON 正文）**
-
-| 参数 | 类型 | 必填 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务版本，默认 `"1.0.0"`；重试保持不变 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成本次修改编号；恢复原修改沿用原值 |
-| `mac` | string | 是 | 设备后台服务 | 从设备资料取得已有 MAC；不是新 MAC，六组冒号分隔十六进制字节，去首尾空白、转大写 |
-| `account_id` | string | 是 | 设备后台服务 | 从账号资料取得修改后的所属账号，1～80 UTF-8 字节，无控制字符、不裁剪；不是原账号或昵称 |
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "device-update-001",
-  "mac": "02:00:00:00:00:01",
-  "account_id": "account-b"
-}
-```
+对方昵称取自本次请求的 `peer_nickname_at_friendship_creation`。每次接口只添加一个好友；后台需要合并播报多个结果时，可以说「你已添加小蓝、土豆为好友。」同名时可说「你已添加两位昵称为小蓝的好友。」近场双方请求是同一次交互，后台在同一台设备上只播报一次，不因补齐昵称或重试回执重复播报。
 
 **成功响应：HTTP 200**
 
 ```json
 {
   "version": "1.0.0",
-  "request_id": "device-update-001",
+  "request_id": "friend-add-a",
   "code": "OK",
-  "message": "设备信息已修改。",
-  "data": {
-    "mac": "02:00:00:00:00:01",
-    "account_id": "account-b",
-    "deleted": false
-  },
-  "error": null
-}
-```
-
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `mac` | string | 必返 | 留言业务服务 | 回显本次修改的规范化 MAC |
-| `account_id` | string | 必返 | 留言业务服务 | 返回修改后保存的账号，取自设备后台服务提交值 |
-| `deleted` | boolean | 必返 | 留言业务服务 | 成功为 false |
-
-**专有错误**
-
-| HTTP / code | 含义与处理 |
-| --- | --- |
-| 404 `DEVICE_NOT_FOUND` | 无有效设备；不新增，核对权威状态 |
-
-换账号会使原连接、旧音频凭据和未完成上传失效，不迁移原账号的好友或留言。提交相同账号返回成功，不影响现有合法授权。超时按 2.4 节处理。
-
-以该设备为固定目标的旧留言随归属代次变化失效，即使以后回到原账号也不恢复；账号级留言仍属于原账号，不自动转为指定其他设备。
-
-### 3.3 删除设备
-
-`POST /v1/devices/delete`。删除设备记录并撤销原访问资格，不删除账号、好友关系或已完成留言。
-
-**请求参数（JSON 正文）**
-
-| 参数 | 类型 | 必填 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务版本，默认 `"1.0.0"`；重试保持不变 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成本次删除编号；恢复原操作不变 |
-| `mac` | string | 是 | 设备后台服务 | 从设备资料取得要删除的 MAC；六组冒号分隔十六进制字节，去首尾空白、转大写 |
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "device-delete-001",
-  "mac": "02:00:00:00:00:01"
-}
-```
-
-不传 account_id，传入视为未知字段。
-
-**成功响应：HTTP 200**
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "device-delete-001",
-  "code": "OK",
-  "message": "设备已删除。",
-  "data": {
-    "mac": "02:00:00:00:00:01",
-    "account_id": null,
-    "deleted": true
-  },
-  "error": null
-}
-```
-
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `mac` | string | 必返 | 留言业务服务 | 回显本次删除的规范化 MAC |
-| `account_id` | null | 必返 | 留言业务服务 | 固定 null，不返回已删除的旧账号归属 |
-| `deleted` | boolean | 必返 | 留言业务服务 | 成功为 true；不表示删除账号 |
-
-后台凭据验证通过后，即使设备已不存在也返回成功，不报 DEVICE_NOT_FOUND。去重保证期限内重放已完成的旧删除只返回原处理结果，不删除后来重新增加的设备。
-
-删除使该设备作为固定目标的旧留言失效；重新增加也不恢复旧指定留言，不转投同账号其他设备。
-
-### 3.4 设备变更与重试说明
-
-本节只适用于增加、修改、删除设备。后台不维护变更版本号，request_id 只用于识别同一次操作，不代表先后顺序。
-
-| 场景 | 对接要求与结果 |
-| --- | --- |
-| 同一 MAC 连续变更 | 前一操作明确完成后再提交下一操作；不同 MAC 可独立处理 |
-| 前一操作超时 | 按 2.4 节恢复原请求，未确定前不提交该 MAC 的后续变更 |
-| 不同请求乱序到达 | 服务端按 MAC 串行处理，但无法判断后台原始顺序，不保证识别迟到旧请求 |
-| 换账号、删除后重新增加 | 原连接、旧音频凭据及未完成上传失效；账号好友和已完成留言不迁移 |
-| 同账号重复修改 | 返回成功，不使该设备现有合法授权失效 |
-| 后台身份 | 验证后台凭据，不做账号或设备管理范围检查，不按首次管理来源永久绑定设备 |
-
-后台无需维护设备变更版本号。换账号不修改历史留言昵称、不通知好友，已下载音频无法撤回。恢复旧请求仅返回原结果，不撤销后续已完成的变更。
-
-## 4. 好友接口
-
-同一对账号的添加、删除须按业务顺序提交，不区分 A→B 或 B→A。前一次请求结果不确定时，先按 2.4 节确认结果，不提交该账号对的下一次变更；不同账号对可独立处理。
-
-### 4.1 建立好友关系
-
-`POST /v1/friendships/add`。后台直接提交两个账号，本服务建立双方好友关系，不通过 MAC 添加，不处理目标发现、同名确认或昵称主数据。
-
-**请求参数（JSON 正文）**
-
-| 参数 | 类型 | 必填 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务版本，默认 `"1.0.0"`；重试保持不变 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成本次添加编号；恢复同一次添加保留原值 |
-| `account_id` | string | 是 | 设备后台服务 | 从账号资料取得本机所属账号；1～80 UTF-8 字节，无控制字符、不裁剪 |
-| `peer_account_id` | string | 是 | 设备后台服务 | 从已确认的好友信息取得对方账号，同上格式；不是对方 MAC 或昵称 |
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "friend-add-001",
-  "account_id": "account-a",
-  "peer_account_id": "account-b"
-}
-```
-
-**成功响应：HTTP 200**
-
-```json
-{
-  "version": "1.0.0",
-  "request_id": "friend-add-001",
-  "code": "OK",
-  "message": "已建立好友关系。",
+  "message": "你已添加小蓝为好友。",
   "data": {
     "account_id": "account-a",
     "peer_account_id": "account-b",
     "status": "ADDED"
-  },
-  "error": null
+  }
 }
 ```
 
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
+### 3.2 删除好友关系
+
+`POST /v1/friendships/remove`。下表为除公共字段外的请求参数，均由设备后台服务提供。
+
+| 字段 | 类型 | 必填 | 来源 | 说明 |
 | --- | --- | --- | --- | --- |
-| `account_id` / `peer_account_id` | string | 均必返 | 留言业务服务 | 回显本次操作的两个账号，不重新分配账号 |
-| `status` | string | 必返 | 留言业务服务 | 判定结果：ADDED 实际新增；ALREADY_FRIENDS 已是有效好友 |
+| `account_id` | string | 是 | 设备后台服务 | 发起删除的账号；有解绑时也是设备解绑前的所属账号 |
+| `peer_account_id` | string | 条件必填 | 设备后台服务 | 需要删除的对方账号；不传 `unbind_mac` 时必填 |
+| `unbind_mac` | string | 条件必填 | 设备后台服务 | 要清理旧会话、音频授权和旧留言的设备；不传 `peer_account_id` 时必填 |
 
-**专有错误**
+- 只传 `peer_account_id`：单向从本账号列表删除对方好友，不断开设备；关系不存在返回 `409 / NOT_FRIENDS`。
+- 只传 `unbind_mac`：不改好友关系，只清理该设备的旧会话、音频授权和旧留言。
+- 两个都传：执行指定好友删除和设备清理。好友已不存在也继续清理；没有旧会话或旧授权是正常情况，处理完成返回 `200 / OK`。
+- 两个都不传返回 `400 / BAD_REQUEST`；不得把本账号作为对方账号（`400 / SELF`）。
 
-| HTTP / code | 含义与处理 |
-| --- | --- |
-| 400 `SELF` | 两个账号相同，不建立关系；核对两个账号 |
+**请求示例：只清理解绑设备**
 
-已有好友不是错误，返回 HTTP 200、`code=OK`、`data.status=ALREADY_FRIENDS`，message 为“双方已是好友。”，不重复通知。
+```json
+{"request_id":"unbind-001","account_id":"account-a","unbind_mac":"02:00:00:00:00:01"}
+```
 
-实际新增（`status=ADDED`）后，向双方在线且已订阅的设备尽力发送通知；不等待设备确认，离线不补发。成功响应不代表设备已收到或播报。删后重新添加不恢复旧留言权限；重试按 2.4 节处理，不会重新建立后来已删除的关系。
+**响应字段**
 
-### 4.2 删除好友关系
+以下字段位于成功响应的 `data` 中。未申请的操作，其对应字段不返回。
 
-`POST /v1/friendships/remove`。从本机账号的好友列表移除对方，两个账号的方向不能对调。
-
-**请求参数（JSON 正文）**
-
-| 参数 | 类型 | 必填 | 来源 | 说明 |
+| `data` 字段 | 类型 | 返回条件 | 来源 | 说明 |
 | --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务版本，默认 `"1.0.0"`；重试保持不变 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成本次删除好友编号；恢复原操作沿用原值 |
-| `account_id` | string | 是 | 设备后台服务 | 从账号资料取得执行删除的账号；1～80 UTF-8 字节，无控制字符、不裁剪 |
-| `peer_account_id` | string | 是 | 设备后台服务 | 从已确认的好友信息取得被移除账号，同上格式；不是删除对方账号本身 |
+| `account_id` | string | 必返 | 留言业务服务 | 回显账号 |
+| `peer_account_id` | string | 请求包含时 | 留言业务服务 | 回显被移除的对方账号 |
+| `removed` | boolean | 请求包含 `peer_account_id` 时 | 留言业务服务 | 成功时固定为 `true`，表示对方已不在发起方好友列表；不表示本次一定删除了原有关系 |
+| `unbind_mac` | string | 请求包含时 | 留言业务服务 | 回显规范化后的 MAC |
+| `unbound` | boolean | 请求包含 `unbind_mac` 时 | 留言业务服务 | `true` 表示旧会话、授权及留言已完成服务端清理，不表示设备后台已完成解绑 |
+
+设备清理按解绑前的 `account_id` 和 `unbind_mac` 执行，不影响同账号的其他设备。发给该设备且尚未过期的旧留言在服务端失效，即使还没听、已经收到提醒或设备重新绑回原账号，也不补发、不转投、不恢复收听。使用同一 `request_id` 重放不得再次清理。若后台未收到响应而回滚自身的设备绑定，本服务不恢复已删除的好友、已撤销的授权或已失效的留言；下一次独立解绑使用新的 `request_id`。
+
+**成功响应：HTTP 200（只清理解绑设备）**
 
 ```json
 {
   "version": "1.0.0",
-  "request_id": "friend-remove-001",
-  "account_id": "account-a",
-  "peer_account_id": "account-b"
+  "request_id": "unbind-001",
+  "code": "OK",
+  "message": "已清理这台设备的旧连接和授权。",
+  "data": {
+    "account_id": "account-a",
+    "unbind_mac": "02:00:00:00:00:01",
+    "unbound": true
+  }
 }
 ```
 
-**成功响应：HTTP 200**
+**成功响应：HTTP 200（只删好友）**
 
 ```json
 {
   "version": "1.0.0",
   "request_id": "friend-remove-001",
   "code": "OK",
-  "message": "已删除该好友。",
+  "message": "你已将小蓝从好友列表中移除。",
   "data": {
     "account_id": "account-a",
     "peer_account_id": "account-b",
     "removed": true
-  },
-  "error": null
+  }
 }
 ```
 
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `account_id` / `peer_account_id` | string | 均必返 | 留言业务服务 | 回显本次执行删除和被移除的账号 |
-| `removed` | boolean | 必返 | 留言业务服务 | 确认删除已提交，成功为 true，不表示对方收到通知 |
+同时删除好友和清理设备成功时，`data` 同时返回两组字段，`removed` 和 `unbound` 均为 `true`。即使请求前对方已不在好友列表，`removed` 也为 `true`。
 
-**专有错误**
+**错误与异常**
 
-| HTTP / code | 含义与处理 |
+| HTTP | `code` | 含义与处理 |
+| --- | --- | --- |
+| 400 | `BAD_REQUEST` | 账号或 MAC 不合法，或 `peer_account_id`、`unbind_mac` 都没传；不执行操作 |
+| 400 | `SELF` | `peer_account_id` 等于 `account_id`；不删好友，也不清理设备 |
+| 409 | `NOT_FRIENDS` | 仅普通删好友：发起方列表中已无对方；不改动其他关系 |
+| 503 | `COMMIT_UNCERTAIN` | 无法确认本次删除及清理结果；不能据此认为本服务未执行。需要核实时沿用原 `request_id` |
+
+带 `unbind_mac` 时，没有对应好友关系、旧会话或旧授权不是错误；仍处理剩余操作，完成后返回 `200 / OK`。后台超时并回滚自身绑定时，本服务不会回滚已完成的删除或清理。
+
+| 场景 | 建议 `message` |
 | --- | --- |
-| 400 `SELF` | 两个账号相同，不操作 |
-| 409 `NOT_FRIENDS` | 本机账号列表中已无对方；不改动其他关系 |
+| 只删好友成功 | 你已将{对方昵称}从好友列表中移除。 |
+| `NOT_FRIENDS` | {对方昵称}已经不在你的好友列表里了。 |
+| 只清理设备成功 | 已清理这台设备的旧连接和授权。 |
+| 同时删好友并清理设备成功 | 已移除{对方昵称}，并清理这台设备的旧连接和授权。 |
 
-A 删除 B，仅从 A 列表移除 B，B 列表暂时保留 A；双方联系和旧留言访问权限失效，不向 B 通知删除。超时原样重试；去重期限内的旧删除只返回原处理结果，不删除后来重新建立的新关系。
+删好友成功时如有原昵称快照，可用该昵称；没有快照时用「对方」，不读账号 ID。后台也可使用本次交互中已确认的昵称组织播报，例如「小蓝已经不在你的好友列表里了。」
 
-### 4.3 查询好友列表
+带 `unbind_mac` 的成功提示供后台使用，不直接播报成「设备解绑成功」；最终解绑提示由设备后台根据自身结果决定。
 
-`GET /v1/friendships`。直接按 account_id 查询该账号的好友，不传设备 MAC，不依赖该账号是否有有效设备，不返回昵称或手机号。
+### 3.3 查询好友列表
 
-**请求参数（URL 查询参数，无 JSON 正文）**
+`GET /v1/friendships`。按 `account_id` 一次返回完整好友列表，不分页。查询参数由设备后台服务提供。
 
-| 参数 | 位置 / 类型 | 必填 | 来源 | 说明 |
+| 字段 | 类型 | 必填 | 来源 | 说明 |
 | --- | --- | --- | --- | --- |
-| `version` | 查询串 / string | 否 | 设备后台服务 | 选择业务版本，默认 `1.0.0`；翻页保持一致，不放 JSON 请求体 |
-| `account_id` | 查询串 / string | 是 | 设备后台服务 | 从账号资料取得要查询的本机账号，1～80 UTF-8 字节，无控制字符、不裁剪；不是对方账号、MAC 或昵称 |
-| `limit` | 查询串 / integer | 否 | 设备后台服务 | 自行选择单页条数，默认 50，范围 1～100；翻页保持一致 |
-| `cursor` | 查询串 / string | 否 | 留言业务服务 | 从上次响应的 next_cursor 取得；首次省略，后续原样 URL 编码传回，不自行构造，不跨调用方、账号或查询条件复用 |
+| `account_id` | string | 是 | 设备后台服务 | 要查询的账号 |
 
-参数写在 URL 的 `?` 后，用 `&` 连接，不发送 JSON 正文。例如：
+**请求示例**
 
 ```http
-GET /v1/friendships?version=1.0.0&account_id=account-a&limit=50 HTTP/1.1
-Authorization: Bearer <backend_service_token>
+GET /v1/friendships?account_id=account-a&version=1.0.0
+Authorization: Bearer <后台凭据>
+X-Request-ID: friend-list-001
 ```
 
-后台凭据验证通过后，按传入的 account_id 查询，不另做账号查询范围授权。
+`X-Request-ID` 为可选请求头，`version` 为可选查询参数；GET 不发送 JSON 正文。
+
+**响应字段**
+
+以下字段位于成功响应的 `data` 中。
+
+| `data` 字段 | 类型 | 返回条件 | 来源 | 说明 |
+| --- | --- | --- | --- | --- |
+| `account_id` | string | 必返 | 留言业务服务 | 回显被查询的账号 |
+| `friends` | array<object> | 必返 | 留言业务服务 | 完整好友列表，无好友时为 `[]` |
+| `friends[].account_id` | string | 每项必返 | 留言业务服务 | 对方账号 |
+| `friends[].nickname_at_friendship_creation` | string 或 null | 每项必返 | 留言业务服务 | 本方向建立好友时的对方昵称，尚无快照时为 `null` |
+
+好友项不返回设备 MAC。
 
 **成功响应：HTTP 200**
 
 ```json
 {
   "version": "1.0.0",
-  "request_id": "friends-query-001",
+  "request_id": "friend-list-001",
   "code": "OK",
-  "message": "已获取好友标识。",
+  "message": "已查到好友列表。",
   "data": {
     "account_id": "account-a",
     "friends": [
-      { "account_id": "account-b", "mac": "02:00:00:00:00:02" }
-    ],
-    "next_cursor": ""
-  },
-  "error": null
+      {"account_id": "account-b", "nickname_at_friendship_creation": "小蓝"},
+      {"account_id": "account-c", "nickname_at_friendship_creation": null}
+    ]
+  }
 }
 ```
 
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
+**错误与异常**
+
+| HTTP | `code` | 含义与处理 |
+| --- | --- | --- |
+| 400 | `BAD_REQUEST` | `account_id` 缺失或非法、版本不支持，或带了不支持的查询参数；修正后重查 |
+| 503 | `SERVICE_UNAVAILABLE` | 暂时无法读取；稍后重新查询 |
+
+无好友返回 `200 / OK`，`friends` 为 `[]`；某个好友缺昵称快照时，该项仍返回，昵称为 `null`。不使用游标相关错误码。
+
+查询成功的 `message` 不直接播报。用户主动问好友列表时，由设备后台按 `friends` 组织播报，例如「你的好友有小蓝、土豆。」为空时可说「你还没有添加好友。」昵称缺失时不朗读账号 ID。
+
+## 4. 留言接口
+
+### 4.1 申请发送留言
+
+`POST /v1/message-batches`。下表为除公共字段外的请求参数，均由设备后台服务提供。
+
+| 字段 | 类型 | 必填 | 来源 | 说明 |
 | --- | --- | --- | --- | --- |
-| `account_id` | string | 必返 | 留言业务服务 | 回显本次查询账号，与请求 account_id 一致，不从设备 MAC 推导 |
-| `friends` | array<object> | 必返 | 留言业务服务 | 从好友关系查询本页结果，空为 []，每账号一项，按 account_id 升序 |
-| `friends[].account_id` | string | 每项必返 | 留言业务服务 | 从已有好友关系取得，用于后续按账号操作，不是昵称 |
-| `friends[].mac` | string 或 null | 每项必返 | 留言业务服务 | 从已有设备资料取得对方有效设备中 MAC 升序第一项；无设备为 null，不证明唯一设备或在线状态 |
-| `next_cursor` | string | 必返 | 留言业务服务 | 生成分页游标；空字符串表示结束，非空供下次查询，不按本页数量判断 |
+| `sender_account_id` | string | 是 | 设备后台服务 | 实际录音设备所属账号，由后台确认 |
+| `sender_mac` | string | 是 | 设备后台服务 | 实际录音设备 MAC |
+| `sender_nickname` | string | 是 | 设备后台服务 | 本次留言的发送方昵称快照，与好友昵称快照无关 |
+| `targets` | array | 是 | 设备后台服务 | 1～50 个指定设备目标，按去重前数量检查 |
+| `targets[].account_id` | string | 是 | 设备后台服务 | 接收设备所属账号，由后台确认 |
+| `targets[].receiver_mac` | string | 是 | 设备后台服务 | 接收设备 MAC；缺失、`null` 或非法值使整个申请返回 `400 / BAD_REQUEST` |
 
-**专有错误**
-
-| HTTP / code | 含义与处理 |
-| --- | --- |
-| 400 `INVALID_CURSOR` | 非法或跨调用方、账号、查询条件的游标；从第一页重新查询 |
-
-分页不保证跨页一致快照。列表只表示本机账号仍保留的好友，不保证对方仍允许联系；发送时本服务继续复核权限。
-
-**如何翻页**
-
-首次不传 cursor；next_cursor 非空时原样作为下一次 cursor，并保持 version、account_id、limit 不变。仅 next_cursor 为空字符串表示结束，不按本页数量判断。账号无设备也可查询；无好友时 friends 为 `[]`，属于成功。
-
-以下为后续页的请求示例，NEXT_CURSOR 使用上一次返回的非空 next_cursor：
-
-```bash
-curl --silent --show-error --include --get \
-  "${BACKEND_API_BASE}/v1/friendships" \
-  --header "Authorization: Bearer ${BACKEND_SERVICE_TOKEN}" \
-  --data-urlencode "version=1.0.0" \
-  --data-urlencode "account_id=account-a" \
-  --data-urlencode "limit=50" \
-  --data-urlencode "cursor=${NEXT_CURSOR}"
-```
-
-首页请求不添加 cursor 参数。使用 SDK 时同样由查询参数编码功能处理游标，不手工拼接。
-
-## 5. 留言接口
-
-### 5.1 申请发送留言
-
-`POST /v1/message-batches`。检查目标、创建一次发送并返回上传授权；申请成功不代表音频已经发送。一次上传一份音频，可发送给账号或账号下的指定设备，batch_id 就是这次发送的编号。
-
-**请求参数（JSON 正文）**
-
-| 参数 | 类型 | 必填 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `version` | string | 否 | 设备后台服务 | 选择业务版本，默认 `"1.0.0"`；重试保持不变 |
-| `request_id` | string | 是 | 设备后台服务 | 自行生成本次请求的跟踪编号；重新申请使用新编号，不作为发送申请去重键 |
-| `sender_account_id` | string | 是 | 设备后台服务 | 从已确认的设备归属资料取得发送账号，1～80 UTF-8 字节，无控制字符、不裁剪；必须与 sender_mac 当前所属账号一致，不是昵称 |
-| `sender_mac` | string | 是 | 设备后台服务 | 从设备资料取得实际录音设备 MAC，六组冒号分隔十六进制字节，去首尾空白、转大写；留言业务服务校验其当前归属与 sender_account_id 一致 |
-| `sender_nickname` | string | 是 | 设备后台服务 | 从维护的昵称资料取得发送时快照，1～24 个 Unicode 码点，不全为空白、无控制字符，不用于身份或权限 |
-| `targets` | array<object> | 是 | 设备后台服务 | 组装已确认的目标列表，1～50 项，按去重前数量检查；单发也传数组 |
-| `targets[].account_id` | string | 每项是 | 设备后台服务 | 从已确认的好友信息取得接收账号，1～80 UTF-8 字节，无控制字符、不裁剪；指定设备时也必须传 |
-| `targets[].receiver_mac` | string | 否 | 设备后台服务 | 指定该账号下唯一可接收、收听的设备；格式及规范化规则同 sender_mac。省略表示账号级留言；不能传 null 或空字符串 |
+**请求示例**
 
 ```json
 {
-  "version": "1.0.0",
   "request_id": "send-001",
   "sender_account_id": "account-a",
   "sender_mac": "02:00:00:00:00:01",
   "sender_nickname": "小星",
-  "targets": [{"account_id": "account-b"}, {"account_id": "account-c"}]
+  "targets": [
+    {"account_id": "account-b", "receiver_mac": "02:00:00:00:00:02"},
+    {"account_id": "account-b", "receiver_mac": "03:00:00:00:00:02"},
+    {"account_id": "account-c", "receiver_mac": "05:00:00:00:00:02"}
+  ]
 }
 ```
 
-上例为账号级留言。若只发给 account-b 下的一台设备，targets 改为：
+后台确认发送和接收设备归属；本服务使用请求提交的资料，不反查后台、不扩展设备清单。按规范化后的 `(account_id, receiver_mac)` 去重，保留首次出现顺序。好友权限仍按账号检查；同账号的不同目标设备分别投递、独立记录已听状态，共用一份音频。
 
-```json
-[
-  {"account_id": "account-b", "receiver_mac": "02:00:00:00:00:02"}
-]
-```
+**响应字段**
 
-不提交目标昵称、音频、时长或包参数。验证后台凭据后，校验发送设备有效且当前属于 sender_account_id；不一致时拒绝整个申请，不创建批次、不签发上传凭证，不返回设备实际所属账号。服务端不检查后台对该账号或设备的管理权限，也不自动替换账号。
+`200 / OK` 返回批次信息、逐目标结果和上传信息；`422 / NO_VALID_TARGETS` 的 `data` 只返回 `results`。
 
-**目标处理规则**
+| `data` 字段 | 类型 | 返回条件 | 来源 | 说明 |
+| --- | --- | --- | --- | --- |
+| `batch_id` | string | 成功必返 | 留言业务服务 | 发送批次编号 |
+| `sender_account_id` | string | 成功必返 | 留言业务服务 | 回显发送账号 |
+| `sender_mac` | string | 成功必返 | 留言业务服务 | 回显规范化的发送设备 MAC |
+| `state` | string | 成功必返 | 留言业务服务 | 固定为 `pending`，表示等待上传，不是发送成功 |
+| `created_at` | string | 成功必返 | 留言业务服务 | 批次创建时间，RFC 3339 格式 |
+| `results` | array<object> | 成功或全部目标无效时 | 留言业务服务 | 按去重后顺序返回各目标的处理结果 |
+| `results[].account_id` | string | 每项必返 | 留言业务服务 | 回显目标账号 |
+| `results[].receiver_mac` | string | 每项必返 | 留言业务服务 | 回显规范化的目标设备 MAC，与 `account_id` 一起对应请求目标 |
+| `results[].status` | string | 每项必返 | 留言业务服务 | `pending`：本目标通过检查、等待上传；`failed`：本目标未通过、不投递 |
+| `results[].code` | string | 每项必返 | 留言业务服务 | 单个目标的业务结果码。`OK` 表示该目标通过检查；如外层 `code` 为 `OK`，某一目标仍可能为 `NOT_FRIENDS`。完整取值见下方逐目标结果表 |
+| `results[].message` | string | 每项必返 | 留言业务服务 | 本目标的展示提示，不用于业务判断 |
+| `upload` | object | 成功必返 | 留言业务服务 | 本次申请签发的上传信息，见下表 |
 
-- 省略 receiver_mac：账号下符合权限的设备均可收到提醒和收听，共享本条留言的已听状态。
-- 提交 receiver_mac：仅该设备可收到提醒和收听；后台负责确认目标设备，本服务校验其有效且属于目标账号，不要求在线。好友关系仍按账号检查。
-- 按规范化后的 `(account_id, receiver_mac)` 去重，省略 MAC 作为账号范围，保留首次出现顺序。同账号可指定多台不同设备，每台生成独立 message_id、已听状态和保留期，共享一份音频。
-- 同一申请不能对同账号混用账号范围和指定设备范围；此类请求及非法 receiver_mac 返回 HTTP 400、BAD_REQUEST，整次拒绝，不创建批次或凭证。1～50 项限制按去重前数量检查。
-- 申请时保存有效指定设备的内部归属代次；上传受理及投递前复核。设备删除、换绑或删除重加后，旧指定目标失效，不转投其他设备，也不跟随设备到新账号。部分目标失效不影响其他有效目标。
+`data.upload` 中以下字段均由留言业务服务提供，`upload` 返回时全部必返。
 
-发送账号通过校验后保存后台提交值；发送设备归属及代次同样在上传受理和提交前复核。每账号默认 50 条有效留言由两种范围共用，同账号不同指定设备的独立留言分别计数。
+| `upload` 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `method` | string | 固定 `PUT` |
+| `url` | string | 完整上传地址，原样转交，不自行拼接 |
+| `token` | string | 本次上传凭据，原样转交给发起设备，用于上传请求的 `Authorization: Bearer <token>`；不记入日志 |
+| `content_type` | string | 固定 `application/octet-stream` |
+| `expires_at` | string | 最晚开始上传时间，RFC 3339 |
+| `valid_for_seconds` | integer | 从签发起计算的开始窗口，默认 180 秒 |
+| `processing_timeout_seconds` | integer | 上传受理后另计的处理时限，默认 60 秒 |
+| `max_bytes` | integer | 整个文件的大小上限，默认 2,097,152 字节 |
+| `max_recording_seconds` | integer | 录音时长上限 30 秒，由设备控制 |
 
-**至少一个有效目标：HTTP 200**
+**错误与逐目标结果**
+
+先判断 HTTP 和外层 `code`，再检查 `data.results`。`200 / OK` 只表示至少有一个目标通过检查，不代表音频已发送。
+
+| 范围 | `code` | 含义与处理 |
+| --- | --- | --- |
+| HTTP 400 | `BAD_REQUEST` | 发送信息或任一目标参数不合法，例如缺少 `receiver_mac`、MAC 格式错误、目标数超限；整次拒绝，不建批次 |
+| HTTP 422 | `NO_VALID_TARGETS` | 全部目标无效；返回 `data.results`，不建批次、不签发上传地址 |
+| 逐目标 | `OK` | 本目标通过检查，`status=pending`，等待上传 |
+| 逐目标 | `SELF` | 目标是发送方自己的账号，不投递 |
+| 逐目标 | `NOT_FRIENDS` | 发起方列表中无该好友，不投递 |
+| 逐目标 | `PEER_REMOVED` | 对方已移除发起方，不投递 |
+
+设备存在及归属确认由后台负责，不以查不到本服务内的设备资料作为申请失败条件。申请后好友关系变化、目标设备解绑、上传超时等属于后续处理，设备按[设备端接口文档](device-api.md)处理上传结果，后台不用查询。
+
+| 场景 | 建议 `message` |
+| --- | --- |
+| 所有目标通过，等待上传 | 你可以发送这条留言了。 |
+| 部分目标通过，等待上传 | 可以给{通过的好友昵称}留言。{未通过的好友昵称}这次收不到。 |
+| `NO_VALID_TARGETS` | 你的留言暂时发不出去。 |
+| 逐目标 `OK` | 可以给对方发留言。 |
+| 逐目标 `SELF` | 不能给自己发留言。 |
+| 逐目标 `NOT_FRIENDS` | 对方还不是你的好友，不能发留言。 |
+| 逐目标 `PEER_REMOVED` | 你现在不能给对方发留言。 |
+
+申请全部通过时通常不必播报。部分通过时，服务可用已保存的好友昵称快照生成提示；昵称缺失时用「有一位」或「有几位接收方」等称呼，不读账号 ID 或 MAC。后台可用本次交互已确认的昵称，结合 `results` 补齐播报，不要求发送接口新增目标昵称。
+
+按 `account_id` 合并结果，同一好友不重复念。一个好友的设备全未通过时，才说不能发给该好友；如果只有部分设备通过，可说「小蓝只有部分设备能接收这条留言。」只有上传最终响应确认投递之后，才能提示「你已给小蓝发送了一条留言。」
+
+**成功响应：HTTP 200（两个设备通过，一个被拒绝）**
 
 ```json
 {
   "version": "1.0.0",
   "request_id": "send-001",
   "code": "OK",
-  "message": "留言发送申请已受理，等待音频上传。",
+  "message": "可以给小蓝留言。土豆这次收不到。",
   "data": {
-    "batch_id": "batch_001",
-    "sender_mac": "02:00:00:00:00:01",
+    "batch_id": "batch_0123456789abcdef0123456789abcdef",
     "sender_account_id": "account-a",
+    "sender_mac": "02:00:00:00:00:01",
     "state": "pending",
-    "created_at": "2026-11-29T10:00:00+08:00",
+    "created_at": "2026-12-02T10:00:00+08:00",
     "results": [
-      {"account_id": "account-b", "receiver_mac": null, "status": "pending", "code": "OK", "message": "等待上传。"},
-      {"account_id": "account-c", "receiver_mac": null, "status": "failed", "code": "PEER_REMOVED", "message": "你已不在对方的好友列表中。"}
+      {"account_id": "account-b", "receiver_mac": "02:00:00:00:00:02", "status": "pending", "code": "OK", "message": "可以给对方发留言。"},
+      {"account_id": "account-b", "receiver_mac": "03:00:00:00:00:02", "status": "pending", "code": "OK", "message": "可以给对方发留言。"},
+      {"account_id": "account-c", "receiver_mac": "05:00:00:00:00:02", "status": "failed", "code": "PEER_REMOVED", "message": "你现在不能给对方发留言。"}
     ],
     "upload": {
       "method": "PUT",
-      "url": "https://voice.example.com/v1/audio/uploads/batch_001",
+      "url": "https://voice.example.com/v1/audio/uploads/batch_0123456789abcdef0123456789abcdef",
       "token": "example-upload-token",
-      "expires_at": "2026-11-29T10:03:00+08:00",
+      "content_type": "application/octet-stream",
+      "expires_at": "2026-12-02T10:03:00+08:00",
       "valid_for_seconds": 180,
       "processing_timeout_seconds": 60,
       "max_bytes": 2097152,
-      "max_recording_seconds": 30,
-      "content_type": "application/octet-stream"
+      "max_recording_seconds": 30
     }
-  },
-  "error": null
+  }
 }
 ```
 
-| data 字段 | 类型 | 返回条件 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `batch_id` | string | 必返 | 留言业务服务 | 生成发送编号，最长 128 字节，不解析；关联本次上传授权与设备 HTTP 最终响应 |
-| `sender_mac` | string | 必返 | 留言业务服务 | 回显规范化、绑定的实际发送设备 MAC |
-| `sender_account_id` | string | 必返 | 留言业务服务 | 回显设备后台提交且通过设备归属校验的发送账号，不新建账号 |
-| `state` | string | 必返 | 留言业务服务 | 固定 pending，表示本次新批次等待上传，不表示已发送 |
-| `created_at` | string | 必返 | 留言业务服务 | 生成创建时间，RFC 3339 带时区，可含小数秒 |
-| `results` | array<object> | 必返 | 留言业务服务 | 组装全部去重后目标的初步结果；每项字段见下表 |
-| `upload` | object | 必返 | 留言业务服务 | 为本次新批次签发单次授权；本接口不恢复原上传信息 |
-| `upload.method` | string | 必返 | 留言业务服务 | 指定上传方法，固定 PUT |
-| `upload.url` | string | 同上 | 留言业务服务 | 生成本次完整上传地址，原样使用，不自行拼接 |
-| `upload.token` | string | 同上 | 留言业务服务 | 签发不透明单次凭据，只放音频 Authorization，不记日志 |
-| `upload.expires_at` | string | 同上 | 留言业务服务 | 计算最晚开始时间，不是上传完成截止时间 |
-| `upload.valid_for_seconds` | integer | 同上 | 留言业务服务 | 返回签发时窗口，默认 180 秒，不从收到响应时重算 |
-| `upload.processing_timeout_seconds` | integer | 同上 | 留言业务服务 | 返回合法受理后另计的总处理时限，默认 60 秒 |
-| `upload.max_bytes` | integer | 同上 | 留言业务服务 | 返回整个文件上限，默认 2,097,152 字节，等于上限允许 |
-| `upload.max_recording_seconds` | integer | 同上 | 留言业务服务 | 返回设备需控制的录音上限，当前 30 秒；不解析音频时长 |
-| `upload.content_type` | string | 同上 | 留言业务服务 | 指定固定值 application/octet-stream，不表示已验证音频格式 |
-
-| results 子字段 | 类型 | 返回条件 | 来源 | 说明 |
-| --- | --- | --- | --- | --- |
-| `results[].account_id` | string | 每项必返 | 留言业务服务 | 回显本项目标账号 |
-| `results[].receiver_mac` | string 或 null | 每项必返 | 留言业务服务 | 指定设备返回规范化 MAC；账号范围返回 null。与 account_id 一起定位目标，不能只按账号匹配结果 |
-| `results[].status` | string | 每项必返 | 留言业务服务 | 判定目标状态，申请时为 pending 或 failed；最终投递还可为 sent |
-| `results[].code` | string | 每项必返 | 留言业务服务 | 生成稳定原因码，见下表，不能只看外层 OK |
-| `results[].message` | string | 每项必返 | 留言业务服务 | 生成本项中文反馈，不解析文字恢复身份 |
-
-同账号指定两台不同设备时，results 分别返回，例如：
-
-```json
-[
-  {"account_id": "account-b", "receiver_mac": "02:00:00:00:00:02", "status": "pending", "code": "OK", "message": "等待上传。"},
-  {"account_id": "account-b", "receiver_mac": "02:00:00:00:00:03", "status": "failed", "code": "TARGET_DEVICE_NOT_FOUND", "message": "指定设备不存在或已删除。"}
-]
-```
-
-**错误与逐目标结果**
-
-先判断 HTTP 和外层 code，再检查 results：200 / OK 表示至少一个目标通过初检，不表示音频已发送；422 / NO_VALID_TARGETS 表示没有可发送目标，不返回上传授权。申请成功后各项仍可能在实际投递时失去权限。
-
-| 范围 | code | 含义与处理 |
-| --- | --- | --- |
-| HTTP 400 | `BAD_REQUEST` | sender_account_id 缺失、为 null、类型或格式错误；修正请求，不创建批次 |
-| HTTP 404 | `DEVICE_NOT_FOUND` | 无有效发送设备归属；不创建批次 |
-| HTTP 409 | `SENDER_ACCOUNT_MISMATCH` | 有效发送设备当前不属于 sender_account_id；不创建批次或签发凭证，核对设备归属同步后再申请，不自动改用其他账号 |
-| HTTP 422 | `NO_VALID_TARGETS` | 所有目标无效；仅返回 data.results，无 batch_id、state、upload，不创建批次 |
-| 逐目标 | `OK` | pending 仅通过初检；sent 才是实际投递成功 |
-| 逐目标 | `SELF` | 目标是自己所属账号，不投递 |
-| 逐目标 | `NOT_FRIENDS` | 无自己可见关系或目标不存在，不泄露账号是否存在 |
-| 逐目标 | `PEER_REMOVED` | 对方已移除自己 |
-| 逐目标 | `RELATION_CHANGED` | 申请后关系版本变化，删后重加不恢复旧批次权限 |
-| 逐目标 | `TARGET_DEVICE_NOT_FOUND` | 指定设备无有效归属；核对后台同步资料，不自动改发账号 |
-| 逐目标 | `TARGET_DEVICE_ACCOUNT_MISMATCH` | 指定设备当前不属于目标账号；不返回实际归属，核对后重新申请 |
-| 逐目标 | `TARGET_DEVICE_CHANGED` | 初检通过后指定设备被删除、换绑或删除重加，原归属代次失效；本目标不投递 |
-
-逐目标先检查账号好友权限，再检查指定设备，避免向无联系权限的目标返回设备资料。初检失败项不在上传时重新启用；原有效指定设备在上传阶段失效统一使用 TARGET_DEVICE_CHANGED。
-
-全部目标无效时，响应示例为 HTTP 422：
+**失败响应：HTTP 422（全部目标无效）**
 
 ```json
 {
   "version": "1.0.0",
   "request_id": "send-rejected-001",
   "code": "NO_VALID_TARGETS",
-  "message": "没有可发送留言的目标。",
+  "message": "你的留言暂时发不出去。",
   "data": {
     "results": [
-      {"account_id": "account-c", "receiver_mac": null, "status": "failed", "code": "PEER_REMOVED", "message": "你已不在对方的好友列表中。"}
+      {"account_id": "account-c", "receiver_mac": "05:00:00:00:00:02", "status": "failed", "code": "PEER_REMOVED", "message": "你现在不能给对方发留言。"}
     ]
-  },
-  "error": {
-    "details": {}
   }
 }
 ```
 
-上传地址默认签发后 180 秒内开始使用；受理后另计 60 秒处理时限，不因前一窗口到期截断。以本次 upload 返回的时限和文件上限为准。超时未完成则失败，成功投递后才通知接收方。
-
-**提交申请后没收到返回结果怎么办**
-
-例如：后台提交了 `request_id=send-001` 的发送申请，服务端已创建申请，但返回上传地址时断网，后台没收到结果。此时不能认定申请失败。
-
-可用新的 request_id 和相同业务参数重新申请；服务端按当前归属和好友权限检查，通过后创建新批次、重新计算上传有效期，不返回原地址。即使复用 send-001 也不恢复原结果。后台只转交选定的一组上传信息，忽略其余迟到响应；原批次未上传则超时失败，两个批次都成功上传则产生两次留言。
-
-设备后台取得上传信息后，不查询上传进度或最终结果。本服务自行按超时规则处理未完成批次；设备根据上传 HTTP 最终响应提示结果，异常响应与断线处理见[设备端接口文档](device-api.md)。
-
-调用示例（变量由部署资料配置，不启用自动重试或凭据调试日志）：
-
-```bash
-curl --silent --show-error --include \
-  --request POST "${BACKEND_API_BASE}/v1/message-batches" \
-  --header "Authorization: Bearer ${BACKEND_SERVICE_TOKEN}" \
-  --header "Content-Type: application/json" \
-  --data '{"version":"1.0.0","request_id":"send-001","sender_account_id":"account-a","sender_mac":"02:00:00:00:00:01","sender_nickname":"小星","targets":[{"account_id":"account-b"}]}'
-```
+发送申请不去重。结果不明时可重新申请；即使沿用 `request_id`，也不会恢复旧批次。后台只转交一组上传授权，不查询进度或结果；无人上传的批次会超时，两个批次都上传成功则产生两次留言。此重试规则不适用于设备上传音频。

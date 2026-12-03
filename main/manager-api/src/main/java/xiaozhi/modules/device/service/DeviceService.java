@@ -1,5 +1,6 @@
 package xiaozhi.modules.device.service;
 
+import java.util.Collection;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -127,6 +128,16 @@ public interface DeviceService extends BaseService<DeviceEntity> {
      * 按智能体列出已绑定设备。一个智能体只应有一台。
      */
     List<DeviceEntity> listByAgentId(String agentId);
+
+    /**
+     * 批量按用户ID列出名下所有已绑定设备。
+     */
+    List<DeviceEntity> listByUserIds(Collection<Long> userIds);
+
+    /**
+     * 批量按MAC地址（忽略大小写）查询已绑定设备。
+     */
+    List<DeviceEntity> listByMacAddresses(Collection<String> macAddresses);
 
     /**
      * 获取这个智能体设备理的最近的最后连接时间

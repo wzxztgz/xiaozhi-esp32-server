@@ -402,6 +402,46 @@ async def lookup_address_book(instance, caller_mac: str, nickname: str) -> Optio
     )
 
 
+@api_guard("加好友请求失败")
+async def add_voice_msg_friends(
+    instance, caller_mac: str, target_macs: list, request_id: Optional[str] = None
+) -> Optional[Dict]:
+    """调用管理后台建立好友关系（单次紧凑超时，重试由管理后台侧统一控制）"""
+    payload: Dict[str, Any] = {
+        "callerMac": caller_mac,
+        "macs": target_macs,
+    }
+    if request_id:
+        payload["requestId"] = request_id
+    async with instance._build_client() as client:
+        return await instance._async_request(
+            client,
+            "POST",
+            "/device/voice-msg/friends/add",
+            json=payload,
+            timeout=httpx.Timeout(10.0, connect=3.0),
+        )
+
+
+@api_guard("申请发送留言失败")
+async def prepare_voice_message(
+    instance, sender_mac: str, nicknames: list
+) -> Optional[Dict]:
+    """调用管理后台匹配好友昵称并申请发送语音留言批次"""
+    payload = {
+        "senderMac": sender_mac,
+        "nicknames": nicknames,
+    }
+    async with instance._build_client() as client:
+        return await instance._async_request(
+            client,
+            "POST",
+            "/device/voice-msg/messages/prepare",
+            json=payload,
+            timeout=httpx.Timeout(10.0, connect=3.0),
+        )
+
+
 def init_service(config):
     ManageApiClient(config)
 

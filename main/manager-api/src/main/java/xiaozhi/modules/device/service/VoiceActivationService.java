@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -21,7 +23,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
@@ -50,10 +52,11 @@ import xiaozhi.modules.sms.service.VoiceSmsCodeService;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserService;
+import xiaozhi.modules.voicemsg.service.VoiceMsgService;
 
 @Slf4j
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class VoiceActivationService {
 
     public static final String ONBOARDING_NICKNAME = "nickname";
@@ -85,6 +88,13 @@ public class VoiceActivationService {
     private final RedisUtils redisUtils;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+
+    private VoiceMsgService voiceMsgService;
+
+    @Autowired(required = false)
+    public void setVoiceMsgService(@Lazy VoiceMsgService voiceMsgService) {
+        this.voiceMsgService = voiceMsgService;
+    }
 
     public VoiceActivationSessionVO session(String macAddress) {
         String mac = requireMac(macAddress);
@@ -511,6 +521,9 @@ public class VoiceActivationService {
             }
             if (alreadyGone) {
                 log.info("portal device already gone, continue unbind: mac={}", mac);
+            }
+            if (voiceMsgService != null) {
+                voiceMsgService.cleanupOnUnbind(device.getUserId(), mac);
             }
         } catch (RuntimeException e) {
             if (statusChanged) {

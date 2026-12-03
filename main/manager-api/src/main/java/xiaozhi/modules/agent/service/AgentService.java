@@ -1,5 +1,6 @@
 package xiaozhi.modules.agent.service;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -187,5 +188,14 @@ public interface AgentService extends BaseService<AgentEntity> {
      */
     String createAgentForUser(AgentCreateDTO dto, Long userId);
 
+    /**
+     * 按智能体 ID 列表批量查询智能体。
+     */
+    List<AgentEntity> listByIds(Collection<String> agentIds);
+
+    /**
+     * 按用户 ID 列表批量查询智能体。
+     */
+    List<AgentEntity> listByUserIds(Collection<Long> userIds);
 
 }

@@ -1,6 +1,7 @@
 package xiaozhi.modules.agent.service.impl;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -503,6 +504,26 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
             return null;
         }
         return agentDao.getDefaultAgentByMacAddress(macAddress.trim());
+    }
+
+    @Override
+    public List<AgentEntity> listByIds(Collection<String> agentIds) {
+        if (agentIds == null || agentIds.isEmpty()) {
+            return List.of();
+        }
+        List<AgentEntity> rows = baseDao.selectByIds(agentIds);
+        return rows == null ? List.of() : rows;
+    }
+
+    @Override
+    public List<AgentEntity> listByUserIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        QueryWrapper<AgentEntity> wrapper = new QueryWrapper<>();
+        wrapper.in("user_id", userIds).orderByDesc("update_date");
+        List<AgentEntity> rows = baseDao.selectList(wrapper);
+        return rows == null ? List.of() : rows;
     }
 
     @Override

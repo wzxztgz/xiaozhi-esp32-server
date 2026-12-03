@@ -264,6 +264,33 @@ class ConfigServiceImplTest {
         return newService(sysParamsService, mock(RedisUtils.class));
     }
 
+    @Test
+    void voiceMessagePluginIsInjectedOnlyWhenEnabledAndBaseUrlConfiguredAndTokenNeverExposedInServerConfig() {
+        SysParamsService sysParamsService = mock(SysParamsService.class);
+        when(sysParamsService.getValue(eq("voice_message.enabled"), eq(true))).thenReturn("true");
+        when(sysParamsService.getValue(eq("voice_message.base_url"), eq(true))).thenReturn("https://voice.example.com");
+        when(sysParamsService.list(anyMap())).thenReturn(List.of(
+                parameter("voice_message.base_url", "https://voice.example.com", "string"),
+                parameter("voice_message.token", "top-secret-token", "string")));
+
+        ConfigServiceImpl service = newService(sysParamsService, mock(RedisUtils.class));
+
+        Map<String, Object> plugins = new HashMap<>();
+        ReflectionTestUtils.invokeMethod(service, "applyVoiceMessageDefault", plugins);
+        assertEquals("{}", plugins.get("send_voice_message"));
+
+        Map<String, Object> built = new HashMap<>();
+        ReflectionTestUtils.invokeMethod(service, "buildConfig", built);
+        Map<?, ?> vmBranch = (Map<?, ?>) built.get("voice_message");
+        assertEquals("https://voice.example.com", vmBranch.get("base_url"));
+        assertFalse(vmBranch.containsKey("token"));
+
+        // 关闭开关时移除 send_voice_message
+        when(sysParamsService.getValue(eq("voice_message.enabled"), eq(true))).thenReturn("false");
+        ReflectionTestUtils.invokeMethod(service, "applyVoiceMessageDefault", plugins);
+        assertFalse(plugins.containsKey("send_voice_message"));
+    }
+
     private static SysParamsDTO parameter(String code, String value, String type) {
         SysParamsDTO parameter = new SysParamsDTO();
         parameter.setParamCode(code);

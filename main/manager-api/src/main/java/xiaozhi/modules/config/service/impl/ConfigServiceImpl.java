@@ -85,6 +85,9 @@ public class ConfigServiceImpl implements ConfigService {
             WEATHER_DEFAULT_KEY,
             "你的api_key",
             "你的和风天气api密钥");
+    private static final String VOICE_MSG_PLUGIN = "send_voice_message";
+    private static final String VOICE_MSG_PARAM_PREFIX = "voice_message.";
+    private static final String VOICE_MSG_TOKEN_PARAM = "voice_message.token";
 
     @Override
     public Map<String, Object> getConfig(Boolean isCache) {
@@ -323,6 +326,7 @@ public class ConfigServiceImpl implements ConfigService {
             // 天气仍按系统开关默认开启，角色没填自己的密钥时用系统参数。
             applyWebSearchDefault(pluginParams);
             applyWeatherDefault(pluginParams);
+            applyVoiceMessageDefault(pluginParams);
             if (!pluginParams.isEmpty()) {
                 result.put("plugins", pluginParams);
             }
@@ -433,6 +437,9 @@ public class ConfigServiceImpl implements ConfigService {
         List<SysParamsDTO> paramsList = sysParamsService.list(new HashMap<>());
 
         for (SysParamsDTO param : paramsList) {
+            if (VOICE_MSG_TOKEN_PARAM.equals(param.getParamCode())) {
+                continue;
+            }
             String[] keys = param.getParamCode().split("\\.");
             Map<String, Object> current = config;
 
@@ -622,6 +629,42 @@ public class ConfigServiceImpl implements ConfigService {
 
     private String weatherParam(String suffix) {
         String value = sysParamsService.getValue(WEATHER_PARAM_PREFIX + suffix, true);
+        if (value == null) {
+            return "";
+        }
+        value = value.trim();
+        if ("null".equalsIgnoreCase(value)) {
+            return "";
+        }
+        return value;
+    }
+
+    /**
+     * 当留言业务服务已配置地址且开关开启时，自动向开启意图识别的角色注入 send_voice_message 插件；
+     * 未配置地址或开关关闭时移除，避免向大模型注入无效工具描述而影响每轮响应。
+     */
+    private void applyVoiceMessageDefault(Map<String, Object> pluginParams) {
+        if (!voiceMessageEnabled()) {
+            pluginParams.remove(VOICE_MSG_PLUGIN);
+            return;
+        }
+        pluginParams.putIfAbsent(VOICE_MSG_PLUGIN, "{}");
+    }
+
+    private boolean voiceMessageEnabled() {
+        String baseUrl = voiceMessageParam("base_url");
+        if (StringUtils.isBlank(baseUrl)) {
+            return false;
+        }
+        String enabled = voiceMessageParam("enabled");
+        if (StringUtils.isBlank(enabled)) {
+            return true;
+        }
+        return Boolean.parseBoolean(enabled);
+    }
+
+    private String voiceMessageParam(String suffix) {
+        String value = sysParamsService.getValue(VOICE_MSG_PARAM_PREFIX + suffix, true);
         if (value == null) {
             return "";
         }

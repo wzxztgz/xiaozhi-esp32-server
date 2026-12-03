@@ -78,7 +78,7 @@ def parse_upstream(message: dict) -> list:
     if event_type == "conversation.item.input_audio_transcription.completed":
         text = message.get("transcript") or ""
         return [UserTranscript(str(text), True)] if text else []
-    if event_type == "response.created":
+    if event_type in ("response.created", "response.output_audio.started"):
         return [ResponseStarted()]
     if event_type == "response.done":
         response = message.get("response") or {}

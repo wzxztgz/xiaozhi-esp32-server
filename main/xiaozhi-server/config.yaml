@@ -112,8 +112,8 @@ tencent_ete:
 
 doubao_ete:
   api_key: ""
-  url: wss://openspeech.bytedance.com/api/v3/realtime
-  model: "1.3.0.0"
+  url: wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue
+  model: "1.2.6.1"
   voices:
     female: zh_female_vv_jupiter_bigtts
     male: zh_male_yunzhou_jupiter_bigtts

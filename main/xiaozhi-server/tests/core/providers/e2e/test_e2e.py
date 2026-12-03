@@ -301,15 +301,16 @@ def test_session_fields_and_tool_result_shape():
     assert tencent_tool["item"]["type"] == "function_call_output"
 
     doubao = DoubaoSession(
-        {"url": "ws://127.0.0.1/unused", "api_key": "k", "model": "1.3.0.0"},
+        {"api_key": "k"},
         "zh_female_vv_jupiter_bigtts",
         "你是助手",
         tools_flat,
         lambda event: None,
     )
+    assert doubao.url == "wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue"
     doubao_start = doubao.start_messages()[0]
     assert doubao_start["type"] == "session.create"
-    assert doubao_start["session"]["model"] == "1.3.0.0"
+    assert doubao_start["session"]["model"] == "1.2.6.1"
     assert doubao_start["session"]["audio"]["output"]["voice"] == "zh_female_vv_jupiter_bigtts"
     assert doubao_start["session"]["audio"]["output"]["format"]["type"] == "pcm_s16le"
     assert "enable_volc_websearch" not in json.dumps(doubao_start)
@@ -382,6 +383,7 @@ def test_parse_upstream_three_dialects():
         AssistantTranscript,
     )
     assert isinstance(parse_upstream({"type": "response.created"})[0], ResponseStarted)
+    assert isinstance(parse_upstream({"type": "response.output_audio.started"})[0], ResponseStarted)
     done = parse_upstream({"type": "response.done", "response": {"status": "cancelled"}})[0]
     assert isinstance(done, ResponseFinished) and done.cancelled
     user = parse_upstream(
@@ -473,7 +475,7 @@ def _conn(provider, url):
         "doubao_ete": {
             "api_key": "d",
             "url": url if provider == "doubao" else "ws://127.0.0.1:1",
-            "model": "1.3.0.0",
+            "model": "1.2.6.1",
         },
         "qwen_ete": {
             "api_key": "q",

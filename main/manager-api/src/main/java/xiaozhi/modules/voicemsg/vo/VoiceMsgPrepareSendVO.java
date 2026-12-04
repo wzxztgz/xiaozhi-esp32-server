@@ -18,6 +18,6 @@ public class VoiceMsgPrepareSendVO {
     @Schema(description = "是否需要 TTS 播报 message")
     private boolean shouldBroadcast;
 
-    @Schema(description = "留言业务服务返回的批次及单次 upload 授权，原样转发给设备端；失败时为 null")
+    @Schema(description = "留言批次及 upload 授权，或仅供语音服务处理的待确认候选")
     private Map<String, Object> data;
 }

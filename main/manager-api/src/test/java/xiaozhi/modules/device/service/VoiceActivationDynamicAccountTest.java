@@ -216,6 +216,8 @@ class VoiceActivationDynamicAccountTest {
         ArgumentCaptor<AgentEntity> bindCaptor = ArgumentCaptor.forClass(AgentEntity.class);
         verify(agentService).updateById(bindCaptor.capture());
         assertEquals("张先生", bindCaptor.getValue().getOwnerTitle());
+        assertEquals("我是{{assistant_name}}。\n[主人称呼]\n请称呼用户为「{{owner_title}}」。",
+                bindCaptor.getValue().getSystemPrompt());
 
         // 2. saveRole 重新设定时同步更新 ownerTitle
         DeviceEntity device = new DeviceEntity();
@@ -237,6 +239,8 @@ class VoiceActivationDynamicAccountTest {
         service.saveRole(roleDto);
 
         assertEquals("老周", boundAgent.getOwnerTitle());
+        assertEquals("我是幽默的{{assistant_name}}。\n[主人称呼]\n请称呼用户为「{{owner_title}}」。",
+                boundAgent.getSystemPrompt());
     }
 
     @Test

@@ -3,9 +3,12 @@ package xiaozhi.modules.voicemsg.matcher;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -62,17 +65,33 @@ public class NicknamePhoneticMatcher {
      * 在候选好友池中查找与口述昵称最匹配的好友。
      */
     public Optional<MatchResult> matchBest(String queryNickname, Collection<FriendCandidate> candidates) {
+        return rankMatches(queryNickname, candidates).stream().findFirst();
+    }
+
+    public List<MatchResult> matchRecipients(String queryNickname, Collection<FriendCandidate> candidates) {
+        List<MatchResult> ranked = rankMatches(queryNickname, candidates);
+        if (ranked.isEmpty()) {
+            return ranked;
+        }
+        // 口述昵称的字形由 ASR 决定，精确字形命中不能排除同音好友。
+        double threshold = Math.min(ranked.get(0).score(), SCORE_EXACT_PINYIN);
+        return ranked.stream().filter(match -> match.score() >= threshold).toList();
+    }
+
+    private List<MatchResult> rankMatches(String queryNickname, Collection<FriendCandidate> candidates) {
         String normalizedQuery = normalizeText(queryNickname);
         if (normalizedQuery.isEmpty() || candidates == null || candidates.isEmpty()) {
-            return Optional.empty();
+            return List.of();
         }
 
         List<Set<String>> querySyllables = toSyllableTokens(normalizedQuery);
         List<Set<String>> queryFuzzySyllables = toFuzzyTokens(querySyllables);
         String queryPrimaryFuzzy = joinPrimaryTokens(queryFuzzySyllables);
 
-        MatchResult best = null;
-        boolean bestFromLatest = false;
+        Map<String, ScoredName> bestByAccount = new LinkedHashMap<>();
+        Comparator<ScoredName> bestFirst = Comparator
+                .comparingDouble((ScoredName name) -> name.match().score()).reversed()
+                .thenComparing(ScoredName::latest, Comparator.reverseOrder());
 
         for (FriendCandidate candidate : candidates) {
             if (candidate == null || StringUtils.isBlank(candidate.accountId())) {
@@ -83,7 +102,6 @@ public class NicknamePhoneticMatcher {
                 continue;
             }
 
-            String fallbackDisplay = chooseDefaultDisplayName(candidate);
             for (NamedSource source : names) {
                 double score = scoreSingle(
                         normalizedQuery,
@@ -94,19 +112,15 @@ public class NicknamePhoneticMatcher {
                 if (score < MIN_MATCH_SCORE) {
                     continue;
                 }
-                if (best == null
-                        || score > best.score() + 1e-6
-                        || (Math.abs(score - best.score()) <= 1e-6 && source.latest() && !bestFromLatest)) {
-                    String display = StringUtils.isNotBlank(source.rawText())
-                            ? source.rawText().trim()
-                            : fallbackDisplay;
-                    best = new MatchResult(candidate.accountId(), source.rawText(), display, score);
-                    bestFromLatest = source.latest();
-                }
+                ScoredName scored = new ScoredName(
+                        new MatchResult(candidate.accountId(), source.rawText(), source.rawText(), score),
+                        source.latest());
+                bestByAccount.merge(candidate.accountId(), scored,
+                        (old, next) -> bestFirst.compare(old, next) <= 0 ? old : next);
             }
         }
 
-        return Optional.ofNullable(best);
+        return bestByAccount.values().stream().sorted(bestFirst).map(ScoredName::match).toList();
     }
 
     /**
@@ -174,6 +188,9 @@ public class NicknamePhoneticMatcher {
     private record NamedSource(String rawText, String normalizedText, boolean latest) {
     }
 
+    private record ScoredName(MatchResult match, boolean latest) {
+    }
+
     private List<NamedSource> collectCandidateNames(FriendCandidate candidate) {
         List<NamedSource> list = new ArrayList<>();
         Set<String> seen = new LinkedHashSet<>();
@@ -190,20 +207,6 @@ public class NicknamePhoneticMatcher {
             list.add(new NamedSource(candidate.initialNickname().trim(), initNorm, false));
         }
         return list;
-    }
-
-    private static String chooseDefaultDisplayName(FriendCandidate candidate) {
-        if (candidate.latestNicknames() != null) {
-            for (String name : candidate.latestNicknames()) {
-                if (StringUtils.isNotBlank(name)) {
-                    return name.trim();
-                }
-            }
-        }
-        if (StringUtils.isNotBlank(candidate.initialNickname())) {
-            return candidate.initialNickname().trim();
-        }
-        return "好友";
     }
 
     static String normalizeText(String input) {

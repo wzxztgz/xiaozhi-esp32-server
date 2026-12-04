@@ -916,6 +916,7 @@ export default {
   'agentSnapshot.field.initial': '初始快照',
   'agentSnapshot.field.agentCode': '助手編碼',
   'agentSnapshot.field.agentName': '助手暱稱',
+  'agentSnapshot.field.ownerTitle': '主人稱呼',
   'agentSnapshot.field.asrModelId': '語音識別',
   'agentSnapshot.field.vadModelId': '語音活動檢測',
   'agentSnapshot.field.llmModelId': '主語言模型',
@@ -1038,9 +1039,10 @@ export default {
 
   // 表單欄位 Tooltip 提示說明
   'roleConfig.tooltip.agentName': '設定智慧體的名稱，用於標識和識別您的AI助手',
+  'roleConfig.tooltip.ownerTitle': '設定助手如何稱呼您，留空可清除稱呼。',
   'roleConfig.tooltip.roleTemplate': '從預設的角色模板中選擇，快速配置智慧體的基礎設定',
   'roleConfig.tooltip.contextProvider': '在小智被喚醒時，獲取外部系統的資料，並將其動態注入到大模型的系統提示詞中',
-  'roleConfig.tooltip.roleIntroduction': '定義AI助手的角色定位、人格特徵、行為規範和專業知識背景',
+  'roleConfig.tooltip.roleIntroduction': '定義AI助手的角色定位、人格特徵、行為規範和專業知識背景。使用 {ownerTitle} 引用主人稱呼。',
   'roleConfig.tooltip.memoryHis': '總結聊天記錄內容',
   'roleConfig.tooltip.languageCode': '設定語言代碼，如zh-TW、en-US等，用於特定功能識別',
   'roleConfig.tooltip.interactionLanguage': '設定互動語言，指定AI助手使用的主要語言進行交流',

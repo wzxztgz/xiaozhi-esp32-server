@@ -37,8 +37,8 @@
 | `voice_message.timeout_ms` | `number` | `5000` | `manager-api` 单次请求留言业务服务的读取超时毫秒数（有效范围强制收敛在 `1000 ~ 15000`，连接超时固定 `3000ms`） |
 
 **智能体工具自动下发规则（`ConfigServiceImpl.applyVoiceMessageDefault`）**：
-- 当 `voice_message.enabled = true` 且 `voice_message.base_url` 非空时，`manager-api` 在下发智能体模型配置（`/config/agent-models`）时自动向开启函数调用的智能体 `plugins` 注入 `send_voice_message: "{}"`，存量与新建智能体无需逐个手动勾选。
-- 当开关关闭或 `voice_message.base_url` 为空时，自动移除该插件，避免大模型误触发不可用能力。
+- 当 `voice_message.enabled = true` 且 `voice_message.base_url` 非空时，`manager-api` 在下发智能体模型配置（`/config/agent-models`）时自动向开启函数调用的智能体注入 `send_voice_message` 和 `remove_voice_message_friend`。存量与新建智能体无需手动勾选。
+- 当开关关闭或 `voice_message.base_url` 为空时，自动移除这两个工具。
 
 ---
 
@@ -56,6 +56,10 @@
   1. 优先读取设备绑定智能体（`ai_agent`）的主人称呼 `AgentServiceImpl.resolveOwnerTitle(agent)`；
   2. 若未绑定智能体或主人称呼为空，自动回退为 **`"尾号为" + mac后两位小写 + "的设备"`**（例如 MAC `02:00:00:00:00:AB` 兜底为 `"尾号为ab的设备"`）；
   3. 剔除所有控制字符并按 Unicode 码点截断在 **`1~24` 个字符**以内。
+
+可在智控台的「角色配置」中编辑助手昵称下方的「主人称呼」，保存后用于助手对用户的称呼和好友昵称匹配。留空保存可清除该称呼。
+
+角色介绍用 `{{owner_title}}` 引用主人称呼，设备加载角色配置时替换为实际称呼。留空时，设备跳过自动生成的称呼段落，自定义正文中的变量替换为“用户”。
 
 ### 3.3 `request_id` 规范
 
@@ -230,6 +234,7 @@
    - 调用一次留言服务 `GET /v1/friendships?account_id={sender_account_id}` 拉取好友列表（含加好友时快照 `nickname_at_friendship_creation`）；
    - 批量查询所有好友名下当前绑定的**全部最新设备 MAC** 以及所有智能体**最新 `owner_title`**；
    - 对每个口述昵称通过 `NicknamePhoneticMatcher` 执行四级同音/模糊音匹配；
+   - 一个称呼匹配到多个好友账号时，返回 `CONFIRM_REQUIRED`。设备保持普通对话，播报可区分的手机号后四位，用户可回答“尾号 0123”或“取消”。给多人留言时，逐个确认有歧义的称呼，已找到的其他收件人一并保留；
    - 将所有匹配成功好友名下的全部最新设备汇总为单次批次的 `targets`（按 `(account_id, receiver_mac)` 保序去重，上限 `50` 台设备），调用一次留言服务 `POST /v1/message-batches`；
 5. 若批次创建成功并返回有效 `upload` 授权：
    - `xiaozhi-server` **先**通过 WebSocket 向发起设备发送 `type = "voice_msg", action = "upload_auth"` JSON 文本帧（携带 `batch_id`、`results` 和单次 `upload` 凭据）；
@@ -238,7 +243,8 @@
 
 ### 5.2 语音触发与 Function Call 规范（`send_voice_message`）
 
-- **纯语义识别**：不在 ASR/意图主链路做任何关键字或正则拦截，也不按“和/跟/与”切分昵称，完全由大模型提取 `nicknames: string[]`；插件仅做元素首尾去空白与保序去重。
+- 首轮由大模型提取 `nicknames: string[]`，插件清理空白并保序去重。进入待确认后，`xiaozhi-server` 直接从下一轮语音转写校验尾号，支持阿拉伯数字和逐位口述数字。
+- 每轮确认有效期为 60 秒，状态保存在当前设备连接中。尾号无效时重新提示，用户说“取消”或改说其他指令会结束本次确认。尾号相同或未绑定手机号的候选无法用尾号选择。若没有任何可区分的尾号，本次操作取消，可用其他可辨认的好友称呼重新发起。
 - **零侵入日常对话延迟**：工具 Schema 固定极简且在连接生命周期内静态缓存，保证每轮对话 KV Prefix Cache 稳定命中，不影响日常闲聊 `direct_answer` 流式首包速度。
 
 ### 5.3 `xiaozhi-server` ↔ `manager-api`（内部 HTTP 接口）
@@ -252,6 +258,9 @@
   "nicknames": ["小兰", "土豆"]
 }
 ```
+
+- **待确认响应**：`code = "CONFIRM_REQUIRED"` 时，内部 `data` 包含 `senderAccountId`、`resolved`（已确定称呼到账号，未命中值为空字符串）和 `choices`（待确认称呼到候选数组）。每个候选提供 `accountId`、`nickname`、`phoneSuffix`，无尾号时为空字符串。
+- **确认请求**：复用原来的 `senderMac` 和 `nicknames`，添加 `confirmedSenderAccountId` 和 `selectedAccounts`，后者合并 `resolved` 与用户选中的称呼到账号，覆盖原请求中的全部称呼。后台重新查询当前好友列表、核对发送设备归属及已选好友。已选好友无法再次匹配时中止本次请求并提示重试。
 
 - **成功响应 `data`（`VoiceMsgPrepareSendVO`）**：
 
@@ -303,7 +312,7 @@
 1. **初始昵称快照**：加好友时写入留言业务服务的 `nickname_at_friendship_creation`；
 2. **最新主人称呼**：好友 `userId` 名下所有绑定设备关联智能体及名下智能体的最新 `owner_title`（改名后立刻生效，且优先将最新称呼作为播报展示名）。
 
-匹配分级打分（取候选池最高分，阈值 **`>= 0.75`** 视为命中）：
+每个好友账号取各个称呼中的最高分，阈值为 **`0.75`**。有精确或同音匹配时，保留所有分数达到 `0.95` 的账号。只有近音或模糊匹配时，保留最高分并列的账号。多个候选需要确认，即使其中一个昵称与转写字形完全一致。
 
 | 等级 | 分值 | 匹配条件与覆盖场景 |
 | --- | --- | --- |
@@ -364,6 +373,8 @@
 | `code` | 是否下发 `upload_auth` | 触发条件与播报 `message` 规则 |
 | --- | --- | --- |
 | `OK` | **是** | 至少 1 台目标设备状态为 `pending`。<ul><li>单好友全设备通过：优先使用留言服务返回 `message`（如 `"你可以发送这条留言了。"`）</li><li>多好友全部通过：`"你可以给小蓝、土豆发送这条留言了。"`</li><li>部分好友通过、部分好友全部设备被拒：`"可以给小蓝留言。土豆这次收不到。"`</li><li>同一好友名下仅部分设备可收：追加 `"部分设备这次收不到。"`</li><li>同时存在本地未匹配昵称或无设备好友时自动追加：`"没有找到好友阿强。"` / `"大壮当前没有可用设备。"`</li></ul> |
+| `CONFIRM_REQUIRED` | 否 | 有多个候选，继续普通对话，等待用户确认 |
+| `SELECTION_CHANGED` | 否 | 设备归属或好友候选有变化，请重新发起操作 |
 | `NO_FRIENDS` | 否 | 当前账号好友列表为空 -> `"你还没有添加好友，暂时不能发留言。"` |
 | `NO_MATCHED_TARGETS` | 否 | 口述昵称全部未匹配到好友，或匹配到的好友名下均无绑定设备 -> `"没有在你的好友里找到阿强。"` / `"土豆当前没有可用设备，暂时无法发送留言。"` |
 | `TOO_MANY_TARGETS` | 否 | 匹配到的好友名下绑定设备总数超过 `50` 台 -> `"一次最多只能向50台设备发送留言，请减少接收人后再试。"` |
@@ -372,6 +383,12 @@
 | `COMMIT_UNCERTAIN` | 否 | 网络异常或留言服务超时不确定 -> `"现在还确认不了结果。"` |
 | `SERVICE_DISABLED` | 否 | 留言开关未开启或未配地址 -> `"留言功能暂未开启。"` |
 | `CONFIG_ERROR` / 其他错误 | 否 | 留言服务不可用或配置异常 -> `"留言服务暂不可用，请稍后再试。"` |
+
+### 5.7 语音删除好友
+
+用户说“删除好友小蓝”时，`remove_voice_message_friend` 调用 `POST /device/voice-msg/friends/remove`，每次操作支持一位好友。内部请求与待确认响应沿用 5.3 节，`nicknames` 只有一个元素。唯一命中时回复“确认删除”即可。多个候选时，回复唯一的手机号后四位即确认删除该好友。
+
+确认后，`manager-api` 向留言业务服务提交本机所属 `account_id` 和选中的 `peer_account_id`，从发起方列表单向移除好友。删除结果通过 TTS 播报。设备沿用普通对话流程，删除操作与设备解绑独立。详见 [删除好友关系](./voice-msg-backend-api.md#32-删除好友关系)。
 
 ---
 
@@ -479,13 +496,13 @@
 | 模块 | 文件路径 | 职责说明 |
 | --- | --- | --- |
 | `manager-api` | [`src/main/resources/db/changelog/202612021900.sql`](../main/manager-api/src/main/resources/db/changelog/202612021900.sql) | `voice_message.*` 系统参数初始化脚本 |
-| `manager-api` | [`src/main/java/xiaozhi/modules/config/service/impl/ConfigServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/config/service/impl/ConfigServiceImpl.java) | 智能体 `send_voice_message` 插件自动注入与 `voice_message.token` 隔离 |
-| `manager-api` | [`src/main/java/xiaozhi/modules/voicemsg/controller/VoiceMsgInternalController.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/controller/VoiceMsgInternalController.java) | 内部接口 `/device/voice-msg/friends/add` 与 `/device/voice-msg/messages/prepare` |
-| `manager-api` | [`src/main/java/xiaozhi/modules/voicemsg/service/impl/VoiceMsgServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/service/impl/VoiceMsgServiceImpl.java) | 加好友、单人/多人发留言准备、播报合成及解绑清理编排 |
+| `manager-api` | [`src/main/java/xiaozhi/modules/config/service/impl/ConfigServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/config/service/impl/ConfigServiceImpl.java) | 留言和删除好友工具自动注入与 `voice_message.token` 隔离 |
+| `manager-api` | [`src/main/java/xiaozhi/modules/voicemsg/controller/VoiceMsgInternalController.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/controller/VoiceMsgInternalController.java) | 内部接口 `/device/voice-msg/friends/add`、`/device/voice-msg/friends/remove` 和 `/device/voice-msg/messages/prepare` |
+| `manager-api` | [`src/main/java/xiaozhi/modules/voicemsg/service/impl/VoiceMsgServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/service/impl/VoiceMsgServiceImpl.java) | 加删好友、收件人确认、单人/多人发留言与解绑清理 |
 | `manager-api` | [`src/main/java/xiaozhi/modules/voicemsg/matcher/NicknamePhoneticMatcher.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/matcher/NicknamePhoneticMatcher.java) | 初始昵称快照 + 最新 `owner_title` 四级同音/模糊音匹配器 |
 | `manager-api` | [`src/main/java/xiaozhi/modules/voicemsg/client/VoiceMsgClient.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/client/VoiceMsgClient.java) | 外部留言服务 HTTPS 客户端（参数规范化、受控重试、幂等与脱敏） |
 | `manager-api` | [`src/main/java/xiaozhi/modules/device/service/VoiceActivationService.java`](../main/manager-api/src/main/java/xiaozhi/modules/device/service/VoiceActivationService.java) / [`DeviceServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/device/service/impl/DeviceServiceImpl.java) | 语音解绑与智控台解绑双入口接入 `cleanupOnUnbind` |
 | `xiaozhi-server` | [`core/handle/textHandler/voiceMsgMessageHandler.py`](../main/xiaozhi-server/core/handle/textHandler/voiceMsgMessageHandler.py) | WebSocket `type="voice_msg"`（`add_friends` / `tts_broadcast`）消息处理器 |
 | `xiaozhi-server` | [`core/handle/voice_msg_helper.py`](../main/xiaozhi-server/core/handle/voice_msg_helper.py) | 下行 JSON 帧封装、直接 TTS 播报（含 3s 就绪等待与 E2E 兼容）及上下文记录 |
-| `xiaozhi-server` | [`plugins_func/functions/send_voice_message.py`](../main/xiaozhi-server/plugins_func/functions/send_voice_message.py) | `send_voice_message` Function Call 插件与 `upload_auth` 下发 |
+| `xiaozhi-server` | [`plugins_func/functions/send_voice_message.py`](../main/xiaozhi-server/plugins_func/functions/send_voice_message.py) | 留言和删除好友工具、语音确认及 `upload_auth` 下发 |
 | `xiaozhi-server` | [`config/manage_api_client.py`](../main/xiaozhi-server/config/manage_api_client.py) | `add_voice_msg_friends` 与 `prepare_voice_message` 客户端封装 |

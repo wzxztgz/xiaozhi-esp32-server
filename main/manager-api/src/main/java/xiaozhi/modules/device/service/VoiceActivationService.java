@@ -35,6 +35,8 @@ import xiaozhi.modules.agent.entity.AgentTemplateEntity;
 import xiaozhi.modules.agent.service.AgentMcpAccessPointService;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.AgentTemplateService;
+import xiaozhi.modules.agent.service.impl.AgentServiceImpl;
+import xiaozhi.modules.agent.util.OwnerTitlePrompt;
 import xiaozhi.modules.device.dto.VoiceActivationBindDTO;
 import xiaozhi.modules.device.dto.VoiceActivationNicknameDTO;
 import xiaozhi.modules.device.dto.VoiceActivationRoleDTO;
@@ -155,7 +157,7 @@ public class VoiceActivationService {
         if (ownerTitle != null) {
             AgentEntity agent = agentService.selectById(agentId);
             agent.setOwnerTitle(ownerTitle);
-            agent.setSystemPrompt(composeRolePrompt(StringUtils.defaultString(agent.getSystemPrompt()), ownerTitle, null));
+            agent.setSystemPrompt(composeRolePrompt(agent.getSystemPrompt(), null));
             agentService.updateById(agent);
         }
         deviceService.activateDevice(agentId, activationCode, owner.getId(), phone, ONBOARDING_NICKNAME);
@@ -245,7 +247,7 @@ public class VoiceActivationService {
         }
         AgentTemplateEntity template = found.get(0);
         agent.setOwnerTitle(ownerTitle);
-        agent.setSystemPrompt(composeRolePrompt(template.getSystemPrompt(), ownerTitle, supplement));
+        agent.setSystemPrompt(composeRolePrompt(template.getSystemPrompt(), supplement));
         if (StringUtils.isNotBlank(template.getTtsModelId())) {
             agent.setTtsModelId(template.getTtsModelId());
         }
@@ -266,9 +268,9 @@ public class VoiceActivationService {
         }
     }
 
-    static String composeRolePrompt(String templatePrompt, String ownerTitle, String supplement) {
-        StringBuilder prompt = new StringBuilder(templatePrompt.trim());
-        prompt.append("\n[主人称呼]\n请称呼用户为「").append(ownerTitle).append("」。");
+    static String composeRolePrompt(String templatePrompt, String supplement) {
+        StringBuilder prompt = new StringBuilder(
+                OwnerTitlePrompt.parameterize(StringUtils.trimToEmpty(templatePrompt), true));
         if (StringUtils.isNotBlank(supplement)) {
             prompt.append("\n[补充设定]\n").append(supplement.trim());
         }
@@ -296,7 +298,8 @@ public class VoiceActivationService {
         if (StringUtils.isNotBlank(supplement)) {
             base = base + "\n[补充设定]\n" + supplement;
         }
-        agent.setSystemPrompt(base);
+        agent.setOwnerTitle(AgentServiceImpl.resolveOwnerTitle(agent));
+        agent.setSystemPrompt(OwnerTitlePrompt.parameterize(base, false));
         agentService.updateById(agent);
     }
 

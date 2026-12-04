@@ -7,13 +7,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
 
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -26,6 +26,8 @@ import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.impl.AgentServiceImpl;
 import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.service.DeviceService;
+import xiaozhi.modules.sys.dao.SysUserDao;
+import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient.VoiceMsgApiResponse;
 import xiaozhi.modules.voicemsg.dto.VoiceMsgAddFriendsDTO;
@@ -55,6 +57,7 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
     private final DeviceService deviceService;
     private final AgentService agentService;
     private final ObjectMapper objectMapper;
+    private final SysUserDao sysUserDao;
 
     @Override
     public VoiceMsgAddFriendsVO addFriends(VoiceMsgAddFriendsDTO dto) {
@@ -219,6 +222,15 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
 
     @Override
     public VoiceMsgPrepareSendVO prepareSendMessage(VoiceMsgPrepareSendDTO dto) {
+        return resolveFriends(dto, false);
+    }
+
+    @Override
+    public VoiceMsgPrepareSendVO removeFriend(VoiceMsgPrepareSendDTO dto) {
+        return resolveFriends(dto, true);
+    }
+
+    private VoiceMsgPrepareSendVO resolveFriends(VoiceMsgPrepareSendDTO dto, boolean remove) {
         if (!voiceMsgClient.isEnabledAndConfigured()) {
             return buildPrepareVO("SERVICE_DISABLED", "留言功能暂未开启。", true, null);
         }
@@ -230,22 +242,22 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
 
         DeviceEntity senderDevice = findDeviceByMac(senderMac);
         if (senderDevice == null || senderDevice.getUserId() == null) {
-            return buildPrepareVO("SENDER_UNBOUND", "本机尚未绑定账号，暂时不能发留言。", true, null);
+            return buildPrepareVO("SENDER_UNBOUND",
+                    remove ? "本机尚未绑定账号，暂时不能删除好友。" : "本机尚未绑定账号，暂时不能发留言。", true, null);
         }
         String senderAccountId = String.valueOf(senderDevice.getUserId());
 
-        String senderOwnerTitle = null;
-        if (StringUtils.isNotBlank(senderDevice.getAgentId())) {
-            List<AgentEntity> senderAgents = agentService.listByIds(List.of(senderDevice.getAgentId()));
-            if (!senderAgents.isEmpty()) {
-                senderOwnerTitle = AgentServiceImpl.resolveOwnerTitle(senderAgents.get(0));
-            }
-        }
-        String senderNickname = VoiceMsgClient.normalizeNicknameOrFallback(senderOwnerTitle, senderMac);
-
         List<String> queryNicknames = sanitizeNicknameList(dto.getNicknames());
+        if (remove && queryNicknames.size() != 1) {
+            return buildPrepareVO("BAD_REQUEST", "请告诉我一位要删除的好友。", true, null);
+        }
         if (queryNicknames.isEmpty()) {
             return buildPrepareVO("BAD_REQUEST", "请告诉我要给哪位好友发留言。", true, null);
+        }
+        Map<String, String> selectedAccounts = dto.getSelectedAccounts();
+        if (selectedAccounts != null && (!senderAccountId.equals(dto.getConfirmedSenderAccountId())
+                || !selectedAccounts.keySet().equals(new LinkedHashSet<>(queryNicknames)))) {
+            return selectionChanged();
         }
 
         VoiceMsgApiResponse listResp;
@@ -265,7 +277,8 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
 
         JsonNode friendsNode = listResp.data() != null ? listResp.data().path("friends") : null;
         if (friendsNode == null || !friendsNode.isArray() || friendsNode.isEmpty()) {
-            return buildPrepareVO("NO_FRIENDS", "你还没有添加好友，暂时不能发留言。", true, null);
+            return buildPrepareVO("NO_FRIENDS",
+                    remove ? "你还没有添加好友。" : "你还没有添加好友，暂时不能发留言。", true, null);
         }
 
         List<FriendEntry> friendEntries = new ArrayList<>();
@@ -287,7 +300,8 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         }
 
         if (friendEntries.isEmpty()) {
-            return buildPrepareVO("NO_FRIENDS", "你还没有添加好友，暂时不能发留言。", true, null);
+            return buildPrepareVO("NO_FRIENDS",
+                    remove ? "你还没有添加好友。" : "你还没有添加好友，暂时不能发留言。", true, null);
         }
 
         // 批量查出所有好友名下当前绑定的全部最新设备及智能体最新 owner_title
@@ -355,20 +369,46 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         Map<String, String> matchedFriends = new LinkedHashMap<>();
         Set<String> noDeviceNames = new LinkedHashSet<>();
         Set<String> unmatchedNames = new LinkedHashSet<>();
+        Map<String, List<MatchResult>> pending = new LinkedHashMap<>();
+        Map<String, String> resolved = new LinkedHashMap<>();
 
         for (String queryName : queryNicknames) {
-            Optional<MatchResult> matchOpt = nicknameMatcher.matchBest(queryName, candidates);
-            if (matchOpt.isEmpty()) {
+            String selected = selectedAccounts == null ? null : selectedAccounts.get(queryName);
+            if ("".equals(selected) && !remove) {
                 unmatchedNames.add(queryName);
                 continue;
             }
-            MatchResult match = matchOpt.get();
+            List<MatchResult> matches = nicknameMatcher.matchRecipients(queryName, candidates);
+            if (selectedAccounts != null) {
+                matches = matches.stream().filter(match -> match.accountId().equals(selected)).toList();
+                if (matches.isEmpty()) {
+                    return selectionChanged();
+                }
+            }
+            if (matches.isEmpty()) {
+                unmatchedNames.add(queryName);
+                resolved.put(queryName, "");
+                continue;
+            }
+            if (selectedAccounts == null && (matches.size() > 1 || remove)) {
+                pending.put(queryName, matches);
+                continue;
+            }
+            MatchResult match = matches.get(0);
+            resolved.put(queryName, match.accountId());
+            if (remove) {
+                return removeMatchedFriend(senderAccountId, match);
+            }
             List<String> macs = validMacsByAccount.getOrDefault(match.accountId(), List.of());
             if (macs.isEmpty()) {
                 noDeviceNames.add(match.displayNickname());
             } else {
                 matchedFriends.putIfAbsent(match.accountId(), match.displayNickname());
             }
+        }
+
+        if (!pending.isEmpty()) {
+            return requestConfirmation(senderAccountId, resolved, pending);
         }
 
         if (matchedFriends.isEmpty()) {
@@ -400,6 +440,14 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
                     null);
         }
 
+        String senderOwnerTitle = null;
+        if (StringUtils.isNotBlank(senderDevice.getAgentId())) {
+            List<AgentEntity> senderAgents = agentService.listByIds(List.of(senderDevice.getAgentId()));
+            if (!senderAgents.isEmpty()) {
+                senderOwnerTitle = AgentServiceImpl.resolveOwnerTitle(senderAgents.get(0));
+            }
+        }
+        String senderNickname = VoiceMsgClient.normalizeNicknameOrFallback(senderOwnerTitle, senderMac);
         VoiceMsgApiResponse batchResp = voiceMsgClient.createMessageBatch(
                 null, senderAccountId, senderMac, senderNickname, targets);
 
@@ -421,6 +469,56 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         }
 
         return buildPrepareVO(batchResp.code(), "留言服务暂不可用，请稍后再试。", true, null);
+    }
+
+    private VoiceMsgPrepareSendVO requestConfirmation(
+            String senderAccountId, Map<String, String> resolved, Map<String, List<MatchResult>> pending) {
+        Set<Long> userIds = new LinkedHashSet<>();
+        for (List<MatchResult> matches : pending.values()) {
+            if (matches.size() > 1) {
+                for (MatchResult match : matches) {
+                    Long userId = parseLongOrNull(match.accountId());
+                    if (userId != null) {
+                        userIds.add(userId);
+                    }
+                }
+            }
+        }
+        Map<String, String> suffixes = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            for (SysUserEntity user : sysUserDao.selectList(Wrappers.<SysUserEntity>lambdaQuery()
+                    .select(SysUserEntity::getId, SysUserEntity::getMobile).in(SysUserEntity::getId, userIds))) {
+                String mobile = StringUtils.trimToEmpty(user.getMobile());
+                if (mobile.matches("\\+?[0-9]{4,}")) {
+                    suffixes.put(String.valueOf(user.getId()), mobile.substring(mobile.length() - 4));
+                }
+            }
+        }
+        Map<String, List<Map<String, String>>> choices = new LinkedHashMap<>();
+        pending.forEach((query, matches) -> choices.put(query, matches.stream().map(match -> Map.of(
+                "accountId", match.accountId(),
+                "nickname", match.displayNickname(),
+                "phoneSuffix", suffixes.getOrDefault(match.accountId(), ""))).toList()));
+        return buildPrepareVO("CONFIRM_REQUIRED", "请确认要操作的好友。", true,
+                Map.of("senderAccountId", senderAccountId, "resolved", resolved, "choices", choices));
+    }
+
+    private static VoiceMsgPrepareSendVO selectionChanged() {
+        return buildPrepareVO("SELECTION_CHANGED", "好友信息有变化，请重新发起操作。", true, null);
+    }
+
+    private VoiceMsgPrepareSendVO removeMatchedFriend(String senderAccountId, MatchResult match) {
+        VoiceMsgApiResponse response = voiceMsgClient.removeFriendship(null, senderAccountId, match.accountId(), null);
+        if (response.isOk()) {
+            return buildPrepareVO("OK", "已将" + match.displayNickname() + "从你的好友列表移除。", true, null);
+        }
+        if ("NOT_FRIENDS".equals(response.code())) {
+            return buildPrepareVO("NOT_FRIENDS", "对方已经不在你的好友列表里了。", true, null);
+        }
+        if (response.uncertain()) {
+            return buildPrepareVO("COMMIT_UNCERTAIN", "现在还确认不了删除结果。", true, null);
+        }
+        return buildPrepareVO(response.code(), "暂时无法删除好友，请稍后再试。", true, null);
     }
 
     @Override

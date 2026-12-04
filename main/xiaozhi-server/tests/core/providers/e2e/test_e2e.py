@@ -765,6 +765,39 @@ def test_user_transcript_does_not_start_tts():
     asyncio.run(scenario())
 
 
+def test_voice_message_confirmation_handles_final_transcript_locally(monkeypatch):
+    from unittest.mock import AsyncMock
+    from core.providers.e2e.bridge import E2EBridge
+    import plugins_func.functions.send_voice_message as voice_message
+
+    async def scenario():
+        conn = _conn("tencent", "ws://127.0.0.1:1")
+        conn.device_id = "02:00:00:00:00:01"
+        bridge = E2EBridge(conn)
+        bridge._stop_upstream_reply = AsyncMock()
+        post = AsyncMock(side_effect=[
+            {"code": "CONFIRM_REQUIRED", "data": {
+                "senderAccountId": "10", "resolved": {},
+                "choices": {"小蓝": [
+                    {"accountId": "20", "nickname": "小蓝", "phoneSuffix": "0123"},
+                    {"accountId": "30", "nickname": "小兰", "phoneSuffix": "4567"},
+                ]},
+            }},
+            {"code": "OK", "data": {"upload": {}}},
+        ])
+        monkeypatch.setattr(voice_message, "post_manager_voice_msg_api", post)
+        monkeypatch.setattr(voice_message, "speak_direct_text", AsyncMock())
+        await voice_message.send_voice_message(conn, ["小蓝"])
+        await bridge._on_user_transcript(UserTranscript("尾号零幺二三", False))
+        assert post.await_count == 1
+        await bridge._on_user_transcript(UserTranscript("尾号零幺二三", True))
+        bridge._stop_upstream_reply.assert_awaited_once()
+        assert post.await_args.args[2]["selectedAccounts"] == {"小蓝": "20"}
+        assert [json.loads(frame)["action"] for frame in conn.websocket.sent] == ["upload_auth"]
+
+    asyncio.run(scenario())
+
+
 def test_e2e_rebind_and_unbind_take_over_locally():
     import core.handle.voice_activation as voice
 

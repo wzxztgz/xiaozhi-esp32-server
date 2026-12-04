@@ -182,6 +182,14 @@ HTTP 状态码和 JSON 正文里的 `code` 是两回事：前者是 HTTP 响应�
 {"request_id":"unbind-001","account_id":"account-a","unbind_mac":"02:00:00:00:00:01"}
 ```
 
+**请求示例：只删除好友**
+
+设备后台完成语音确认后，使用选中的好友账号发起请求。内部候选查询和确认流程见 [语音删除好友](./voice-msg-manager-device.md#57-语音删除好友)。
+
+```json
+{"version":"1.0.0","request_id":"friend-remove-001","account_id":"account-a","peer_account_id":"account-b"}
+```
+
 **响应字段**
 
 以下字段位于成功响应的 `data` 中。未申请的操作，其对应字段不返回。

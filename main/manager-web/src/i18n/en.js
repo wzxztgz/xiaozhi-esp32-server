@@ -971,6 +971,7 @@ export default {
   'agentSnapshot.field.initial': 'Initial Snapshot',
   'agentSnapshot.field.agentCode': 'Agent Code',
   'agentSnapshot.field.agentName': 'Nickname',
+  'agentSnapshot.field.ownerTitle': 'Owner Title',
   'agentSnapshot.field.asrModelId': 'Speech Recognition',
   'agentSnapshot.field.vadModelId': 'Voice Detect',
   'agentSnapshot.field.llmModelId': 'Main Language Model',
@@ -1043,9 +1044,10 @@ export default {
 
   // Form field Tooltip descriptions
   'roleConfig.tooltip.agentName': 'Set the name of your AI agent for identification and recognition',
+  'roleConfig.tooltip.ownerTitle': 'How the assistant addresses you. Leave this field blank to remove the title.',
   'roleConfig.tooltip.roleTemplate': 'Choose from preset role templates to quickly configure your agent\'s basic settings',
   'roleConfig.tooltip.contextProvider': 'When XiaoZhi is awakened, fetch external system data and dynamically inject it into the LLM system prompt',
-  'roleConfig.tooltip.roleIntroduction': 'Define the AI agent\'s role positioning, personality traits, behavioral norms, and professional knowledge background',
+  'roleConfig.tooltip.roleIntroduction': 'Define the AI agent\'s role positioning, personality traits, behavioral norms, and professional knowledge background. Use {ownerTitle} to insert the owner title.',
   'roleConfig.tooltip.memoryHis': 'Summarize chat record content',
   'roleConfig.tooltip.languageCode': 'Set language code such as zh-CN, en-US, etc., used for specific feature recognition',
   'roleConfig.tooltip.interactionLanguage': 'Set the interaction language, specifying the primary language the AI agent uses for communication',

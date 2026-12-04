@@ -97,6 +97,7 @@
         UPDATE ai_agent
         SET agent_code = #{agent.agentCode,jdbcType=VARCHAR},
             agent_name = #{agent.agentName,jdbcType=VARCHAR},
+            owner_title = #{agent.ownerTitle,jdbcType=VARCHAR},
             asr_model_id = #{agent.asrModelId,jdbcType=VARCHAR},
             vad_model_id = #{agent.vadModelId,jdbcType=VARCHAR},
             llm_model_id = #{agent.llmModelId,jdbcType=VARCHAR},

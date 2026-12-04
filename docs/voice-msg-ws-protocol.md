@@ -55,6 +55,8 @@
 
 用户在对话中说出“给小蓝发留言”或“给小蓝和土豆发留言”时，`xiaozhi-server` 通过内置 `send_voice_message` Function Call 调用 `manager-api` 完成好友列表查询、同音/近音昵称匹配、多设备汇总及 `POST /v1/message-batches` 申请。
 
+遇到同名、同音异字等多个候选时，设备继续使用普通语音对话，用户按提示说出目标好友手机号后四位。多人留言会逐个确认有歧义的收件人。所有歧义收件人都已选定后，才创建批次并下发 `upload_auth`。语音删除好友也走普通对话和 TTS，用户说“删除好友小蓝”后按提示确认。固件沿用已有消息类型。详见 [设备与管理后台对接文档](./voice-msg-manager-device.md)。
+
 至少一个接收目标通过检查时，`xiaozhi-server` 向发起设备下发 `upload_auth` JSON 文本帧，并同时通过 TTS 下放 `message` 语音提示：
 
 ```json

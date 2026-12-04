@@ -16,6 +16,8 @@ public enum AgentSnapshotField {
             (agent, data) -> agent.setAgentCode(data.getAgentCode())),
     AGENT_NAME("agentName", AgentSnapshotDataDTO::getAgentName, AgentUpdateDTO::getAgentName,
             (agent, data) -> agent.setAgentName(data.getAgentName())),
+    OWNER_TITLE("ownerTitle", AgentSnapshotDataDTO::getOwnerTitle, AgentUpdateDTO::getOwnerTitle,
+            (agent, data) -> agent.setOwnerTitle(data.getOwnerTitle())),
     ASR_MODEL_ID("asrModelId", AgentSnapshotDataDTO::getAsrModelId, AgentUpdateDTO::getAsrModelId,
             (agent, data) -> agent.setAsrModelId(data.getAsrModelId())),
     VAD_MODEL_ID("vadModelId", AgentSnapshotDataDTO::getVadModelId, AgentUpdateDTO::getVadModelId,

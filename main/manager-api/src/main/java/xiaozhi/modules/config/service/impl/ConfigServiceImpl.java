@@ -37,6 +37,8 @@ import xiaozhi.modules.agent.service.AgentMcpAccessPointService;
 import xiaozhi.modules.agent.service.AgentPluginMappingService;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.AgentTemplateService;
+import xiaozhi.modules.agent.service.impl.AgentServiceImpl;
+import xiaozhi.modules.agent.util.OwnerTitlePrompt;
 import xiaozhi.modules.correctword.service.CorrectWordFileService;
 import xiaozhi.modules.agent.vo.AgentVoicePrintVO;
 import xiaozhi.modules.correctword.vo.CorrectWordSimpleVO;
@@ -86,6 +88,7 @@ public class ConfigServiceImpl implements ConfigService {
             "你的api_key",
             "你的和风天气api密钥");
     private static final String VOICE_MSG_PLUGIN = "send_voice_message";
+    private static final String VOICE_MSG_REMOVE_FRIEND_PLUGIN = "remove_voice_message_friend";
     private static final String VOICE_MSG_PARAM_PREFIX = "voice_message.";
     private static final String VOICE_MSG_TOKEN_PARAM = "voice_message.token";
 
@@ -121,6 +124,7 @@ public class ConfigServiceImpl implements ConfigService {
         // 音色取默认模板绑定的音色，不沿用模型配置里的历史音色，否则开场问候会和默认性格对不上。
         // 构建模块配置
         buildModuleConfig(
+                null,
                 null,
                 null,
                 null,
@@ -276,7 +280,7 @@ public class ConfigServiceImpl implements ConfigService {
         // 获取单台设备每天最多输出字数
         String deviceMaxOutputSize = sysParamsService.getValue("device_max_output_size", true);
         result.put("device_max_output_size", deviceMaxOutputSize);
-        String ownerTitle = xiaozhi.modules.agent.service.impl.AgentServiceImpl.resolveOwnerTitle(agent);
+        String ownerTitle = AgentServiceImpl.resolveOwnerTitle(agent);
         if (StringUtils.isNotBlank(ownerTitle)) {
             result.put("owner_title", ownerTitle);
         }
@@ -359,6 +363,7 @@ public class ConfigServiceImpl implements ConfigService {
         // 构建模块配置
         buildModuleConfig(
                 agent.getAgentName(),
+                ownerTitle,
                 agent.getSystemPrompt(),
                 agent.getSummaryMemory(),
                 voice,
@@ -640,15 +645,17 @@ public class ConfigServiceImpl implements ConfigService {
     }
 
     /**
-     * 当留言业务服务已配置地址且开关开启时，自动向开启意图识别的角色注入 send_voice_message 插件；
+     * 当留言业务服务已配置地址且开关开启时，自动向开启意图识别的角色注入留言和删除好友插件；
      * 未配置地址或开关关闭时移除，避免向大模型注入无效工具描述而影响每轮响应。
      */
     private void applyVoiceMessageDefault(Map<String, Object> pluginParams) {
         if (!voiceMessageEnabled()) {
             pluginParams.remove(VOICE_MSG_PLUGIN);
+            pluginParams.remove(VOICE_MSG_REMOVE_FRIEND_PLUGIN);
             return;
         }
         pluginParams.putIfAbsent(VOICE_MSG_PLUGIN, "{}");
+        pluginParams.putIfAbsent(VOICE_MSG_REMOVE_FRIEND_PLUGIN, "{}");
     }
 
     private boolean voiceMessageEnabled() {
@@ -879,6 +886,7 @@ public class ConfigServiceImpl implements ConfigService {
      */
     private void buildModuleConfig(
             String assistantName,
+            String ownerTitle,
             String prompt,
             String summaryMemory,
             String voice,
@@ -1007,10 +1015,7 @@ public class ConfigServiceImpl implements ConfigService {
         }
 
         result.put("selected_module", selectedModule);
-        if (StringUtils.isNotBlank(prompt)) {
-            prompt = prompt.replace("{{assistant_name}}", StringUtils.isBlank(assistantName) ? "小智" : assistantName);
-        }
-        result.put("prompt", prompt);
+        result.put("prompt", OwnerTitlePrompt.render(prompt, assistantName, ownerTitle));
         result.put("summaryMemory", summaryMemory);
     }
 }

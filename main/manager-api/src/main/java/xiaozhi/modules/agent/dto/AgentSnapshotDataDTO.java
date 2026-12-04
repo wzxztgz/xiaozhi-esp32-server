@@ -13,6 +13,7 @@ public class AgentSnapshotDataDTO implements Serializable {
 
     private String agentCode;
     private String agentName;
+    private String ownerTitle;
     private String asrModelId;
     private String vadModelId;
     private String llmModelId;

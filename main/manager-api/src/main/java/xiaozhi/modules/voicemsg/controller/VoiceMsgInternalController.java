@@ -38,4 +38,10 @@ public class VoiceMsgInternalController {
     public Result<VoiceMsgPrepareSendVO> prepareSendMessage(@Valid @RequestBody VoiceMsgPrepareSendDTO dto) {
         return new Result<VoiceMsgPrepareSendVO>().ok(voiceMsgService.prepareSendMessage(dto));
     }
+
+    @PostMapping("/friends/remove")
+    @Operation(summary = "根据口述昵称匹配并在确认后删除一位好友")
+    public Result<VoiceMsgPrepareSendVO> removeFriend(@Valid @RequestBody VoiceMsgPrepareSendDTO dto) {
+        return new Result<VoiceMsgPrepareSendVO>().ok(voiceMsgService.removeFriend(dto));
+    }
 }

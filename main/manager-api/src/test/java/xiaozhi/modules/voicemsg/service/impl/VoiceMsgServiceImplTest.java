@@ -20,12 +20,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestTemplate;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import xiaozhi.common.exception.RenException;
@@ -40,6 +43,8 @@ import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.service.CellLocationService;
 import xiaozhi.modules.device.service.DeviceAddressBookService;
 import xiaozhi.modules.device.service.DeviceService;
+import xiaozhi.modules.sys.dao.SysUserDao;
+import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.device.service.OtaReleaseService;
 import xiaozhi.modules.device.service.VoiceActivationService;
 import xiaozhi.modules.device.service.impl.DeviceServiceImpl;
@@ -120,7 +125,7 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper);
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
 
         VoiceMsgAddFriendsDTO dto = new VoiceMsgAddFriendsDTO();
         dto.setCallerMac("02:00:00:00:00:01");
@@ -168,7 +173,7 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper);
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
 
         VoiceMsgAddFriendsDTO dto = new VoiceMsgAddFriendsDTO();
         dto.setCallerMac("02:00:00:00:00:01");
@@ -258,7 +263,7 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper);
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
 
         // 同时说：同音“小兰”(匹配20L小蓝的两台设备)、最新昵称“土豆”(匹配30L)、不存在的“阿强”
         VoiceMsgPrepareSendDTO dto = new VoiceMsgPrepareSendDTO();
@@ -282,6 +287,79 @@ class VoiceMsgServiceImplTest {
 
         // 核对多人部分成功 + 本地未命中称呼的合并播报
         assertEquals("可以给小蓝留言。土豆这次收不到。没有在你的好友里找到阿强。", vo.getMessage());
+    }
+
+    @Test
+    void confirmsSameNameAndHomophonesBeforeSendingOrRemoving() throws Exception {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "voice-msg"),
+                SysUserEntity.class);
+        DeviceService deviceService = mock(DeviceService.class);
+        AgentService agentService = mock(AgentService.class);
+        SysUserDao users = mock(SysUserDao.class);
+        VoiceMsgClient client = mock(VoiceMsgClient.class);
+        when(client.isEnabledAndConfigured()).thenReturn(true);
+        when(client.listFriendships(null, "10")).thenReturn(new VoiceMsgClient.VoiceMsgApiResponse(
+                200, "list", "OK", "", objectMapper.readTree("""
+                        {"friends":[
+                          {"account_id":"20","nickname_at_friendship_creation":"小蓝"},
+                          {"account_id":"30","nickname_at_friendship_creation":"小兰"},
+                          {"account_id":"40","nickname_at_friendship_creation":"小蓝"},
+                          {"account_id":"50","nickname_at_friendship_creation":"土豆"}
+                        ]}
+                        """), false, false));
+        String senderMac = "02:00:00:00:00:01";
+        String selectedMac = "02:00:00:00:00:03";
+        String potatoMac = "02:00:00:00:00:05";
+        when(deviceService.listByMacAddresses(List.of(senderMac)))
+                .thenReturn(List.of(device("s", 10L, senderMac, null)));
+        when(deviceService.listByUserIds(anyCollection())).thenReturn(List.of(
+                device("b", 20L, "02:00:00:00:00:02", null),
+                device("c", 30L, selectedMac, null),
+                device("d", 50L, potatoMac, null)));
+        SysUserEntity user = new SysUserEntity();
+        user.setId(30L);
+        user.setMobile("13800000123");
+        when(users.selectList(any())).thenReturn(List.of(user));
+        VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, users);
+
+        VoiceMsgPrepareSendDTO dto = new VoiceMsgPrepareSendDTO();
+        dto.setSenderMac(senderMac);
+        dto.setNicknames(List.of("小蓝", "土豆"));
+        VoiceMsgPrepareSendVO pending = service.prepareSendMessage(dto);
+        assertEquals("CONFIRM_REQUIRED", pending.getCode());
+        assertEquals(Map.of("土豆", "50"), pending.getData().get("resolved"));
+        assertEquals(Map.of("小蓝", List.of(
+                Map.of("accountId", "20", "nickname", "小蓝", "phoneSuffix", ""),
+                Map.of("accountId", "40", "nickname", "小蓝", "phoneSuffix", ""),
+                Map.of("accountId", "30", "nickname", "小兰", "phoneSuffix", "0123"))),
+                pending.getData().get("choices"));
+        verify(client, never()).createMessageBatch(any(), any(), any(), any(), any());
+
+        dto.setConfirmedSenderAccountId("10");
+        dto.setSelectedAccounts(Map.of("小蓝", "999", "土豆", "50"));
+        assertEquals("SELECTION_CHANGED", service.prepareSendMessage(dto).getCode());
+        verify(client, never()).createMessageBatch(any(), any(), any(), any(), any());
+
+        dto.setSelectedAccounts(Map.of("小蓝", "30", "土豆", "50"));
+        var targets = List.of(Map.of("account_id", "30", "receiver_mac", selectedMac),
+                Map.of("account_id", "50", "receiver_mac", potatoMac));
+        when(client.createMessageBatch(eq(null), eq("10"), eq(senderMac), any(), eq(targets)))
+                .thenReturn(new VoiceMsgClient.VoiceMsgApiResponse(
+                        200, "batch", "OK", "", objectMapper.readTree("{\"upload\":{}}"), false, false));
+        assertEquals("OK", service.prepareSendMessage(dto).getCode());
+        verify(client).createMessageBatch(eq(null), eq("10"), eq(senderMac), any(), eq(targets));
+
+        dto.setNicknames(List.of("小蓝"));
+        dto.setSelectedAccounts(null);
+        assertEquals("CONFIRM_REQUIRED", service.removeFriend(dto).getCode());
+        verify(client, never()).removeFriendship(any(), any(), any(), any());
+
+        dto.setSelectedAccounts(Map.of("小蓝", "30"));
+        when(client.removeFriendship(null, "10", "30", null))
+                .thenReturn(new VoiceMsgClient.VoiceMsgApiResponse(200, "remove", "OK", "", null, false, false));
+        assertEquals("OK", service.removeFriend(dto).getCode());
+        verify(client).removeFriendship(null, "10", "30", null);
     }
 
     @Test
@@ -313,7 +391,7 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper);
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
 
         VoiceMsgPrepareSendDTO dto = new VoiceMsgPrepareSendDTO();
         dto.setSenderMac("02:00:00:00:00:01");
@@ -342,7 +420,8 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), mock(DeviceService.class), mock(AgentService.class), objectMapper);
+                client, new NicknamePhoneticMatcher(), mock(DeviceService.class), mock(AgentService.class),
+                objectMapper, mock(SysUserDao.class));
 
         service.cleanupOnUnbind(10L, "02:00:00:00:00:01");
 

@@ -20,6 +20,8 @@ public interface VoiceMsgService {
      */
     VoiceMsgPrepareSendVO prepareSendMessage(VoiceMsgPrepareSendDTO dto);
 
+    VoiceMsgPrepareSendVO removeFriend(VoiceMsgPrepareSendDTO dto);
+
     /**
      * 场景 3：设备解绑时调用留言业务服务清理该设备的旧会话、音频授权和旧留言。
      */

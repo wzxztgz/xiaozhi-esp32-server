@@ -309,6 +309,7 @@ Intent:
       - get_news_from_newsnow
       - play_music
       - send_voice_message
+      - remove_voice_message_friend
   function_call:
     # 不需要动type
     type: function_call
@@ -326,6 +327,7 @@ Intent:
       # 如果用了hass_play_music，就不要开启play_music，两者只留一个
       - play_music
       - send_voice_message
+      - remove_voice_message_friend
       #- hass_state
       #- hass_play_music
 

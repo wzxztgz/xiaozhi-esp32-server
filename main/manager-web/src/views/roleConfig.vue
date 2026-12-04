@@ -83,6 +83,18 @@
                         maxlength="64"
                       />
                     </el-form-item>
+                    <el-form-item prop="ownerTitle">
+                      <template #label>
+                        <el-tooltip :content="$t('roleConfig.tooltip.ownerTitle')" placement="top" effect="light" popper-class="custom-tooltip">
+                          <span>{{ $t('home.ownerTitle') }}：</span>
+                        </el-tooltip>
+                      </template>
+                      <el-input
+                        v-model="form.ownerTitle"
+                        class="form-input"
+                        maxlength="64"
+                      />
+                    </el-form-item>
                     <el-form-item>
                       <template #label>
                         <el-tooltip :content="$t('roleConfig.tooltip.roleTemplate')" placement="top" effect="light" popper-class="custom-tooltip">
@@ -122,7 +134,7 @@
                     </el-form-item>
                     <el-form-item>
                       <template #label>
-                        <el-tooltip :content="$t('roleConfig.tooltip.roleIntroduction')" placement="top" effect="light" popper-class="custom-tooltip">
+                        <el-tooltip :content="$t('roleConfig.tooltip.roleIntroduction', { ownerTitle: '{{owner_title}}' })" placement="top" effect="light" popper-class="custom-tooltip">
                           <span>{{ $t('roleConfig.roleIntroduction') }}：</span>
                         </el-tooltip>
                       </template>
@@ -534,6 +546,7 @@ export default {
       form: {
         agentCode: "",
         agentName: "",
+        ownerTitle: "",
         ttsVoiceId: "",
         ttsVolume: null,
         ttsRate: null,
@@ -649,9 +662,11 @@ export default {
       if (this.configInteractionBlocked) {
         return;
       }
+      const submittedOwnerTitle = this.form.ownerTitle;
       const configData = {
         agentCode: this.form.agentCode,
         agentName: this.form.agentName,
+        ownerTitle: submittedOwnerTitle.trim(),
         asrModelId: this.form.model.asrModelId,
         vadModelId: this.form.model.vadModelId,
         llmModelId: this.form.model.llmModelId,
@@ -728,7 +743,9 @@ export default {
               message: i18n.t("roleConfig.saveSuccess"),
               showClose: true,
             });
-            this.fetchCurrentVersion(agentId);
+            this.fetchCurrentVersion(agentId, {
+              savedRole: { ownerTitle: submittedOwnerTitle, systemPrompt: configData.systemPrompt }
+            });
           };
           afterSave();
         } else {
@@ -806,6 +823,13 @@ export default {
           if (data?.code === 0) {
             this.currentVersionNo = data.data?.currentVersionNo || null;
             this.currentVersionLoaded = true;
+            const savedRole = options.savedRole;
+            if (savedRole && data.data && this.$route.query.agentId === agentId
+                && this.form.ownerTitle === savedRole.ownerTitle
+                && this.form.systemPrompt === savedRole.systemPrompt) {
+              this.form.ownerTitle = data.data.ownerTitle || "";
+              this.form.systemPrompt = data.data.systemPrompt || "";
+            }
             resolve(true);
           } else {
             handleFailure(data);
@@ -826,6 +850,7 @@ export default {
           this.form = {
             agentCode: "",
             agentName: "",
+            ownerTitle: "",
             ttsVoiceId: "",
             ttsLanguage: "",
             chatHistoryConf: 0,
@@ -1014,6 +1039,7 @@ export default {
             this.form = {
               ...this.form,
               ...agentData,
+              ownerTitle: agentData.ownerTitle || "",
               e2eProvider: agentData.e2eProvider || "",
               model: {
                 ttsModelId: agentData.ttsModelId,

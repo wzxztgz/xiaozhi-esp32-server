@@ -12,8 +12,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -56,6 +54,7 @@ import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.AgentSnapshotService;
 import xiaozhi.modules.agent.service.AgentTagService;
 import xiaozhi.modules.agent.service.AgentTemplateService;
+import xiaozhi.modules.agent.util.OwnerTitlePrompt;
 import xiaozhi.modules.agent.vo.AgentInfoVO;
 import xiaozhi.modules.correctword.service.CorrectWordFileService;
 import xiaozhi.modules.device.entity.DeviceEntity;
@@ -74,8 +73,7 @@ import xiaozhi.modules.timbre.service.TimbreService;
 
 @Service
 public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> implements AgentService {
-    private static final Pattern OWNER_TITLE_PROMPT_PATTERN = Pattern.compile(
-            "\\[主人称呼](?:\\s|\\\\n)*请称呼用户为[「\"']([^」\"'\\n]{1,32})[」\"']");
+
 
     private final AgentDao agentDao;
     private final AgentTagDao agentTagDao;
@@ -163,6 +161,8 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
             throw new RenException(ErrorCode.AGENT_NOT_FOUND);
         }
         requireCurrentUserPermissionIfPresent(agent);
+        agent.setOwnerTitle(resolveOwnerTitle(agent));
+        agent.setSystemPrompt(OwnerTitlePrompt.parameterize(agent.getSystemPrompt(), false));
 
         if (agent.getMemModelId() != null && agent.getMemModelId().equals(Constant.MEMORY_NO_MEM)) {
             agent.setChatHistoryConf(Constant.ChatHistoryConfEnum.IGNORE.getCode());
@@ -553,15 +553,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     }
 
     public static String extractOwnerTitleFromPrompt(String systemPrompt) {
-        if (StringUtils.isBlank(systemPrompt)) {
-            return null;
-        }
-        Matcher matcher = OWNER_TITLE_PROMPT_PATTERN.matcher(systemPrompt);
-        if (!matcher.find()) {
-            return null;
-        }
-        String extracted = matcher.group(1);
-        return StringUtils.isBlank(extracted) ? null : extracted.trim();
+        return OwnerTitlePrompt.extractLegacyTitle(systemPrompt);
     }
 
     @Override
@@ -611,9 +603,6 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         // 只更新提供的非空字段
         if (dto.getAgentName() != null) {
             existingEntity.setAgentName(dto.getAgentName());
-        }
-        if (dto.getOwnerTitle() != null) {
-            existingEntity.setOwnerTitle(StringUtils.trimToNull(dto.getOwnerTitle()));
         }
         if (dto.getAgentCode() != null) {
             existingEntity.setAgentCode(dto.getAgentCode());
@@ -668,13 +657,18 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
             existingEntity.setE2eProvider(provider);
         }
         if (dto.getSystemPrompt() != null) {
-            existingEntity.setSystemPrompt(dto.getSystemPrompt());
+            existingEntity.setSystemPrompt(OwnerTitlePrompt.parameterize(dto.getSystemPrompt(), false));
             if (dto.getOwnerTitle() == null) {
                 String parsedOwnerTitle = extractOwnerTitleFromPrompt(dto.getSystemPrompt());
                 if (parsedOwnerTitle != null) {
                     existingEntity.setOwnerTitle(parsedOwnerTitle);
                 }
             }
+        }
+        if (dto.getOwnerTitle() != null) {
+            String title = dto.getOwnerTitle().trim();
+            existingEntity.setOwnerTitle(title);
+            existingEntity.setSystemPrompt(OwnerTitlePrompt.parameterize(existingEntity.getSystemPrompt(), !title.isEmpty()));
         }
         if (dto.getSummaryMemory() != null) {
             existingEntity.setSummaryMemory(dto.getSummaryMemory());

@@ -1089,8 +1089,10 @@ class AgentSnapshotServiceImplTest {
         AgentInfoVO currentAgent = new AgentInfoVO();
         currentAgent.setId(agentId);
         currentAgent.setAgentName("old-name");
+        currentAgent.setSystemPrompt("原来的角色设定。\n[主人称呼]\n请称呼用户为「旧称呼」。\n[补充设定]\n保留这一段。");
         AgentUpdateDTO update = new AgentUpdateDTO();
         update.setAgentName("new-name");
+        update.setOwnerTitle("  林老师  ");
 
         when(agentDao.selectByIdForUpdate(agentId)).thenReturn(lockedAgent);
         when(agentDao.selectAgentInfoById(agentId)).thenReturn(currentAgent);
@@ -1099,12 +1101,31 @@ class AgentSnapshotServiceImplTest {
         when(correctWordFileService.getAgentCorrectWordFileIds(agentId)).thenReturn(List.of());
         when(agentDao.updateById(any(AgentEntity.class))).thenReturn(1);
 
+        String introduction = "原来的角色设定。\n[主人称呼]\n请称呼用户为「{{owner_title}}」。\n[补充设定]\n保留这一段。";
+        AgentInfoVO read = service.getAgentById(agentId);
+        assertEquals("旧称呼", read.getOwnerTitle());
+        assertEquals(introduction, read.getSystemPrompt());
+
         service.updateAgentById(agentId, update);
 
         InOrder inOrder = inOrder(agentDao, snapshotService);
         inOrder.verify(snapshotService).createSnapshot(agentId, "initial");
-        inOrder.verify(agentDao).updateById(argThat((AgentEntity agent) -> "new-name".equals(agent.getAgentName())));
+        inOrder.verify(agentDao).updateById(argThat((AgentEntity agent) ->
+                "new-name".equals(agent.getAgentName())
+                        && "林老师".equals(agent.getOwnerTitle())
+                        && introduction.equals(agent.getSystemPrompt())));
         inOrder.verify(snapshotService).createSnapshot(agentId, "config");
+
+        AgentInfoVO savedAgent = new AgentInfoVO();
+        savedAgent.setId(agentId);
+        savedAgent.setOwnerTitle("林老师");
+        savedAgent.setSystemPrompt(currentAgent.getSystemPrompt());
+        when(agentDao.selectAgentInfoById(agentId)).thenReturn(savedAgent);
+        update.setOwnerTitle("");
+        service.updateAgentById(agentId, update, false);
+        verify(agentDao).updateById(argThat((AgentEntity agent) ->
+                "".equals(agent.getOwnerTitle())
+                        && introduction.equals(agent.getSystemPrompt())));
     }
 
     @Test
@@ -1181,6 +1202,7 @@ class AgentSnapshotServiceImplTest {
     void agentSnapshotFieldAppliesRestorableAgentFields() {
         AgentSnapshotDataDTO data = new AgentSnapshotDataDTO();
         data.setAgentName("restored-name");
+        data.setOwnerTitle("林老师");
         data.setLlmModelId("llm-new");
         data.setSystemPrompt("restored prompt");
         data.setSort(7);
@@ -1191,6 +1213,7 @@ class AgentSnapshotServiceImplTest {
         }
 
         assertEquals("restored-name", agent.getAgentName());
+        assertEquals("林老师", agent.getOwnerTitle());
         assertEquals("llm-new", agent.getLlmModelId());
         assertEquals("restored prompt", agent.getSystemPrompt());
         assertEquals(7, agent.getSort());

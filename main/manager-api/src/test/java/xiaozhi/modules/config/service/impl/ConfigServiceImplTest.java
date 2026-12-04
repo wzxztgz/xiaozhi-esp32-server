@@ -26,7 +26,9 @@ import xiaozhi.modules.agent.service.AgentMcpAccessPointService;
 import xiaozhi.modules.agent.service.AgentPluginMappingService;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.AgentTemplateService;
+import xiaozhi.modules.agent.vo.AgentInfoVO;
 import xiaozhi.modules.correctword.service.CorrectWordFileService;
+import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.model.service.ModelConfigService;
 import xiaozhi.modules.sys.dto.SysParamsDTO;
@@ -35,6 +37,38 @@ import xiaozhi.modules.timbre.service.TimbreService;
 import xiaozhi.modules.voiceclone.service.VoiceCloneService;
 
 class ConfigServiceImplTest {
+
+    @Test
+    void agentModelsRenderOwnerTitleFromRoleConfigAndHandleClearingIt() {
+        DeviceService devices = mock(DeviceService.class);
+        AgentService agents = mock(AgentService.class);
+        ConfigServiceImpl service = new ConfigServiceImpl(
+                mock(SysParamsService.class), devices, mock(ModelConfigService.class), agents,
+                mock(AgentTemplateService.class), mock(RedisUtils.class), mock(TimbreService.class),
+                mock(AgentPluginMappingService.class), mock(AgentMcpAccessPointService.class),
+                mock(AgentContextProviderService.class), mock(VoiceCloneService.class),
+                mock(AgentVoicePrintDao.class), mock(CorrectWordFileService.class));
+        String mac = "02:00:00:00:00:01";
+        DeviceEntity device = new DeviceEntity();
+        device.setAgentId("agent-1");
+        AgentInfoVO agent = new AgentInfoVO();
+        agent.setAgentName("小云");
+        agent.setIntentModelId("Intent_nointent");
+        agent.setOwnerTitle("林老师");
+        agent.setSystemPrompt("我是{{assistant_name}}，为{{owner_title}}提供帮助。\n[主人称呼]\n请称呼用户为「旧称呼」。");
+        when(devices.getDeviceByMacAddress(mac)).thenReturn(device);
+        when(agents.getAgentById("agent-1")).thenReturn(agent);
+
+        Map<String, Object> config = service.getAgentModels(mac, Map.of());
+        assertEquals("林老师", config.get("owner_title"));
+        assertEquals("我是小云，为林老师提供帮助。\n[主人称呼]\n请称呼用户为「林老师」。", config.get("prompt"));
+
+        agent.setOwnerTitle("");
+        agent.setSystemPrompt("我是{{assistant_name}}，为{{owner_title}}提供帮助。\n[主人称呼]\n请称呼用户为「{{owner_title}}」。");
+        config = service.getAgentModels(mac, Map.of());
+        assertFalse(config.containsKey("owner_title"));
+        assertEquals("我是小云，为用户提供帮助。", config.get("prompt"));
+    }
 
     @Test
     void cachedServerConfigIsCheckedAsAStringKeyedMapWithoutChangingNestedValues() {
@@ -278,6 +312,7 @@ class ConfigServiceImplTest {
         Map<String, Object> plugins = new HashMap<>();
         ReflectionTestUtils.invokeMethod(service, "applyVoiceMessageDefault", plugins);
         assertEquals("{}", plugins.get("send_voice_message"));
+        assertEquals("{}", plugins.get("remove_voice_message_friend"));
 
         Map<String, Object> built = new HashMap<>();
         ReflectionTestUtils.invokeMethod(service, "buildConfig", built);
@@ -285,10 +320,11 @@ class ConfigServiceImplTest {
         assertEquals("https://voice.example.com", vmBranch.get("base_url"));
         assertFalse(vmBranch.containsKey("token"));
 
-        // 关闭开关时移除 send_voice_message
+        // 关闭开关时移除两个留言好友工具
         when(sysParamsService.getValue(eq("voice_message.enabled"), eq(true))).thenReturn("false");
         ReflectionTestUtils.invokeMethod(service, "applyVoiceMessageDefault", plugins);
         assertFalse(plugins.containsKey("send_voice_message"));
+        assertFalse(plugins.containsKey("remove_voice_message_friend"));
     }
 
     private static SysParamsDTO parameter(String code, String value, String type) {

@@ -916,6 +916,7 @@ export default {
   'agentSnapshot.field.initial': 'Initialer Snapshot',
   'agentSnapshot.field.agentCode': 'Agent-Code',
   'agentSnapshot.field.agentName': 'Spitzname',
+  'agentSnapshot.field.ownerTitle': 'Anrede',
   'agentSnapshot.field.asrModelId': 'Spracherkennung',
   'agentSnapshot.field.vadModelId': 'Sprachaktivitätserkennung',
   'agentSnapshot.field.llmModelId': 'Hauptsprachmodell',
@@ -1038,9 +1039,10 @@ export default {
 
   // Tooltip-Beschreibungen für Formularfelder
   'roleConfig.tooltip.agentName': 'Legen Sie den Namen Ihres KI-Agenten fest, um ihn zu identifizieren und wiederzuerkennen',
+  'roleConfig.tooltip.ownerTitle': 'So spricht der Assistent Sie an. Lassen Sie das Feld leer, um die Anrede zu entfernen.',
   'roleConfig.tooltip.roleTemplate': 'Wählen Sie aus voreingestellten Rollenvorlagen, um die Grundeinstellungen Ihres Agenten schnell zu konfigurieren',
   'roleConfig.tooltip.contextProvider': 'Wenn XiaoZhi aktiviert wird, werden externe Systemdaten abgerufen und dynamisch in die Systemaufforderung des LLM eingefügt',
-  'roleConfig.tooltip.roleIntroduction': 'Definieren Sie die Rollenpositionierung, Persönlichkeitsmerkmale, Verhaltensnormen und beruflichen Wissenshintergründe des KI-Agenten',
+  'roleConfig.tooltip.roleIntroduction': 'Definieren Sie die Rollenpositionierung, Persönlichkeitsmerkmale, Verhaltensnormen und beruflichen Wissenshintergründe des KI-Agenten. Der Platzhalter {ownerTitle} wird durch die eingestellte Anrede ersetzt.',
   'roleConfig.tooltip.memoryHis': 'Zusammenfassung des Chatverlaufs',
   'roleConfig.tooltip.languageCode': 'Legen Sie Sprachcodes fest, z.B. de-DE, en-US usw., die für die Erkennung bestimmter Funktionen verwendet werden',
   'roleConfig.tooltip.interactionLanguage': 'Legen Sie die Interaktionssprache fest und geben Sie die primäre Sprache an, die der KI-Agent für die Kommunikation verwendet',

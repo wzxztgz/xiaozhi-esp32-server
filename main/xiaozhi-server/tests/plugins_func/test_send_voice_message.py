@@ -7,6 +7,8 @@ import pytest
 
 from plugins_func.functions.send_voice_message import (
     SEND_VOICE_MESSAGE_FUNCTION_DESC,
+    handle_friend_confirmation,
+    remove_voice_message_friend,
     send_voice_message,
 )
 from plugins_func.register import Action, all_function_registry
@@ -116,4 +118,72 @@ async def test_send_voice_message_no_valid_targets_does_not_forward_upload_auth(
 
     assert res.action == Action.RESPONSE
     assert res.response == "你的留言暂时发不出去。"
+    assert conn.sent_frames == []
+
+
+def _pending(choices, resolved=None):
+    return {
+        "code": "CONFIRM_REQUIRED",
+        "data": {"senderAccountId": "10", "choices": choices, "resolved": resolved or {}},
+    }
+
+
+def _candidate(account, name, suffix=""):
+    return {"accountId": account, "nickname": name, "phoneSuffix": suffix}
+
+
+@pytest.mark.asyncio
+async def test_send_waits_for_all_choices_and_rejects_a_shared_suffix():
+    conn = _make_conn()
+    choices = {
+        "小蓝": [_candidate("20", "小蓝", "1111"), _candidate("21", "小兰", "0123"),
+               _candidate("22", "小蓝", "1111")],
+        "小陈": [_candidate("30", "小陈", "2233"), _candidate("31", "小臣")],
+    }
+    post = AsyncMock(side_effect=[
+        _pending(choices, {"土豆": "50"}),
+        {"code": "OK", "data": {"upload": {"token": "once"}}},
+    ])
+    module = "plugins_func.functions.send_voice_message"
+    with patch(f"{module}.post_manager_voice_msg_api", post), patch(f"{module}.speak_direct_text", AsyncMock()) as speak:
+        res = await send_voice_message(conn, ["小蓝", "土豆", "小陈"])
+        assert "0 1 2 3" in res.response
+        assert "1 1 1 1" not in res.response
+        assert await handle_friend_confirmation(conn, "1111")
+        assert "没有选定好友" in speak.await_args.args[1]
+        assert await handle_friend_confirmation(conn, "手机号后四位是零幺二三")
+        assert "小陈" in speak.await_args.args[1]
+        assert post.await_count == 1
+        assert conn.sent_frames == []
+        assert await handle_friend_confirmation(conn, "尾号2233的那位")
+        assert not await handle_friend_confirmation(conn, "尾号2233")
+
+    assert post.await_count == 2
+    assert post.await_args.args[2]["selectedAccounts"] == {"小蓝": "21", "土豆": "50", "小陈": "30"}
+    assert [frame["action"] for frame in conn.sent_frames] == ["upload_auth"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,expired,commits", [
+    ("取消", False, False),
+    ("确认删除", True, False),
+    ("确认删除", False, True),
+])
+async def test_delete_friend_requires_confirmation(reply, expired, commits):
+    conn = _make_conn()
+    post = AsyncMock(side_effect=[_pending({"土豆": [_candidate("50", "土豆")]}), {"code": "OK"}])
+    module = "plugins_func.functions.send_voice_message"
+    with patch(f"{module}.post_manager_voice_msg_api", post), patch(f"{module}.speak_direct_text", AsyncMock()):
+        res = await remove_voice_message_friend(conn, "土豆")
+        assert "确认删除" in res.response
+        assert post.await_count == 1
+        if expired:
+            conn.voice_msg_confirmation.expires_at = 0
+        assert await handle_friend_confirmation(conn, reply)
+
+    assert post.await_count == 1 + commits
+    assert post.await_args.args[1] == "/device/voice-msg/friends/remove"
+    if commits:
+        assert post.await_args.args[2]["selectedAccounts"] == {"土豆": "50"}
+    assert conn.voice_msg_confirmation is None
     assert conn.sent_frames == []

@@ -277,6 +277,11 @@ class E2EBridge:
         self._last_user_text = text
         if not text:
             return
+        if getattr(self.conn, "voice_msg_confirmation", None) is not None:
+            from plugins_func.functions.send_voice_message import handle_friend_confirmation
+
+            if await handle_friend_confirmation(self.conn, text, self._stop_upstream_reply):
+                return
         from core.handle.sendAudioHandle import send_stt_message
 
         self.conn.dialogue.put(Message(role="user", content=text))

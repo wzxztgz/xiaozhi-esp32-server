@@ -74,7 +74,7 @@ sequenceDiagram
   - `id=671`：`voice_message.token`（`string`，默认 `''`，`param_type=1`）— 留言业务服务后台 Bearer 凭据。
   - `id=672`：`voice_message.timeout_ms`（`number`，默认 `'5000'`，`param_type=1`）— 单次请求留言业务服务超时毫秒数。
 - 在 [`main/manager-api/src/main/java/xiaozhi/modules/config/service/impl/ConfigServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/config/service/impl/ConfigServiceImpl.java) 的 `getAgentModels` 中参照 `applyWeatherDefault(pluginParams)` 增加 `applyVoiceMessageDefault(pluginParams)`：
-  - 当 `voice_message.enabled=true` 且 `voice_message.base_url` 非空时，自动向开启意图识别的智能体 `plugins` 注入 `send_voice_message: "{}"`，存量与新建智能体无需手工逐个勾选插件即可生效；关闭或未配地址时不注入。
+  - 当 `voice_message.enabled=true` 且 `voice_message.base_url` 非空时，自动向开启意图识别的智能体 `plugins` 注入 `send_voice_message` 和 `remove_voice_message_friend`，存量与新建智能体无需手工勾选。关闭或未配地址时移除这两个工具。
 
 ## 4. `manager-api` 独立模块设计 (`xiaozhi.modules.voicemsg`)
 
@@ -103,7 +103,7 @@ sequenceDiagram
   - 第 3 级（`0.90`）：中文语音常见模糊音归一后全拼一致（平翘舌 `zh/ch/sh <-> z/c/s`、前后鼻音 `an/en/in <-> ang/eng/ing`、鼻边音 `n <-> l`、唇齿音 `f <-> h`）。
   - 第 4 级（`0.75 ~ 0.89`）：文本包含关系或拼音编辑距离相似度 `>= 0.75`（处理多音字或尾字微偏；低于 `0.75` 判定未匹配，避免误投递）。
 
-### 4.3 三大业务场景编排 (`VoiceMsgServiceImpl` 与内部 Controller)
+### 4.3 业务场景编排 (`VoiceMsgServiceImpl` 与内部 Controller)
 - 在 [`main/manager-api/src/main/java/xiaozhi/modules/device/service/DeviceService.java`](../main/manager-api/src/main/java/xiaozhi/modules/device/service/DeviceService.java) 及 `DeviceServiceImpl` 新增批量查询辅助方法 `listByUserIds(Collection<Long> userIds)` 与 `listByMacAddresses(Collection<String> macs)`，避免循环 N+1 查库。
 - 新建 [`main/manager-api/src/main/java/xiaozhi/modules/voicemsg/service/impl/VoiceMsgServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/service/impl/VoiceMsgServiceImpl.java)：
   - **场景 1：加好友 (`addFriends(callerMac, targetMacs, requestId)`)**
@@ -116,7 +116,7 @@ sequenceDiagram
     - 查发起设备 `senderDevice` 获取 `sender_account_id`、规范化 `sender_mac`，并解析本机智能体 `owner_title` 作为 `sender_nickname`（空则兜底 `"尾号为xx的设备"`）。
     - 一次调 `GET /v1/friendships` 获取当前账号好友列表；若 `friends` 为空，直接返回无需转发授权、播报 `message="你还没有添加好友，暂时不能发留言。"`。
     - 一次性批量查询所有好友 `userId` 当前绑定的全部最新 `DeviceEntity` 及各自关联 `AgentEntity` 的最新 `owner_title`。
-    - 对 `targetNicknames`（去空白去重后）逐个使用 `NicknamePhoneticMatcher` 在好友池（同时比对 `nickname_at_friendship_creation` 与最新 `owner_title`）中检索最佳匹配好友，划分为三类：
+    - 对 `targetNicknames` 逐个匹配好友，保留同名及同音的所有账号，没有同音候选时保留分数最高的账号（含并列）。出现多个候选时返回 `CONFIRM_REQUIRED`，由语音服务用手机号后四位逐个确认，确认前不调用批次接口。后台收到所选账号后重新核对当前设备归属及好友匹配结果，再按以下结果处理：
       1. `matchedWithDevices`：匹配成功且名下有绑定设备的好友（按 `account_id` 去重，记录本次交互确认的展示昵称）；
       2. `matchedWithoutDevices`：匹配成功但当前名下无任何绑定设备的好友；
       3. `unmatchedNicknames`：在好友列表中未匹配到的称呼。
@@ -132,8 +132,10 @@ sequenceDiagram
     - 挂载到两处解绑入口：
       1. [`main/manager-api/src/main/java/xiaozhi/modules/device/service/VoiceActivationService.java`](../main/manager-api/src/main/java/xiaozhi/modules/device/service/VoiceActivationService.java) 的 `unbind(String macAddress)`（在 `portal_lite` 解绑成功后、本地 `releaseActivatedDevice` 删除前执行，异常时同样恢复 `onboardingStatus`）。
       2. [`main/manager-api/src/main/java/xiaozhi/modules/device/service/impl/DeviceServiceImpl.java`](../main/manager-api/src/main/java/xiaozhi/modules/device/service/impl/DeviceServiceImpl.java) 的 `unbindDevice(Long userId, String deviceId)`（在权限校验通过后、本地 `baseDao.delete` 前执行）。
+  - **场景 4：删除好友 (`removeFriend`)**。用户按昵称发起，唯一命中时说“确认删除”，多个候选时报手机号后四位。确认后调用 `POST /v1/friendships/remove`，传入 `account_id` 和 `peer_account_id`，单向删除好友关系。
 - 新建内部接口控制器 [`main/manager-api/src/main/java/xiaozhi/modules/voicemsg/controller/VoiceMsgInternalController.java`](../main/manager-api/src/main/java/xiaozhi/modules/voicemsg/controller/VoiceMsgInternalController.java)：
   - `POST /device/voice-msg/friends/add`
+  - `POST /device/voice-msg/friends/remove`
   - `POST /device/voice-msg/messages/prepare`
 - 在 [`main/manager-api/src/main/java/xiaozhi/modules/security/config/ShiroConfig.java`](../main/manager-api/src/main/java/xiaozhi/modules/security/config/ShiroConfig.java) 注册 `filterMap.put("/device/voice-msg/**", "server");`（仅允许 `xiaozhi-server` 凭 `server.secret` 访问，不加 `@RequiresPermissions`）。
 
@@ -190,14 +192,14 @@ sequenceDiagram
       （其中 `text` 为必填待播报文本，`request_id`、`record_dialogue`、`data` 均为可选字段；若携带 `data.messages`，服务端仅将其中的非敏感标识如 `message_id`、`sender_account_id`、`sender_nickname` 作为助手系统上下文写入当前会话 `conn.dialogue`，方便用户紧接着口头确认收听时模型准确把对应 `message_id` 传给设备侧 MCP。）
     - 服务端校验 `text` 非空（裁剪控制字符并限制合理长度），调用 `speak_direct_text` 使用当前设备绑定的角色音色直接下发 TTS 音频流，并回传 `{"type": "voice_msg", "action": "tts_broadcast_result", "request_id": "...", "code": "OK"}`（若 `text` 为空或 TTS 未就绪则返回对应错误码回执）。
 
-### 5.4 场景 2：发留言 `function_call` 插件 (`send_voice_message.py`)
-- 新建 [`main/xiaozhi-server/plugins_func/functions/send_voice_message.py`](../main/xiaozhi-server/plugins_func/functions/send_voice_message.py)（由 `loadplugins.py` 自动扫描注册，走标准 `function_call` 与 E2E 原生工具调用，**严禁在主流程添加关键字匹配拦截**）：
-  - 工具名：`send_voice_message`，类型：`ToolType.SYSTEM_CTL`。
+### 5.4 发留言与删除好友的 `function_call` 插件 (`send_voice_message.py`)
+- [`main/xiaozhi-server/plugins_func/functions/send_voice_message.py`](../main/xiaozhi-server/plugins_func/functions/send_voice_message.py) 由 `loadplugins.py` 扫描注册。标准 `function_call` 与 E2E 原生工具调用发起请求，待确认时由语音服务直接处理下一轮转写。
+  - `send_voice_message(nicknames)` 发起留言，`remove_voice_message_friend(nickname)` 发起删除。两个工具均为 `ToolType.SYSTEM_CTL`。
   - 极简静态 Schema 设计（保障每轮 LLM 前缀缓存命中与 `direct_answer` 判别速度）：
     - 参数：`nicknames`（`type: "array"`, `items: {"type": "string"}`, `required: ["nicknames"]`），完全由大模型通过语义理解提取单人或多人称呼列表（如“给小蓝发留言” -> `["小蓝"]`，“给小蓝和土豆留个言” -> `["小蓝", "土豆"]`），不做关键字正则切分，仅对数组元素做首尾空白清理与空值过滤。
     - 描述：控制在 2~3 句精炼边界说明——仅当用户明确要求给某人/某几人“发留言/留个言/发语音消息”时调用，日常闲聊直接走 `direct_answer`，实时语音连线走 `call_device`。
   - 执行逻辑：
-    1. 取当前连接本机 MAC（`conn.device_id` 或 `conn.headers.get("device-id")`），调用 `ManageApiClient.prepare_voice_message(sender_mac, nicknames)`。
+    1. 取当前连接本机 MAC（`conn.device_id` 或 `conn.headers.get("device-id")`），向 `/device/voice-msg/messages/prepare` 或 `/device/voice-msg/friends/remove` 提交初次请求。需要确认时，在当前连接中保存候选和已确定的好友，收齐选择后提交所选账号。
     2. 当返回结果包含有效 `upload` 授权时，先通过 WebSocket 向设备端发送下行 JSON 帧（同一次多人留言共用同一 `batch_id` 与单次 `upload` 授权，设备只录音并 PUT 上传一份音频）：
        ```json
        {
@@ -218,7 +220,7 @@ sequenceDiagram
        }
        ```
     3. 返回 `ActionResponse(action=Action.RESPONSE, response=message)`，由框架直接将 `message` 送入 TTS 下放音频播报给用户。
-- 同时在 [`main/xiaozhi-server/config.yaml`](../main/xiaozhi-server/config.yaml) 的默认 `functions` 列表中补充 `send_voice_message` 以便单机调试兼容。
+- [`main/xiaozhi-server/config.yaml`](../main/xiaozhi-server/config.yaml) 的默认 `functions` 列表包含留言和删除好友工具。
 
 ## 6. 测试与文档同步
 

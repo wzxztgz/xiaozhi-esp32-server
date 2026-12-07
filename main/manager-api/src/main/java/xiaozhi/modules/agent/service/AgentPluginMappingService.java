@@ -1,6 +1,8 @@
 package xiaozhi.modules.agent.service;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 import com.baomidou.mybatisplus.extension.repository.IRepository;
 
@@ -19,6 +21,16 @@ public interface AgentPluginMappingService extends IRepository<AgentPluginMappin
      * @return
      */
     List<AgentPluginMapping> agentPluginParamsByAgentId(String agentId);
+
+    /**
+     * 找出不属于当前用户、但已经绑在智能体上的知识库插件 ID。
+     * 这些映射在普通用户保存角色时需要保留。
+     *
+     * @param pluginIds     待检查的插件 ID
+     * @param currentUserId 当前用户 ID
+     * @return 其他用户创建的知识库 ID
+     */
+    Set<String> foreignKnowledgeBaseIds(Collection<String> pluginIds, Long currentUserId);
 
     /**
      * 根据智能体id删除插件参数

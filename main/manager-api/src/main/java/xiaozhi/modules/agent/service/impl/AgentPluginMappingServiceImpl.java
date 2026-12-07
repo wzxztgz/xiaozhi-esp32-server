@@ -1,9 +1,12 @@
 package xiaozhi.modules.agent.service.impl;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.stereotype.Service;
@@ -38,13 +41,18 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
     @Override
     public List<AgentPluginMapping> agentPluginParamsByAgentId(String agentId) {
         List<AgentPluginMapping> list = agentPluginMappingMapper.selectPluginsByAgentId(agentId);
+        if (list == null) {
+            list = new ArrayList<>();
+        }
         Map<String, List<KnowledgeBaseEntity>> knowledgeBaseMap = new HashMap<>();
         Map<String, ModelConfigEntity> modelConfigMap = new HashMap<>();
         for (int i = list.size() - 1; i >= 0; i--) {
             AgentPluginMapping mapping = list.get(i);
             if (StringUtils.isBlank(mapping.getProviderCode())) {
                 // 查询知识库插件参数
-                KnowledgeBaseEntity knowledgeBaseEntity = knowledgeBaseService.selectById(mapping.getPluginId());
+                // 知识库跟智能体绑定，不看创建人。超管配上的库也要下发给用户设备。
+                KnowledgeBaseEntity knowledgeBaseEntity = knowledgeBaseService
+                        .findByIdOrDatasetId(mapping.getPluginId());
                 if (knowledgeBaseEntity == null) {
                     list.remove(i);
                     continue;
@@ -65,6 +73,7 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
                 list.remove(i);
             }
         }
+        appendPublishedKnowledgeBases(knowledgeBaseMap, modelConfigMap);
         if (knowledgeBaseMap.size() > 0) {
             for (String pluginCode : knowledgeBaseMap.keySet()) {
                 List<KnowledgeBaseEntity> knowledgeBaseList = knowledgeBaseMap.get(pluginCode);
@@ -95,6 +104,81 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
             }
         }
         return list;
+    }
+
+    private void appendPublishedKnowledgeBases(Map<String, List<KnowledgeBaseEntity>> knowledgeBaseMap,
+            Map<String, ModelConfigEntity> modelConfigMap) {
+        List<KnowledgeBaseEntity> publishedList = knowledgeBaseService.listPublished();
+        if (publishedList == null || publishedList.isEmpty()) {
+            return;
+        }
+        Set<String> boundIds = new HashSet<>();
+        for (List<KnowledgeBaseEntity> group : knowledgeBaseMap.values()) {
+            if (group == null) {
+                continue;
+            }
+            for (KnowledgeBaseEntity item : group) {
+                if (item == null) {
+                    continue;
+                }
+                if (StringUtils.isNotBlank(item.getId())) {
+                    boundIds.add(item.getId());
+                }
+                if (StringUtils.isNotBlank(item.getDatasetId())) {
+                    boundIds.add(item.getDatasetId());
+                }
+            }
+        }
+        for (KnowledgeBaseEntity knowledgeBase : publishedList) {
+            if (knowledgeBase == null
+                    || (knowledgeBase.getStatus() != null && knowledgeBase.getStatus() != 1)) {
+                continue;
+            }
+            if ((StringUtils.isNotBlank(knowledgeBase.getId()) && boundIds.contains(knowledgeBase.getId()))
+                    || (StringUtils.isNotBlank(knowledgeBase.getDatasetId())
+                            && boundIds.contains(knowledgeBase.getDatasetId()))) {
+                continue;
+            }
+            ModelConfigEntity modelConfigEntity = modelConfigService
+                    .getModelByIdFromCache(knowledgeBase.getRagModelId());
+            if (modelConfigEntity == null || StringUtils.isBlank(modelConfigEntity.getModelCode())) {
+                continue;
+            }
+            List<KnowledgeBaseEntity> knowledgeBaseList = knowledgeBaseMap.get(modelConfigEntity.getModelCode());
+            if (knowledgeBaseList == null) {
+                knowledgeBaseList = new ArrayList<>();
+            }
+            knowledgeBaseList.add(knowledgeBase);
+            knowledgeBaseMap.put(modelConfigEntity.getModelCode(), knowledgeBaseList);
+            modelConfigMap.put(modelConfigEntity.getModelCode(), modelConfigEntity);
+            if (StringUtils.isNotBlank(knowledgeBase.getId())) {
+                boundIds.add(knowledgeBase.getId());
+            }
+            if (StringUtils.isNotBlank(knowledgeBase.getDatasetId())) {
+                boundIds.add(knowledgeBase.getDatasetId());
+            }
+        }
+    }
+
+    @Override
+    public Set<String> foreignKnowledgeBaseIds(Collection<String> pluginIds, Long currentUserId) {
+        Set<String> foreignIds = new HashSet<>();
+        if (pluginIds == null || pluginIds.isEmpty()) {
+            return foreignIds;
+        }
+        for (String pluginId : pluginIds) {
+            if (StringUtils.isBlank(pluginId)) {
+                continue;
+            }
+            KnowledgeBaseEntity knowledgeBase = knowledgeBaseService.findByIdOrDatasetId(pluginId);
+            if (knowledgeBase == null || knowledgeBase.getCreator() == null) {
+                continue;
+            }
+            if (currentUserId == null || !currentUserId.equals(knowledgeBase.getCreator())) {
+                foreignIds.add(pluginId);
+            }
+        }
+        return foreignIds;
     }
 
     @Override

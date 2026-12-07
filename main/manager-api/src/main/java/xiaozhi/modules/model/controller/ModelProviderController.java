@@ -68,8 +68,9 @@ public class ModelProviderController {
 
     @GetMapping("/plugin/names")
     @Tag(name = "获取插件名称列表")
-    public Result<List<ModelProviderDTO>> getPluginNameList() {
-        return ResultUtils.success(modelProviderService.getPluginList());
+    public Result<List<ModelProviderDTO>> getPluginNameList(
+            @RequestParam(value = "agentId", required = false) String agentId) {
+        return ResultUtils.success(modelProviderService.getPluginList(agentId));
     }
 
 }

@@ -20,7 +20,8 @@
         <div class="function-list">
           <div v-if="unselected.length">
             <div v-for="func in unselected" :key="func.name" class="function-item">
-              <el-checkbox :label="func.name" v-model="selectedNames" @change="(val) => handleCheckboxChange(func, val)"
+              <el-checkbox :label="func.name" v-model="selectedNames" :disabled="isLockedKnowledge(func)"
+                @change="(val) => handleCheckboxChange(func, val)"
                 @click.native.stop></el-checkbox>
               <div class="func-tag" @click="handleFunctionClick(func)">
                 <div class="color-dot"></div>
@@ -45,7 +46,8 @@
         <div class="function-list">
           <div v-if="selectedList.length > 0">
             <div v-for="func in selectedList" :key="func.name" class="function-item">
-              <el-checkbox :label="func.name" v-model="selectedNames" @change="(val) => handleCheckboxChange(func, val)"
+              <el-checkbox :label="func.name" v-model="selectedNames" :disabled="isLockedKnowledge(func)"
+                @change="(val) => handleCheckboxChange(func, val)"
                 @click.native.stop></el-checkbox>
               <div class="func-tag" @click="handleFunctionClick(func)">
                 <div class="color-dot"></div>
@@ -172,6 +174,7 @@
 import Api from '@/apis/api';
 import i18n from '@/i18n';
 import featureManager from '@/utils/featureManager';
+import { mapState } from 'vuex';
 
 export default {
   i18n,
@@ -215,6 +218,12 @@ export default {
     }
   },
   computed: {
+    ...mapState({
+      userInfo: (state) => state.userInfo,
+    }),
+    isSuperAdmin() {
+      return Boolean(this.userInfo && (this.userInfo.superAdmin || this.userInfo.roleType === 1));
+    },
     selectedList() {
       const list = this.allFunctions.filter(f => this.selectedNames.includes(f.name));
       // 如果通讯录功能未启用，过滤掉设备呼叫设备插件
@@ -257,7 +266,10 @@ export default {
         await this.loadFeatureStatus();
 
         // 对话框打开时，初始化选中态
-        this.selectedNames = this.functions.map(f => f.name);
+        this.selectedNames = this.functions.map((saved) => {
+          const meta = this.allFunctions.find((item) => item.id === saved.id || item.name === saved.name);
+          return meta ? meta.name : saved.name;
+        });
 
         // 如果通讯录功能未启用，从已选列表中移除设备呼叫设备插件
         if (!this.featureStatus.addressBook) {
@@ -391,6 +403,12 @@ export default {
       this.tempFunctions[func.name].params[key] = value;
     },
     handleCheckboxChange(func, checked) {
+      if (!checked && this.isLockedKnowledge(func)) {
+        if (!this.selectedNames.includes(func.name)) {
+          this.selectedNames = [...this.selectedNames, func.name];
+        }
+        return;
+      }
       if (checked) {
         if (!this.selectedNames.includes(func.name)) {
           this.selectedNames = [...this.selectedNames, func.name];
@@ -413,9 +431,22 @@ export default {
       }
     },
 
+    isLockedKnowledge(func) {
+      if (!func || func.modelType !== 'Rag' || this.isSuperAdmin) {
+        return false;
+      }
+      const ownerId = func.creator;
+      const userId = this.userInfo && this.userInfo.id;
+      if (ownerId == null || ownerId === 0 || ownerId === '0' || userId == null) {
+        return false;
+      }
+      return String(ownerId) !== String(userId);
+    },
     deselectAll() {
-      this.selectedNames = [];
-      this.currentFunction = null;
+      this.selectedNames = this.allFunctions
+        .filter((func) => this.isLockedKnowledge(func) && this.selectedNames.includes(func.name))
+        .map((func) => func.name);
+      this.currentFunction = this.selectedList[0] || null;
     },
 
     closeDialog() {

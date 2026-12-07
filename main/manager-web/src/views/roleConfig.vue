@@ -614,6 +614,7 @@ export default {
       currentVersionLoaded: false,
       pluginMetadataReady: false,
       pluginMetadataLoading: null,
+      pluginMetadataAgentId: '',
       // 功能状态
       featureStatus: {
         vad: false, // 语言检测活动功能状态
@@ -1074,7 +1075,7 @@ export default {
             this.agentFunctionsLoaded = true;
             this.agentConfigLoaded = true;
 
-            const metadataPromise = this.pluginMetadataReady
+            const metadataPromise = this.pluginMetadataReady && this.pluginMetadataAgentId === (agentId || '')
               ? Promise.resolve(true)
               : this.fetchAllFunctions({ showError: options.showError });
             metadataPromise.then((metadataReady) => {
@@ -1454,13 +1455,17 @@ export default {
       }
     },
     fetchAllFunctions(options = {}) {
-      if (this.pluginMetadataReady) {
+      const agentId = this.$route.query.agentId || '';
+      if (this.pluginMetadataReady && this.pluginMetadataAgentId === agentId) {
         return Promise.resolve(true);
       }
-      if (this.pluginMetadataLoading) {
+      if (this.pluginMetadataLoading && this.pluginMetadataAgentId === agentId) {
         return this.pluginMetadataLoading;
       }
+      this.pluginMetadataReady = false;
+      this.pluginMetadataAgentId = agentId;
 
+      const requestAgentId = agentId;
       this.pluginMetadataLoading = new Promise((resolve) => {
         let settled = false;
         const finish = (ready, error) => {
@@ -1468,6 +1473,10 @@ export default {
             return;
           }
           settled = true;
+          if (this.pluginMetadataAgentId !== requestAgentId) {
+            resolve(false);
+            return;
+          }
           this.pluginMetadataReady = ready;
           if (!ready && options.showError !== false) {
             this.$message.error(error?.data?.msg || error?.msg || i18n.t("roleConfig.fetchPluginsFailed"));
@@ -1475,12 +1484,16 @@ export default {
           resolve(ready);
         };
 
-        Api.model.getPluginFunctionList(null, ({ data }) => {
+        Api.model.getPluginFunctionList({ agentId }, ({ data }) => {
           if (data?.code !== 0) {
             finish(false, data);
             return;
           }
           try {
+            if (this.pluginMetadataAgentId !== requestAgentId) {
+              finish(false);
+              return;
+            }
             this.allFunctions = (data.data || []).map((item) => {
               const fieldsMeta = this.parsePluginFields(item.fields);
               const params = fieldsMeta.reduce((result, field) => {
@@ -1497,7 +1510,9 @@ export default {
           }
         }, (error) => finish(false, error));
       }).finally(() => {
-        this.pluginMetadataLoading = null;
+        if (this.pluginMetadataAgentId === requestAgentId) {
+          this.pluginMetadataLoading = null;
+        }
       });
 
       return this.pluginMetadataLoading;

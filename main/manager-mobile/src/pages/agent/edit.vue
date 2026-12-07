@@ -1078,8 +1078,8 @@ async function saveAgent() {
   }
 }
 
-function loadPluginFunctions() {
-  getPluginFunctions().then((res) => {
+function loadPluginFunctions(targetAgentId = agentId.value) {
+  getPluginFunctions(targetAgentId || undefined).then((res) => {
     const processedFunctions = res?.map((item) => {
       const meta = JSON.parse(item.fields || '[]')
       const params = meta.reduce((m: any, f: any) => {
@@ -1258,7 +1258,7 @@ onMounted(async () => {
   await Promise.all([
     loadRoleTemplates(),
     loadModelOptions(),
-    loadPluginFunctions(),
+    loadPluginFunctions(agentId.value),
   ])
 
   // 然后加载智能体详情，这样可以正确映射显示名称

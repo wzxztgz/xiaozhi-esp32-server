@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from config.logger import setup_logging
 from core.utils.device_location import configured_default_location, usable_city
+from core.utils.tts_language import locks_german, selected_tts_voice
 from jinja2 import Template
 
 TAG = __name__
@@ -362,13 +363,16 @@ class PromptManager:
                         self.cache_manager.get(self.CacheType.WEATHER, weather_key) or ""
                     )
 
-            # 获取TTS选择的语言，默认值为中文
-            language = (
-                self.config.get("TTS", {})
-                .get(self.config.get("selected_module", {}).get("TTS", ""), {})
-                .get("language")
-                or "中文"
+            # 获取TTS选择的语言，默认值为中文。德语音色锁定德语，不再跟随用户临时换语种。
+            tts_config = self.config.get("TTS", {}).get(
+                self.config.get("selected_module", {}).get("TTS", ""), {}
             )
+            language = tts_config.get("language") or "中文"
+            lock_output_language = locks_german(
+                language, selected_tts_voice(tts_config)
+            )
+            if lock_output_language:
+                language = "德语"
             self.logger.bind(tag=TAG).debug(f"获取到选择的语言: {language}")
 
             # 替换模板变量
@@ -386,6 +390,7 @@ class PromptManager:
                 client_ip=client_ip,
                 dynamic_context=self.context_data,
                 language=language,
+                lock_output_language=lock_output_language,
                 *args,
                 **kwargs,
             )

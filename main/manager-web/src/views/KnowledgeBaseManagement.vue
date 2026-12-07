@@ -74,6 +74,12 @@
                     </div>
                   </div>
                   <div class="kb-card-desc">{{ kb.description || '-' }}</div>
+                  <div v-if="isSuperAdmin" class="kb-publish-row" @click.stop>
+                    <span v-if="kb.published === 1" class="kb-published-tag">{{ $t('knowledgeBaseManagement.published') }}</span>
+                    <button type="button" class="kb-publish-btn" @click.stop="togglePublish(kb)">
+                      {{ kb.published === 1 ? $t('knowledgeBaseManagement.unpublish') : $t('knowledgeBaseManagement.publish') }}
+                    </button>
+                  </div>
                 </div>
                 <div v-if="filteredKnowledgeBases.length === 0 && !loading" class="kb-empty">
                   <p>{{ $t('knowledgeBaseManagement.noData') }}</p>
@@ -257,6 +263,7 @@ import ManualIcon from "@/components/ManualIcon.vue";
 import CustomDialog from "@/components/CustomDialog.vue";
 import CustomPagination from "@/components/CustomPagination.vue";
 import CustomButton from "@/components/CustomButton.vue";
+import { mapState } from "vuex";
 
 export default {
   components: { HeaderBar, VersionFooter, KnowledgeBaseDialog, KnowledgeBaseItem, ManualIcon, CustomDialog, CustomPagination, CustomButton },
@@ -295,6 +302,12 @@ export default {
     };
   },
   computed: {
+    ...mapState({
+      userInfo: (state) => state.userInfo,
+    }),
+    isSuperAdmin() {
+      return Boolean(this.userInfo && (this.userInfo.superAdmin || this.userInfo.roleType === 1));
+    },
     filteredKnowledgeBases() {
       return this.knowledgeBases;
     },
@@ -371,6 +384,38 @@ export default {
         ragModelId: kb.ragModelId
       };
       this.dialogVisible = true;
+    },
+
+    togglePublish(kb) {
+      const publishing = kb.published !== 1;
+      if (publishing && kb.status !== 1) {
+        this.$message.warning(this.$t('knowledgeBaseManagement.publishRequiresEnabled'));
+        return;
+      }
+      const message = publishing
+        ? this.$t('knowledgeBaseManagement.publishConfirm')
+        : this.$t('knowledgeBaseManagement.unpublishConfirm');
+      this.$confirm(message, this.$t('message.warning'), {
+        confirmButtonText: this.$t('knowledgeBaseDialog.confirm'),
+        cancelButtonText: this.$t('knowledgeBaseDialog.cancel'),
+        type: 'warning'
+      }).then(() => {
+        Api.knowledgeBase.publishKnowledgeBase(kb.datasetId, publishing ? 1 : 0, (res) => {
+          if (res.data && res.data.code === 0) {
+            kb.published = publishing ? 1 : 0;
+            if (this.selectedKb && this.selectedKb.datasetId === kb.datasetId) {
+              this.selectedKb = { ...this.selectedKb, published: kb.published };
+            }
+            this.$message.success(publishing
+              ? this.$t('knowledgeBaseManagement.publishSuccess')
+              : this.$t('knowledgeBaseManagement.unpublishSuccess'));
+          } else {
+            this.$message.error(res.data?.msg || this.$t('knowledgeBaseManagement.publishFailed'));
+          }
+        }, (err) => {
+          this.$message.error(err?.data?.msg || this.$t('knowledgeBaseManagement.publishFailed'));
+        });
+      }).catch(() => {});
     },
 
     handleStatusChange(kb) {
@@ -966,6 +1011,32 @@ export default {
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
+}
+
+.kb-publish-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.kb-published-tag {
+  font-size: 12px;
+  line-height: 20px;
+  color: #2f5bff;
+  background: #eef2ff;
+  border-radius: 10px;
+  padding: 0 8px;
+}
+
+.kb-publish-btn {
+  border: none;
+  background: transparent;
+  color: #2f5bff;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0;
+  cursor: pointer;
 }
 
 .kb-card-desc {

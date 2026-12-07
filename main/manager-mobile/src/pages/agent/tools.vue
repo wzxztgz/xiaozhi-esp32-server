@@ -12,10 +12,11 @@
 import { useMessage } from 'wot-design-uni/components/wd-message-box'
 import { getMcpAddress, getMcpTools } from '@/api/agent/agent'
 import { t } from '@/i18n'
-import { usePluginStore } from '@/store'
+import { usePluginStore, useUserStore } from '@/store'
 
 const message = useMessage()
 const pluginStore = usePluginStore()
+const userStore = useUserStore()
 
 const segmentedList = ref<string[]>([t('agent.tools.notSelected'), t('agent.tools.selected')])
 const currentSegmented = ref(t('agent.tools.notSelected'))
@@ -66,6 +67,8 @@ async function mergeFunctions() {
     return {
       id: mapping.pluginId,
       name: meta.name,
+      modelType: meta.modelType,
+      creator: meta.creator,
       params: normalizeFunctionParams(mapping.paramInfo, meta.params),
       fieldsMeta: meta.fieldsMeta,
     }
@@ -106,6 +109,8 @@ function selectFunction(func: any) {
   selectedList.value = [...selectedList.value, {
     id: func.id,
     name: func.name,
+    modelType: func.modelType,
+    creator: func.creator,
     params: normalizeFunctionParams(func.params),
     fieldsMeta: func.fieldsMeta,
   }]
@@ -117,7 +122,20 @@ function selectFunction(func: any) {
 }
 
 // 从已选中移除插件
+function isLockedKnowledge(func: any) {
+  const user = userStore.userInfo
+  const superAdmin = Boolean(user?.superAdmin) || (user as any)?.roleType === 1
+  if (superAdmin || func?.modelType !== 'Rag')
+    return false
+  const ownerId = func?.creator
+  if (ownerId == null || ownerId === 0 || ownerId === '0' || user?.id == null)
+    return false
+  return String(ownerId) !== String(user.id)
+}
+
 function removeFunction(func: any) {
+  if (isLockedKnowledge(func))
+    return
   // 从已选列表中移除
   selectedList.value = selectedList.value.filter(item => item.id !== func.id)
 
@@ -393,6 +411,7 @@ onMounted(async () => {
                       </view>
                       <!-- 移除按钮 -->
                       <view
+                        v-if="!isLockedKnowledge(func)"
                         class="h-[60rpx] w-[60rpx] flex items-center justify-center rounded-full bg-[#ff4757]"
                         @click="removeFunction(func)"
                       >

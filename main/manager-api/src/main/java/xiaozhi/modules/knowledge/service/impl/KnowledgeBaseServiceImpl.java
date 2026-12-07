@@ -30,7 +30,10 @@ import xiaozhi.modules.knowledge.service.KnowledgeBaseService;
 import xiaozhi.modules.model.dao.ModelConfigDao;
 import xiaozhi.modules.model.entity.ModelConfigEntity;
 import xiaozhi.modules.model.service.ModelConfigService;
+import xiaozhi.common.user.UserDetail;
 import xiaozhi.modules.security.user.SecurityUser;
+import xiaozhi.modules.sys.enums.SuperAdminEnum;
+import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -182,6 +185,57 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
     }
 
     @Override
+    public KnowledgeBaseEntity findByIdOrDatasetId(String id) {
+        if (StringUtils.isBlank(id)) {
+            return null;
+        }
+        KnowledgeBaseEntity entity = knowledgeBaseDao.selectById(id);
+        if (entity != null) {
+            return entity;
+        }
+        return knowledgeBaseDao.selectOne(new QueryWrapper<KnowledgeBaseEntity>()
+                .eq("dataset_id", id)
+                .last("limit 1"));
+    }
+
+    @Override
+    public List<KnowledgeBaseEntity> listPublished() {
+        return knowledgeBaseDao.selectList(new QueryWrapper<KnowledgeBaseEntity>()
+                .eq("published", 1)
+                .eq("status", 1));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public KnowledgeBaseDTO publish(String datasetId, boolean published) {
+        if (!isCurrentUserSuperAdmin()) {
+            throw new RenException(ErrorCode.NO_PERMISSION);
+        }
+        KnowledgeBaseEntity entity = findByIdOrDatasetId(datasetId);
+        if (entity == null) {
+            throw new RenException(ErrorCode.Knowledge_Base_RECORD_NOT_EXISTS);
+        }
+        Long currentUserId = SecurityUser.getUserId();
+        if (entity.getCreator() == null || currentUserId == null || !currentUserId.equals(entity.getCreator())) {
+            throw new RenException(ErrorCode.NO_PERMISSION);
+        }
+        if (published && (entity.getStatus() == null || entity.getStatus() != 1)) {
+            throw new RenException("请先启用知识库，再发布给全部用户");
+        }
+        entity.setPublished(published ? 1 : 0);
+        knowledgeBaseDao.updateById(entity);
+        redisUtils.delete(RedisKeys.getKnowledgeBaseCacheKey(entity.getId()));
+        return ConvertUtils.sourceToTarget(entity, KnowledgeBaseDTO.class);
+    }
+
+    private boolean isCurrentUserSuperAdmin() {
+        UserDetail user = SecurityUser.getUser();
+        return user != null
+                && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                        || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()));
+    }
+
+    @Override
     public KnowledgeBaseDTO getByDatasetId(String datasetId) {
         if (StringUtils.isBlank(datasetId)) {
             throw new RenException(ErrorCode.PARAMS_GET_ERROR);
@@ -239,6 +293,7 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
             entity.setId(datasetId);
             entity.setDatasetId(datasetId);
             entity.setStatus(1); // Default Enabled
+            entity.setPublished(0);
 
             // ✅ FULL PERSISTENCE: 严格全量回写 (User Requirement)
             // 使用强类型 DTO 属性获取，不再从 Map 中手动解析 Key
@@ -361,7 +416,9 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
             }
         }
 
+        Integer publishedFlag = entity.getPublished();
         BeanUtils.copyProperties(dto, entity);
+        entity.setPublished(publishedFlag);
         knowledgeBaseDao.updateById(entity);
 
         // Clean cache

@@ -105,6 +105,16 @@ public class KnowledgeBaseController {
         return new Result<KnowledgeBaseDTO>().ok(resp);
     }
 
+    @PutMapping("/{dataset_id}/publish")
+    @Operation(summary = "发布或取消发布知识库。发布后全部用户的智能体自动生效，无需挂载")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<KnowledgeBaseDTO> publish(@PathVariable("dataset_id") String datasetId,
+            @RequestBody KnowledgeBaseDTO knowledgeBaseDTO) {
+        boolean published = knowledgeBaseDTO != null && Integer.valueOf(1).equals(knowledgeBaseDTO.getPublished());
+        KnowledgeBaseDTO resp = knowledgeBaseService.publish(datasetId, published);
+        return new Result<KnowledgeBaseDTO>().ok(resp);
+    }
+
     @DeleteMapping("/{dataset_id}")
     @Operation(summary = "删除单个知识库")
     @Parameter(name = "dataset_id", description = "知识库ID", required = true)

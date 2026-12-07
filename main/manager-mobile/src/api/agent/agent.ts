@@ -118,8 +118,9 @@ export function updateAgent(id: string, data: Partial<AgentDetail> & { tagNames?
 }
 
 // 获取插件列表
-export function getPluginFunctions() {
-  return http.Get<any[]>(`/models/provider/plugin/names`, {
+export function getPluginFunctions(agentId?: string) {
+  const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : ''
+  return http.Get<any[]>(`/models/provider/plugin/names${query}`, {
     meta: {
       ignoreAuth: false,
       toast: false,

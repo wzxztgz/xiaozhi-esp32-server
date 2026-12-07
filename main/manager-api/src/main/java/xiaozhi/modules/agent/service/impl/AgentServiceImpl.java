@@ -767,9 +767,18 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
                 agentPluginMappingService.saveBatch(toInsert, IRepository.DEFAULT_BATCH_SIZE);
             }
 
-            // 5. 删除本次不在提交列表里的插件映射
-            List<Long> toDelete = existing.stream()
+            // 5. 删除本次不在提交列表里的插件映射。
+            // 普通用户的插件列表里没有别人的知识库，保存时会把超管绑定的知识库漏掉，这里保留。
+            List<AgentPluginMapping> omitted = existing.stream()
                     .filter(old -> !newPluginIds.contains(old.getPluginId()))
+                    .toList();
+            Set<String> keptForeignKnowledgeBases = isCurrentUserSuperAdmin()
+                    ? Set.of()
+                    : agentPluginMappingService.foreignKnowledgeBaseIds(
+                            omitted.stream().map(AgentPluginMapping::getPluginId).toList(),
+                            SecurityUser.getUserId());
+            List<Long> toDelete = omitted.stream()
+                    .filter(old -> !keptForeignKnowledgeBases.contains(old.getPluginId()))
                     .map(AgentPluginMapping::getId)
                     .toList();
             if (!toDelete.isEmpty()) {

@@ -48,11 +48,11 @@ def test_chinese_language_does_not_force_explicit_language():
     assert "explicit_language" not in additions
 
 
-def test_selected_language_wins_over_german_voice_prefix():
+def test_german_voice_forces_german_even_if_language_is_chinese():
     additions = _additions(
         _provider(language="普通话", private_voice="de_female_bv081_uranus_bigtts")
     )
-    assert "explicit_language" not in additions
+    assert additions["explicit_language"] == "de"
 
 
 def test_tts_1_does_not_inject_german_language():

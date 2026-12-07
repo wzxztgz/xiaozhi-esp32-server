@@ -16,6 +16,7 @@ from core.utils.pcm_silence_trimmer import PcmSilenceTrimmer
 from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
 from core.utils.performance_trace import log_perf, performance_trace_enabled
+from core.utils.tts_language import german_explicit_language
 
 
 TAG = __name__
@@ -74,20 +75,6 @@ EVENT_TTSSentenceStart = 350
 EVENT_TTSSentenceEnd = 351
 
 EVENT_TTSResponse = 352
-
-# 豆包语音合成 2.0：角色语言为德语时写入 additions.explicit_language=de。
-_SEED_TTS_2_EXPLICIT_LANGUAGE = {
-    "德语": "de",
-    "德文": "de",
-    "german": "de",
-    "de": "de",
-    "de-de": "de",
-}
-
-
-def _normalize_language_name(language) -> str:
-    text = str(language or "").strip()
-    return text.lower() if text.isascii() else text
 
 
 class Header:
@@ -859,16 +846,8 @@ class TTSProvider(TTSProviderBase):
         return await self.send_event(self.ws, header, optional, payload)
 
     def _explicit_language_code(self) -> str | None:
-        """seed-tts-2.0 在角色语言为德语时指定朗读语种。未选语言但音色是 de_ 时同样指定。"""
-        if self.resource_id != "seed-tts-2.0":
-            return None
-        language = _normalize_language_name(self.language)
-        if language:
-            return _SEED_TTS_2_EXPLICIT_LANGUAGE.get(language)
-        voice = str(self.voice or "")
-        if voice.startswith("de_"):
-            return "de"
-        return None
+        """德语音色或德语配置时只朗读德语，忽略角色里残留的其他语种。"""
+        return german_explicit_language(self.resource_id, self.language, self.voice)
 
     def _request_additions(self) -> dict:
         additions = dict(self.additions)

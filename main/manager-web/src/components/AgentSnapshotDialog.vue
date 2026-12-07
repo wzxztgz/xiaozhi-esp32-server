@@ -1327,7 +1327,7 @@ export default {
       }
 
       this.pluginMetadataLoading = new Promise((resolve) => {
-        Api.model.getPluginFunctionList(null, ({ data }) => {
+        Api.model.getPluginFunctionList({ agentId: this.agentId }, ({ data }) => {
           if (data.code === 0) {
             const metadata = {};
             (data.data || []).forEach((item) => {

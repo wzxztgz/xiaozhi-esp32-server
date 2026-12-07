@@ -124,6 +124,18 @@ export default {
    * @param {Function} callback - 回调函数
    * @param {Function} errorCallback - 错误回调
    */
+  publishKnowledgeBase(datasetId, published, callback, errorCallback) {
+    makeApiRequest({
+      url: `${getServiceUrl()}/datasets/${datasetId}/publish`,
+      method: 'PUT',
+      data: { published },
+      headers: { 'Content-Type': 'application/json' },
+      callback: callback,
+      errorCallback: errorCallback,
+      errorMessage: '发布知识库失败'
+    });
+  },
+
   updateKnowledgeBase(datasetId, data, callback, errorCallback) {
     console.log('updateKnowledgeBase called with datasetId:', datasetId, 'data:', data);
     console.log('API URL:', `${getServiceUrl()}/datasets/${datasetId}`);

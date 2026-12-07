@@ -63,6 +63,9 @@ public class KnowledgeBaseEntity {
     @Schema(description = "状态(0:禁用 1:启用)")
     private Integer status;
 
+    @Schema(description = "是否发布给全部用户(0否 1是)，发布后无需逐个智能体挂载")
+    private Integer published;
+
     @Schema(description = "创建者")
     @TableField(fill = FieldFill.INSERT)
     private Long creator;

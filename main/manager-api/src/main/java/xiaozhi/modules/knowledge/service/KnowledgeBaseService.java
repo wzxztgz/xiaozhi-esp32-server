@@ -57,6 +57,28 @@ public interface KnowledgeBaseService extends BaseService<KnowledgeBaseEntity> {
     KnowledgeBaseDTO getByDatasetId(String datasetId);
 
     /**
+     * 按本地主键或 RAGFlow datasetId 查找知识库，不按创建人过滤。
+     *
+     * @param id 插件映射里保存的知识库 ID
+     * @return 知识库，不存在时返回 null
+     */
+    KnowledgeBaseEntity findByIdOrDatasetId(String id);
+
+    /**
+     * 已发布且启用的知识库。这些库会下发给全部智能体，不看创建人，也不要求插件映射。
+     */
+    List<KnowledgeBaseEntity> listPublished();
+
+    /**
+     * 超级管理员发布或取消发布自己的知识库。
+     *
+     * @param datasetId 知识库 ID
+     * @param published true 发布给全部用户
+     * @return 更新后的知识库
+     */
+    KnowledgeBaseDTO publish(String datasetId, boolean published);
+
+    /**
      * 根据知识库ID集合查询知识库
      *
      * @param datasetIdList 知识库ID集合

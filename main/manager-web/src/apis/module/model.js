@@ -401,8 +401,10 @@ export default {
   // 获取插件列表
   getPluginFunctionList(params, callback, onTerminalFailure, retryCount = 0, retryStartedAt = 0) {
     const retryWindowStartedAt = retryStartedAt || Date.now();
+    const agentId = params && params.agentId ? String(params.agentId) : '';
+    const query = agentId ? `?agentId=${encodeURIComponent(agentId)}` : '';
     const request = RequestService.sendRequest()
-      .url(`${getServiceUrl()}/models/provider/plugin/names`)
+      .url(`${getServiceUrl()}/models/provider/plugin/names${query}`)
       .method('GET')
       .success((res) => {
         RequestService.clearRequestTime()

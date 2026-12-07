@@ -884,7 +884,7 @@ async function ensureMetadata() {
   })
 
   try {
-    const plugins = await getPluginFunctions()
+    const plugins = await getPluginFunctions(props.agentId || undefined)
     plugins.forEach((plugin) => {
       pluginNameMap.value[plugin.id] = plugin.name
     })

@@ -6,6 +6,17 @@
         SELECT COUNT(*) FROM ai_device WHERE agent_id = #{agentId}
     </select>
 
+    <select id="selectAgentIdsWithoutDevices" resultType="java.lang.String">
+        SELECT a.id
+        FROM ai_agent a
+        WHERE NOT EXISTS (
+            SELECT 1 FROM ai_device d WHERE d.agent_id = a.id
+        )
+        <if test="userId != null">
+            AND a.user_id = #{userId}
+        </if>
+    </select>
+
     <resultMap id="AgentInfoMap" type="xiaozhi.modules.agent.vo.AgentInfoVO">
         <id column="id"           property="id"/>
         <result column="userId"    property="userId"/>

@@ -1,5 +1,7 @@
 package xiaozhi.modules.agent.dao;
 
+import java.util.List;
+
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -17,6 +19,14 @@ public interface AgentDao extends BaseDao<AgentEntity> {
      * @return 设备数量
      */
     Integer getDeviceCountByAgentId(@Param("agentId") String agentId);
+
+    /**
+     * 查询未绑定任何设备的智能体 ID。userId 为空时查询全部账号。
+     *
+     * @param userId 所属用户 ID，可为空
+     * @return 智能体 ID 列表
+     */
+    List<String> selectAgentIdsWithoutDevices(@Param("userId") Long userId);
 
     /**
      * 根据设备MAC地址查询对应设备的默认智能体信息

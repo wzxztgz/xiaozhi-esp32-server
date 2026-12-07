@@ -72,6 +72,13 @@
                   />
                 </el-select>
               </div>
+              <el-button
+                v-if="isSuperAdmin"
+                icon="el-icon-delete"
+                class="cleanup-empty-agent-btn"
+                :loading="isCleaningEmptyAgents"
+                @click="confirmCleanupEmptyAgents"
+              >{{ $t('home.cleanupEmptyAgents') }}</el-button>
               <el-button icon="el-icon-plus" class="add-device-btn" @click="showAddDialog">{{ $t('home.addAgent') }}</el-button>
             </div>
           </div>
@@ -226,6 +233,7 @@ export default {
       deleteTargetAgentName: '',
       deleteAgentConfirmText: '',
       isDeletingAgent: false,
+      isCleaningEmptyAgents: false,
     }
   },
 
@@ -527,6 +535,45 @@ export default {
       this.deleteAgentConfirmText = '';
       this.isDeletingAgent = false;
     },
+    confirmCleanupEmptyAgents() {
+      if (this.isCleaningEmptyAgents) return;
+      const message = this.isFilteredByAccount
+        ? this.$t('home.cleanupEmptyAgentsConfirmFiltered', { account: this.activeFilteredAccountLabel })
+        : this.$t('home.cleanupEmptyAgentsConfirm');
+      this.$confirm(message, this.$t('home.cleanupEmptyAgentsTitle'), {
+        confirmButtonText: this.$t('button.ok'),
+        cancelButtonText: this.$t('button.cancel'),
+        type: 'warning',
+      }).then(() => {
+        this.cleanupEmptyAgents();
+      }).catch(() => {});
+    },
+    cleanupEmptyAgents() {
+      this.isCleaningEmptyAgents = true;
+      Api.agent.cleanupAgentsWithoutDevices(this.activeFilterUserId, (res) => {
+        this.isCleaningEmptyAgents = false;
+        if (res.data.code === 0) {
+          const count = Number(res.data.data) || 0;
+          this.$message.success({
+            message: this.$t('home.cleanupEmptyAgentsSuccess', { count }),
+            showClose: true
+          });
+          this.fetchAgentList();
+        } else {
+          this.$message.error({
+            message: res.data.msg || this.$t('home.cleanupEmptyAgentsFailed'),
+            showClose: true
+          });
+        }
+      }, (err) => {
+        this.isCleaningEmptyAgents = false;
+        const msg = err && err.data && err.data.msg;
+        this.$message.error({
+          message: msg || this.$t('home.cleanupEmptyAgentsFailed'),
+          showClose: true
+        });
+      });
+    },
     confirmDeleteAgent() {
       if (!this.isDeleteAgentNameMatched || this.isDeletingAgent) return;
 
@@ -724,6 +771,14 @@ export default {
   margin-left: 10px;
   background: #3375fd;
   border-radius: 20px;
+}
+
+.cleanup-empty-agent-btn {
+  margin-left: 10px;
+  border-radius: 20px;
+  color: #f56c6c;
+  background: #fff;
+  border-color: #fbc4c4;
 }
 
 .account-filter-container {

@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': 'Agenteninformationen konnten nicht bestätigt werden. Bitte aktualisieren und erneut versuchen.',
   'home.deleteSuccess': 'Löschen erfolgreich',
   'home.deleteFailed': 'Löschen fehlgeschlagen',
+  'home.cleanupEmptyAgents': 'Leere Agenten entfernen',
+  'home.cleanupEmptyAgentsTitle': 'Agenten ohne Geräte entfernen',
+  'home.cleanupEmptyAgentsConfirm': 'Dadurch werden alle Agenten ohne gebundenes Gerät gelöscht, einschließlich Chatverlauf und Konfiguration. Dies kann nicht rückgängig gemacht werden.',
+  'home.cleanupEmptyAgentsConfirmFiltered': 'Dadurch werden Agenten ohne gebundenes Gerät unter dem Konto „{account}“ gelöscht, einschließlich Chatverlauf und Konfiguration. Dies kann nicht rückgängig gemacht werden.',
+  'home.cleanupEmptyAgentsSuccess': '{count} Agenten ohne Geräte entfernt',
+  'home.cleanupEmptyAgentsFailed': 'Bereinigung fehlgeschlagen',
   'home.enableMemory': 'Bitte aktivieren Sie zuerst den Speicher auf der \"Rolle konfigurieren\" Seite',
 
   // Parameter management page text

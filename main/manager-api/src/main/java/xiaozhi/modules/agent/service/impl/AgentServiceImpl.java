@@ -281,8 +281,44 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteAgent(String agentId) {
+        deleteAgentInternal(agentId, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int deleteAgentsWithoutDevices(Long userId) {
+        if (!isCurrentUserSuperAdmin()) {
+            throw new RenException(ErrorCode.NO_PERMISSION);
+        }
+        List<String> agentIds = agentDao.selectAgentIdsWithoutDevices(userId);
+        if (CollUtil.isEmpty(agentIds)) {
+            return 0;
+        }
+        int deleted = 0;
+        for (String agentId : agentIds) {
+            if (StringUtils.isBlank(agentId)) {
+                continue;
+            }
+            if (deleteAgentInternal(agentId, true)) {
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
+    /**
+     * @param skipIfHasDevices 为 true 时，锁定后若已有设备则保留该智能体
+     * @return 是否删除了智能体
+     */
+    private boolean deleteAgentInternal(String agentId, boolean skipIfHasDevices) {
         if (agentDao.selectByIdForUpdate(agentId) == null) {
-            return;
+            return false;
+        }
+        if (skipIfHasDevices) {
+            Integer deviceCount = agentDao.getDeviceCountByAgentId(agentId);
+            if (deviceCount != null && deviceCount > 0) {
+                return false;
+            }
         }
         deviceService.deleteByAgentId(agentId);
         agentChatHistoryService.deleteByAgentId(agentId, true, true);
@@ -292,6 +328,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         agentTagService.deleteAgentTags(agentId);
         agentSnapshotService.deleteByAgentId(agentId);
         deleteById(agentId);
+        return true;
     }
 
     @Override

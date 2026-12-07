@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': 'Không thể xác nhận thông tin tác nhân. Vui lòng tải lại rồi thử lại.',
   'home.deleteSuccess': 'Xóa thành công',
   'home.deleteFailed': 'Xóa thất bại',
+  'home.cleanupEmptyAgents': 'Xóa tác nhân không thiết bị',
+  'home.cleanupEmptyAgentsTitle': 'Xóa tác nhân không có thiết bị',
+  'home.cleanupEmptyAgentsConfirm': 'Thao tác này xóa mọi tác nhân chưa gắn thiết bị, gồm lịch sử trò chuyện và cấu hình, và không thể hoàn tác.',
+  'home.cleanupEmptyAgentsConfirmFiltered': 'Thao tác này xóa các tác nhân chưa gắn thiết bị thuộc tài khoản "{account}", gồm lịch sử trò chuyện và cấu hình, và không thể hoàn tác.',
+  'home.cleanupEmptyAgentsSuccess': 'Đã xóa {count} tác nhân không có thiết bị',
+  'home.cleanupEmptyAgentsFailed': 'Dọn dẹp thất bại',
   'home.enableMemory': 'Vui lòng bật bộ nhớ trong trang \"Cấu hình vai trò\" trước',
 
   // Parameter management page text

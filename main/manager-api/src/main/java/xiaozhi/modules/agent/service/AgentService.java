@@ -167,6 +167,15 @@ public interface AgentService extends BaseService<AgentEntity> {
     void deleteAgentById(String agentId, Long userId);
 
     /**
+     * 删除未绑定设备的智能体及其关联数据。仅超级管理员可调用。
+     * 锁定智能体后会再次确认设备数量，已绑定设备的智能体不会删除。
+     *
+     * @param userId 仅清理该用户的智能体；为空时清理全部账号
+     * @return 实际删除数量
+     */
+    int deleteAgentsWithoutDevices(Long userId);
+
+    /**
      * 更新智能体
      *
      * @param agentId        智能体ID

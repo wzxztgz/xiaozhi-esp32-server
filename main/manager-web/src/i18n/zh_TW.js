@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': '無法確認智能體資訊，請重新整理後再試',
   'home.deleteSuccess': '刪除成功',
   'home.deleteFailed': '刪除失敗',
+  'home.cleanupEmptyAgents': '清理空設備智能體',
+  'home.cleanupEmptyAgentsTitle': '清理空設備智能體',
+  'home.cleanupEmptyAgentsConfirm': '將刪除全部帳號下未綁定設備的智能體，包括聊天記錄和配置，且無法恢復。',
+  'home.cleanupEmptyAgentsConfirmFiltered': '將刪除帳號「{account}」下未綁定設備的智能體，包括聊天記錄和配置，且無法恢復。',
+  'home.cleanupEmptyAgentsSuccess': '已清理 {count} 個空設備智能體',
+  'home.cleanupEmptyAgentsFailed': '清理失敗',
   'home.enableMemory': '請先在「配置角色」介面開啟記憶',
 
   // 參數管理頁面文本

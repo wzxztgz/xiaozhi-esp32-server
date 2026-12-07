@@ -133,6 +133,25 @@ export default {
                 });
             }).send();
     },
+    // 清理未绑定设备的智能体。userId 为空时清理全部账号
+    cleanupAgentsWithoutDevices(userId, callback, onError) {
+        const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
+        RequestService.sendRequest()
+            .url(`${getServiceUrl()}/agent/cleanup-without-devices${query}`)
+            .method('POST')
+            .success((res) => {
+                RequestService.clearRequestTime();
+                callback(res);
+            })
+            .fail((err) => {
+                RequestService.clearRequestTime();
+                if (onError) onError(err);
+            })
+            .networkFail((err) => {
+                RequestService.clearRequestTime();
+                if (onError) onError(err);
+            }).send();
+    },
     // 删除智能体
     deleteAgent(agentId, callback) {
         RequestService.sendRequest()

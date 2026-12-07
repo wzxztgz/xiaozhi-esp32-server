@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': 'Não foi possível confirmar as informações do agente. Atualize a página e tente novamente.',
   'home.deleteSuccess': 'Excluído com sucesso',
   'home.deleteFailed': 'Falha ao excluir',
+  'home.cleanupEmptyAgents': 'Remover agentes vazios',
+  'home.cleanupEmptyAgentsTitle': 'Remover agentes sem dispositivos',
+  'home.cleanupEmptyAgentsConfirm': 'Isto exclui todos os agentes sem dispositivo vinculado, incluindo histórico de conversa e configuração. Esta ação não pode ser desfeita.',
+  'home.cleanupEmptyAgentsConfirmFiltered': 'Isto exclui os agentes sem dispositivo vinculado da conta "{account}", incluindo histórico de conversa e configuração. Esta ação não pode ser desfeita.',
+  'home.cleanupEmptyAgentsSuccess': '{count} agentes sem dispositivos foram removidos',
+  'home.cleanupEmptyAgentsFailed': 'Falha na limpeza',
   'home.enableMemory': 'Por favor, ative a memória na página "Configurar Papel" primeiro',
 
   // Página de gerenciamento de parâmetros

@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': 'Unable to confirm agent information. Please refresh and try again.',
   'home.deleteSuccess': 'Delete successful',
   'home.deleteFailed': 'Delete failed',
+  'home.cleanupEmptyAgents': 'Remove Empty Agents',
+  'home.cleanupEmptyAgentsTitle': 'Remove Agents Without Devices',
+  'home.cleanupEmptyAgentsConfirm': 'This deletes every agent that has no bound device, including chat history and configuration. This cannot be undone.',
+  'home.cleanupEmptyAgentsConfirmFiltered': 'This deletes agents under account "{account}" that have no bound device, including chat history and configuration. This cannot be undone.',
+  'home.cleanupEmptyAgentsSuccess': 'Removed {count} agents without devices',
+  'home.cleanupEmptyAgentsFailed': 'Cleanup failed',
   'home.enableMemory': 'Please enable memory in the "Config Role" page first',
 
   // Parameter management page text

@@ -52,7 +52,7 @@ from core.utils.prompt_manager import PromptManager
 from core.utils.voiceprint_provider import VoiceprintProvider
 from core.utils.util import get_system_error_response
 from core.utils import textUtils
-from core.utils.performance_trace import log_perf
+from core.utils.performance_trace import log_perf, performance_trace_enabled
 
 
 TAG = __name__
@@ -2120,6 +2120,8 @@ class ConnectionHandler:
         if self._audio_rx_turn_logged:
             return
         self._audio_rx_turn_logged = True
+        if not performance_trace_enabled(self):
+            return
         server_ms = int(time.time() * 1000)
         self.logger.bind(tag=TAG).info(
             f"开始收到设备端音频 server_ms={server_ms} source={source}"

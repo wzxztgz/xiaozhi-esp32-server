@@ -917,7 +917,7 @@ TTS:
     additions:
       post_process:
         pitch: 0  # 音高(-12~12)
-    # language: "中文"  # 指定输出语种,如:中文、英语、日语、韩语等,请根据所选音色支持的语言进行设置,不填则默认为中文
+    # language: "中文"  # 指定输出语种,如:中文、英语、德语。德语请使用 Stella / Sven，服务端会设置 explicit_language=de
   CosyVoiceSiliconflow:
     type: siliconflow
     # 硅基流动TTS

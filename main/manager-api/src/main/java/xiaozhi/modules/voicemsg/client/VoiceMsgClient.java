@@ -232,13 +232,16 @@ public class VoiceMsgClient {
             Map<String, Object> body) {
         long startNano = System.nanoTime();
         HttpHeaders headers = buildHeaders(cfg.token(), method, requestId);
-        String requestParams = describeRequest(method, uri, body);
+        String requestParams = describeRequest(method, uri, headers, body);
 
         VoiceMsgApiResponse lastResponse = null;
         for (int attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
             long retryAfterMs = 0L;
             try {
+                log.info("voice_msg api request: attempt={} {}", attempt + 1, requestParams);
                 RawHttpResponse raw = httpExecutor.execute(method, uri, headers, body, cfg.timeoutMs());
+                log.info("voice_msg api response: attempt={} {} status={} headers={} body={}",
+                        attempt + 1, requestParams, raw.statusCode(), raw.headers(), raw.body());
                 lastResponse = parseResponse(raw, requestId, requestParams);
                 if (!shouldRetry(lastResponse)) {
                     logFailure(lastResponse, requestParams, false);
@@ -293,7 +296,7 @@ public class VoiceMsgClient {
                 stage, requestParams, response.httpStatus(), response.code(), response.message());
     }
 
-    private String describeRequest(HttpMethod method, URI uri, Map<String, Object> body) {
+    private String describeRequest(HttpMethod method, URI uri, HttpHeaders headers, Map<String, Object> body) {
         String bodyText = "";
         if (body != null && !body.isEmpty()) {
             try {
@@ -301,11 +304,8 @@ public class VoiceMsgClient {
             } catch (Exception e) {
                 bodyText = String.valueOf(body);
             }
-            if (bodyText.length() > 2000) {
-                bodyText = bodyText.substring(0, 2000) + "...";
-            }
         }
-        return "method=" + method + " uri=" + uri + (bodyText.isEmpty() ? "" : " body=" + bodyText);
+        return "method=" + method + " uri=" + uri + " headers=" + headers + " body=" + bodyText;
     }
 
     private VoiceMsgApiResponse parseResponse(RawHttpResponse raw, String requestId, String requestParams) {
@@ -321,7 +321,7 @@ public class VoiceMsgClient {
             JsonNode root = objectMapper.readTree(payload);
             if (!root.isObject() || !root.has("code")) {
                 log.error("voice_msg non-contract json: status={} reqId={} {} resp={}",
-                        raw.statusCode(), requestId, requestParams, abbreviate(payload));
+                        raw.statusCode(), requestId, requestParams, payload);
                 return new VoiceMsgApiResponse(
                         raw.statusCode(), requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, replayed, true);
             }
@@ -333,7 +333,7 @@ public class VoiceMsgClient {
             return new VoiceMsgApiResponse(raw.statusCode(), respReqId, code, message, data, replayed, uncertain);
         } catch (Exception e) {
             log.error("voice_msg invalid json response: status={} reqId={} {} resp={}",
-                    raw.statusCode(), requestId, requestParams, abbreviate(payload));
+                    raw.statusCode(), requestId, requestParams, payload);
             return new VoiceMsgApiResponse(
                     raw.statusCode(), requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, replayed, true);
         }
@@ -512,14 +512,6 @@ public class VoiceMsgClient {
         } catch (NumberFormatException e) {
             return DEFAULT_TIMEOUT_MS;
         }
-    }
-
-    private static String abbreviate(String text) {
-        if (text == null) {
-            return "";
-        }
-        String compact = text.replaceAll("\\s+", " ").trim();
-        return compact.length() > 500 ? compact.substring(0, 500) + "..." : compact;
     }
 
     private static String textOrDefault(JsonNode node, String field, String defaultValue) {

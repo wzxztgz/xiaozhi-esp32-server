@@ -1,6 +1,9 @@
 """好友关系与语音留言 WebSocket 消息处理器（加好友 + 接收留言设备预留 TTS 播报接口）"""
 import asyncio
+import json
 from typing import Any, Dict, TYPE_CHECKING
+
+from config.logger import setup_logging
 
 from core.handle.textMessageHandler import TextMessageHandler
 from core.handle.textMessageType import TextMessageType
@@ -17,6 +20,7 @@ if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 
 TAG = __name__
+logger = setup_logging()
 
 
 class VoiceMsgMessageHandler(TextMessageHandler):
@@ -37,6 +41,9 @@ class VoiceMsgMessageHandler(TextMessageHandler):
         return task
 
     async def handle(self, conn: "ConnectionHandler", msg_json: Dict[str, Any]) -> None:
+        logger.bind(tag=TAG).info(
+            "设备语音留言上行: " + json.dumps(msg_json, ensure_ascii=False)
+        )
         action = str(msg_json.get("action") or "").strip()
         if action == "add_friends":
             self._spawn(self._handle_add_friends(conn, msg_json))

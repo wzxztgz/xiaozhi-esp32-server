@@ -57,11 +57,13 @@ async def send_voice_msg_event(conn: "ConnectionHandler", action: str, **fields:
     for key, val in fields.items():
         if val is not None:
             payload[key] = val
+    text = json.dumps(payload, ensure_ascii=False)
+    logger.bind(tag=TAG).info(f"设备语音留言下行: {text}")
     try:
-        await ws.send(json.dumps(payload, ensure_ascii=False))
+        await ws.send(text)
         return True
     except Exception as exc:
-        logger.bind(tag=TAG).warning(f"发送 voice_msg({action}) 失败: {exc}")
+        logger.bind(tag=TAG).warning(f"发送 voice_msg({action}) 失败: {text} err={exc}")
         return False
 
 
@@ -191,42 +193,79 @@ def _append_dialogue(
     dialogue.put(Message(role="assistant", content=content))
 
 
-def _payload_for_log(payload: Dict[str, Any]) -> str:
-    try:
-        text = json.dumps(payload, ensure_ascii=False)
-    except Exception:
-        text = str(payload)
-    if len(text) > 2000:
-        text = text[:2000] + "..."
-    return text
+def _format_http_request(request: httpx.Request) -> str:
+    """记录实际发出的方法、URL、全部 header 和 body。"""
+    body = request.content.decode("utf-8", errors="replace")
+    headers = {key: value for key, value in request.headers.items()}
+    return (
+        f"method={request.method} url={request.url} "
+        f"headers={json.dumps(headers, ensure_ascii=False)} body={body}"
+    )
+
+
+def _format_http_response(response: httpx.Response) -> str:
+    headers = {key: value for key, value in response.headers.items()}
+    return (
+        f"status={response.status_code} "
+        f"headers={json.dumps(headers, ensure_ascii=False)} body={response.text}"
+    )
+
+
+async def _post_json(client: httpx.AsyncClient, url: str, payload: Dict[str, Any], request_log: Dict[str, str], headers=None):
+    request = client.build_request(
+        "POST",
+        url,
+        json=payload,
+        headers=headers,
+        timeout=httpx.Timeout(10.0, connect=3.0),
+    )
+    request_log["text"] = _format_http_request(request)
+    logger.bind(tag=TAG).info(f"留言接口请求: {request_log['text']}")
+    return await client.send(request)
 
 
 async def post_manager_voice_msg_api(
     conn: "ConnectionHandler", endpoint: str, payload: Dict[str, Any]
 ) -> Optional[Dict[str, Any]]:
     """优先复用 ManageApiClient 单例请求 manager-api；单测或未初始化单例时回退读取 conn.config['manager-api']"""
-    from config.manage_api_client import ManageApiClient
+    from config.manage_api_client import DeviceBindException, DeviceNotFoundException, ManageApiClient, ManageApiError
 
-    request_log = f"endpoint={endpoint} payload={_payload_for_log(payload)}"
     if ManageApiClient._instance is not None and not ManageApiClient._closed:
+        response = None
+        request_log = {"text": ""}
         try:
             async with ManageApiClient._instance._build_client() as client:
-                return await ManageApiClient._instance._async_request(
-                    client,
-                    "POST",
-                    endpoint,
-                    json=payload,
-                    timeout=httpx.Timeout(10.0, connect=3.0),
+                response = await _post_json(client, endpoint.lstrip("/"), payload, request_log)
+                logger.bind(tag=TAG).info(
+                    f"留言接口响应: {request_log['text']} {_format_http_response(response)}"
                 )
+                response.raise_for_status()
+                result = response.json()
+                if result.get("code") == 10041:
+                    raise DeviceNotFoundException(result.get("msg"))
+                if result.get("code") == 10042:
+                    raise DeviceBindException(result.get("msg"))
+                if result.get("code") != 0:
+                    raise ManageApiError(result.get("code"), result.get("msg", "未知错误"), result.get("data"))
+                return result.get("data")
         except Exception as exc:
-            logger.bind(tag=TAG).error(f"调用留言接口失败: {request_log} err={exc}")
+            resp_log = f" {_format_http_response(response)}" if response is not None else ""
+            logger.bind(tag=TAG).error(f"调用留言接口失败: {request_log['text']}{resp_log} err={exc}")
             raise
+        finally:
+            if response is not None:
+                try:
+                    await response.aclose()
+                except Exception:
+                    pass
 
     api_config = (getattr(conn, "config", None) or {}).get("manager-api", {})
     api_url = (api_config.get("url") or "").rstrip("/")
     api_secret = api_config.get("secret") or ""
     if not api_url or not api_secret:
-        logger.bind(tag=TAG).error(f"manager-api 配置缺失: {request_log}")
+        logger.bind(tag=TAG).error(
+            f"manager-api 配置缺失: endpoint={endpoint} body={json.dumps(payload, ensure_ascii=False)}"
+        )
         return None
 
     url = f"{api_url}/{endpoint.lstrip('/')}"
@@ -234,19 +273,23 @@ async def post_manager_voice_msg_api(
         "Accept": "application/json",
         "Authorization": f"Bearer {api_secret}",
     }
+    response = None
+    request_log = {"text": ""}
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False
-        ) as client:
-            resp = await client.post(url, json=payload, headers=headers)
-            resp.raise_for_status()
-            body = resp.json()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False) as client:
+            response = await _post_json(client, url, payload, request_log, headers)
+            logger.bind(tag=TAG).info(
+                f"留言接口响应: {request_log['text']} {_format_http_response(response)}"
+            )
+            response.raise_for_status()
+            body = response.json()
     except Exception as exc:
-        logger.bind(tag=TAG).error(f"调用留言接口失败: {request_log} err={exc}")
+        resp_log = f" {_format_http_response(response)}" if response is not None else ""
+        logger.bind(tag=TAG).error(f"调用留言接口失败: {request_log['text']}{resp_log} err={exc}")
         raise
     if body.get("code") != 0:
         logger.bind(tag=TAG).warning(
-            f"manager-api 返回非0状态: {request_log} code={body.get('code')} msg={body.get('msg')}"
+            f"manager-api 返回非0状态: {request_log['text']} code={body.get('code')} msg={body.get('msg')}"
         )
         return None
     return body.get("data")

@@ -10,6 +10,7 @@ from core.utils import textUtils
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.audioRateController import AudioRateController
+from core.utils.performance_trace import performance_trace_enabled
 
 TAG = __name__
 # 音频帧时长（毫秒）
@@ -277,7 +278,7 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     packet_index = flow_control.get("packet_count", 0)
     sequence = flow_control.get("sequence", 0)
 
-    if packet_index == 0:
+    if packet_index == 0 and performance_trace_enabled(conn):
         server_ms = int(time.time() * 1000)
         conn.logger.bind(tag=TAG).info(
             f"开始下发设备端音频 server_ms={server_ms} bytes={len(opus_packet)}"

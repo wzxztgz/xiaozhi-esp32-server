@@ -7,9 +7,20 @@ the source of truth for calculating durations inside one server process.
 import time
 
 
+def performance_trace_enabled(conn) -> bool:
+    """Read the current server setting, including for existing connections."""
+    server = getattr(conn, "server", None)
+    config = getattr(server, "config", None)
+    if config is None:
+        config = getattr(conn, "config", None)
+    return ((config or {}).get("log") or {}).get("enable_performance_trace", False)
+
+
 def log_perf(conn, event: str, **fields) -> None:
     """Write one machine-readable performance timestamp without changing flow."""
     try:
+        if not performance_trace_enabled(conn):
+            return
         logger = getattr(conn, "logger", None)
         if logger is None:
             return
@@ -30,6 +41,8 @@ def log_perf(conn, event: str, **fields) -> None:
 def log_perf_at(conn, event: str, server_ms: int, monotonic_ms: int, **fields) -> None:
     """Log a timestamp captured earlier, for example the last voiced frame."""
     try:
+        if not performance_trace_enabled(conn):
+            return
         logger = getattr(conn, "logger", None)
         if logger is None:
             return

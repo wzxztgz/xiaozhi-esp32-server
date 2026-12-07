@@ -48,6 +48,8 @@ log:
   log_format_file: "{time:YYYY-MM-DD HH:mm:ss.SSS} - {version}_{selected_module} - {name} - {level} - {extra[tag]} - {message}"
   # 设置日志等级：INFO、DEBUG
   log_level: INFO
+  # 是否记录服务端语音性能埋点
+  enable_performance_trace: false
   # 设置日志路径
   log_dir: tmp
   # 设置日志文件

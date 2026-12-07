@@ -15,7 +15,7 @@ from core.providers.tts.base import TTSProviderBase
 from core.utils.pcm_silence_trimmer import PcmSilenceTrimmer
 from core.utils.tts import MarkdownCleaner, convert_percentage_to_range
 from core.providers.tts.dto.dto import SentenceType, ContentType, InterfaceType
-from core.utils.performance_trace import log_perf
+from core.utils.performance_trace import log_perf, performance_trace_enabled
 
 
 TAG = __name__
@@ -989,7 +989,7 @@ class TTSProvider(TTSProviderBase):
                         f"{trimmer.format_summary()}, "
                         f"opus_frames={self._session_opus_frames}/{raw_opus_frames}"
                     )
-                else:
+                elif performance_trace_enabled(self.conn):
                     log.info(
                         f"TTS静音裁剪汇总: session={session_id}, speaker={self.voice}, "
                         f"sr={cur_sr}, {trimmer.format_summary()}, "

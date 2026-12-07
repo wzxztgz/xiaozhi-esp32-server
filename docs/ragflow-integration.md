@@ -17,6 +17,8 @@ cd main/xiaozhi-server
 docker compose -f docker-compose.local.yml --profile ragflow up -d
 ```
 
+对象存储使用 `pgsty/silo`，不再使用 `quay.io/minio/minio`。后者匿名拉取会返回 `401 Unauthorized`。Silo 继续提供 RAGFlow 需要的 S3 接口。
+
 浏览器打开 `http://127.0.0.1:8008` 注册并创建 API Key。智控台容器访问 RAGFlow 时，模型配置里的服务地址填 `http://host.docker.internal:8008`。账号密码和端口见 `.env.local.example` 里的 `RAGFLOW_*`。Redis 没有密码时保持 `REDIS_PASSWORD` 为空即可，compose 挂载的配置不会再把它填成 `infini_rag_flow`。
 
 如果 Elasticsearch 启动失败并提示 `max virtual memory areas vm.max_map_count [65530] is too low`，在宿主机执行 `sudo sysctl -w vm.max_map_count=262144` 后再启动。

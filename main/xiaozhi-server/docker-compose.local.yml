@@ -91,7 +91,9 @@ services:
       retries: 120
 
   ragflow-minio:
-    image: quay.io/minio/minio:RELEASE.2025-06-13T11-33-47Z
+    # quay.io/minio/minio 与 Docker Hub 的 minio/minio 已不再允许匿名拉取。
+    # Silo 兼容 MinIO 的 S3 接口、账号变量和 /minio/health/live。
+    image: ${RAGFLOW_MINIO_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
     container_name: ragflow-minio
     profiles: ["ragflow"]
     restart: unless-stopped

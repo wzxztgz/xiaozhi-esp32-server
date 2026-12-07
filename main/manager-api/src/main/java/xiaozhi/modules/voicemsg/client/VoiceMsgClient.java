@@ -232,25 +232,30 @@ public class VoiceMsgClient {
             Map<String, Object> body) {
         long startNano = System.nanoTime();
         HttpHeaders headers = buildHeaders(cfg.token(), method, requestId);
+        String requestParams = describeRequest(method, uri, body);
 
         VoiceMsgApiResponse lastResponse = null;
         for (int attempt = 0; attempt <= RETRY_BACKOFF_MS.length; attempt++) {
             long retryAfterMs = 0L;
             try {
                 RawHttpResponse raw = httpExecutor.execute(method, uri, headers, body, cfg.timeoutMs());
-                lastResponse = parseResponse(raw, requestId);
+                lastResponse = parseResponse(raw, requestId, requestParams);
                 if (!shouldRetry(lastResponse)) {
+                    logFailure(lastResponse, requestParams, false);
                     return lastResponse;
                 }
+                log.warn("voice_msg api retryable: attempt={} {} http={} code={} message={}",
+                        attempt + 1, requestParams, lastResponse.httpStatus(), lastResponse.code(),
+                        lastResponse.message());
                 retryAfterMs = parseRetryAfterMs(raw.headers());
             } catch (ResourceAccessException e) {
-                log.warn("voice_msg network/timeout attempt={}: method={} path={} err={}",
-                        attempt + 1, method, uri.getPath(), e.getMessage());
+                log.error("voice_msg network/timeout attempt={}: {} err={}",
+                        attempt + 1, requestParams, e.getMessage(), e);
                 lastResponse = new VoiceMsgApiResponse(
                         503, requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, false, true);
             } catch (Exception e) {
-                log.warn("voice_msg unexpected error attempt={}: method={} path={} err={}",
-                        attempt + 1, method, uri.getPath(), e.getMessage());
+                log.error("voice_msg unexpected error attempt={}: {} err={}",
+                        attempt + 1, requestParams, e.getMessage(), e);
                 lastResponse = new VoiceMsgApiResponse(
                         503, requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, false, true);
             }
@@ -270,22 +275,53 @@ public class VoiceMsgClient {
                 break;
             }
         }
+        logFailure(lastResponse, requestParams, true);
         return lastResponse;
     }
 
-    private VoiceMsgApiResponse parseResponse(RawHttpResponse raw, String requestId) {
+    private static void logFailure(VoiceMsgApiResponse response, String requestParams, boolean afterRetry) {
+        if (response == null || response.isOk()) {
+            return;
+        }
+        String stage = afterRetry ? "failed after retry" : "rejected";
+        if (response.httpStatus() >= 400 || response.uncertain()) {
+            log.error("voice_msg api {}: {} http={} code={} message={}",
+                    stage, requestParams, response.httpStatus(), response.code(), response.message());
+            return;
+        }
+        log.warn("voice_msg api {}: {} http={} code={} message={}",
+                stage, requestParams, response.httpStatus(), response.code(), response.message());
+    }
+
+    private String describeRequest(HttpMethod method, URI uri, Map<String, Object> body) {
+        String bodyText = "";
+        if (body != null && !body.isEmpty()) {
+            try {
+                bodyText = objectMapper.writeValueAsString(body);
+            } catch (Exception e) {
+                bodyText = String.valueOf(body);
+            }
+            if (bodyText.length() > 2000) {
+                bodyText = bodyText.substring(0, 2000) + "...";
+            }
+        }
+        return "method=" + method + " uri=" + uri + (bodyText.isEmpty() ? "" : " body=" + bodyText);
+    }
+
+    private VoiceMsgApiResponse parseResponse(RawHttpResponse raw, String requestId, String requestParams) {
         boolean replayed = raw.headers() != null
                 && "true".equalsIgnoreCase(raw.headers().getFirst("Idempotent-Replayed"));
         String payload = raw.body();
         if (StringUtils.isBlank(payload)) {
-            log.warn("voice_msg empty body: status={} reqId={}", raw.statusCode(), requestId);
+            log.error("voice_msg empty body: status={} reqId={} {}", raw.statusCode(), requestId, requestParams);
             return new VoiceMsgApiResponse(
                     raw.statusCode(), requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, replayed, true);
         }
         try {
             JsonNode root = objectMapper.readTree(payload);
             if (!root.isObject() || !root.has("code")) {
-                log.warn("voice_msg non-contract json: status={} reqId={}", raw.statusCode(), requestId);
+                log.error("voice_msg non-contract json: status={} reqId={} {} resp={}",
+                        raw.statusCode(), requestId, requestParams, abbreviate(payload));
                 return new VoiceMsgApiResponse(
                         raw.statusCode(), requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, replayed, true);
             }
@@ -294,13 +330,10 @@ public class VoiceMsgClient {
             String message = textOrDefault(root, "message", "");
             JsonNode data = root.has("data") && !root.get("data").isNull() ? root.get("data") : null;
             boolean uncertain = "COMMIT_UNCERTAIN".equals(code);
-            if (raw.statusCode() >= 400) {
-                log.warn("voice_msg non-200 response: status={} code={} reqId={}",
-                        raw.statusCode(), code, respReqId);
-            }
             return new VoiceMsgApiResponse(raw.statusCode(), respReqId, code, message, data, replayed, uncertain);
         } catch (Exception e) {
-            log.warn("voice_msg invalid json response: status={} reqId={}", raw.statusCode(), requestId);
+            log.error("voice_msg invalid json response: status={} reqId={} {} resp={}",
+                    raw.statusCode(), requestId, requestParams, abbreviate(payload));
             return new VoiceMsgApiResponse(
                     raw.statusCode(), requestId, "COMMIT_UNCERTAIN", "现在还确认不了结果。", null, replayed, true);
         }
@@ -479,6 +512,14 @@ public class VoiceMsgClient {
         } catch (NumberFormatException e) {
             return DEFAULT_TIMEOUT_MS;
         }
+    }
+
+    private static String abbreviate(String text) {
+        if (text == null) {
+            return "";
+        }
+        String compact = text.replaceAll("\\s+", " ").trim();
+        return compact.length() > 500 ? compact.substring(0, 500) + "..." : compact;
     }
 
     private static String textOrDefault(JsonNode node, String field, String defaultValue) {

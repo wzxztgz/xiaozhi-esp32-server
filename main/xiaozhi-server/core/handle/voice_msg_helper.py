@@ -191,27 +191,42 @@ def _append_dialogue(
     dialogue.put(Message(role="assistant", content=content))
 
 
+def _payload_for_log(payload: Dict[str, Any]) -> str:
+    try:
+        text = json.dumps(payload, ensure_ascii=False)
+    except Exception:
+        text = str(payload)
+    if len(text) > 2000:
+        text = text[:2000] + "..."
+    return text
+
+
 async def post_manager_voice_msg_api(
     conn: "ConnectionHandler", endpoint: str, payload: Dict[str, Any]
 ) -> Optional[Dict[str, Any]]:
     """优先复用 ManageApiClient 单例请求 manager-api；单测或未初始化单例时回退读取 conn.config['manager-api']"""
     from config.manage_api_client import ManageApiClient
 
+    request_log = f"endpoint={endpoint} payload={_payload_for_log(payload)}"
     if ManageApiClient._instance is not None and not ManageApiClient._closed:
-        async with ManageApiClient._instance._build_client() as client:
-            return await ManageApiClient._instance._async_request(
-                client,
-                "POST",
-                endpoint,
-                json=payload,
-                timeout=httpx.Timeout(10.0, connect=3.0),
-            )
+        try:
+            async with ManageApiClient._instance._build_client() as client:
+                return await ManageApiClient._instance._async_request(
+                    client,
+                    "POST",
+                    endpoint,
+                    json=payload,
+                    timeout=httpx.Timeout(10.0, connect=3.0),
+                )
+        except Exception as exc:
+            logger.bind(tag=TAG).error(f"调用留言接口失败: {request_log} err={exc}")
+            raise
 
     api_config = (getattr(conn, "config", None) or {}).get("manager-api", {})
     api_url = (api_config.get("url") or "").rstrip("/")
     api_secret = api_config.get("secret") or ""
     if not api_url or not api_secret:
-        logger.bind(tag=TAG).error("manager-api 配置缺失")
+        logger.bind(tag=TAG).error(f"manager-api 配置缺失: {request_log}")
         return None
 
     url = f"{api_url}/{endpoint.lstrip('/')}"
@@ -219,15 +234,19 @@ async def post_manager_voice_msg_api(
         "Accept": "application/json",
         "Authorization": f"Bearer {api_secret}",
     }
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False
-    ) as client:
-        resp = await client.post(url, json=payload, headers=headers)
-        resp.raise_for_status()
-        body = resp.json()
-        if body.get("code") != 0:
-            logger.bind(tag=TAG).warning(
-                f"manager-api 返回非0状态: endpoint={endpoint} code={body.get('code')} msg={body.get('msg')}"
-            )
-            return None
-        return body.get("data")
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False
+        ) as client:
+            resp = await client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            body = resp.json()
+    except Exception as exc:
+        logger.bind(tag=TAG).error(f"调用留言接口失败: {request_log} err={exc}")
+        raise
+    if body.get("code") != 0:
+        logger.bind(tag=TAG).warning(
+            f"manager-api 返回非0状态: {request_log} code={body.get('code')} msg={body.get('msg')}"
+        )
+        return None
+    return body.get("data")

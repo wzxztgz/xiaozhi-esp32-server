@@ -5,6 +5,11 @@
 #   ./check-install-local.sh            # 检查/安装 Docker、目录、.env、model.pt
 #   ./check-install-local.sh --build    # 同上并构建镜像
 #   docker compose -f docker-compose.local.yml up -d
+#
+# 可选 RAGFlow（与上面共用同一套 MySQL / Redis，不另起数据库）：
+#   先在 MySQL 执行 ragflow/init-mysql.sql
+#   docker compose -f docker-compose.local.yml --profile ragflow up -d
+#   浏览器打开 http://127.0.0.1:8008
 
 services:
   xiaozhi-esp32-server:
@@ -53,3 +58,91 @@ services:
       - ./uploadfile:/uploadfile
       # 与 xiaozhi-server 的 tmp 为同一宿主机目录
       - ./server-tmp:/xiaozhi-server-logs
+
+  # RAGFlow v0.22.0。Elasticsearch 与 MinIO 随本文件启动；MySQL、Redis 走宿主机已有实例。
+  ragflow-es:
+    image: elasticsearch:${RAGFLOW_ES_VERSION:-8.11.3}
+    container_name: ragflow-es
+    profiles: ["ragflow"]
+    restart: unless-stopped
+    environment:
+      node.name: es01
+      ELASTIC_PASSWORD: ${RAGFLOW_ELASTIC_PASSWORD:-infini_rag_flow}
+      bootstrap.memory_lock: "false"
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      xpack.security.transport.ssl.enabled: "false"
+      cluster.routing.allocation.disk.watermark.low: 5gb
+      cluster.routing.allocation.disk.watermark.high: 3gb
+      cluster.routing.allocation.disk.watermark.flood_stage: 2gb
+      ES_JAVA_OPTS: "${RAGFLOW_ES_JAVA_OPTS:--Xms512m -Xmx512m}"
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    mem_limit: ${RAGFLOW_ES_MEM_LIMIT:-2g}
+    volumes:
+      - ragflow-es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf -u elastic:${RAGFLOW_ELASTIC_PASSWORD:-infini_rag_flow} http://localhost:9200 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 120
+
+  ragflow-minio:
+    image: quay.io/minio/minio:RELEASE.2025-06-13T11-33-47Z
+    container_name: ragflow-minio
+    profiles: ["ragflow"]
+    restart: unless-stopped
+    command: server --console-address ":9001" /data
+    environment:
+      MINIO_ROOT_USER: ${RAGFLOW_MINIO_USER:-rag_flow}
+      MINIO_ROOT_PASSWORD: ${RAGFLOW_MINIO_PASSWORD:-infini_rag_flow}
+    volumes:
+      - ragflow-minio-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 10s
+      retries: 120
+
+  ragflow:
+    image: ${RAGFLOW_IMAGE:-infiniflow/ragflow:v0.22.0}
+    container_name: ragflow
+    profiles: ["ragflow"]
+    restart: unless-stopped
+    depends_on:
+      ragflow-es:
+        condition: service_healthy
+      ragflow-minio:
+        condition: service_healthy
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${RAGFLOW_WEB_PORT:-8008}:80"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      DOC_ENGINE: elasticsearch
+      DEVICE: cpu
+      REGISTER_ENABLED: ${RAGFLOW_REGISTER_ENABLED:-1}
+      MYSQL_HOST: ${MYSQL_HOST:-host.docker.internal}
+      MYSQL_PORT: ${MYSQL_PORT:-3306}
+      MYSQL_USER: ${RAGFLOW_MYSQL_USER:-rag_flow}
+      MYSQL_PASSWORD: ${RAGFLOW_MYSQL_PASSWORD:-infini_rag_flow}
+      MYSQL_DBNAME: ${RAGFLOW_MYSQL_DBNAME:-rag_flow}
+      REDIS_HOST: ${REDIS_HOST:-host.docker.internal}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      ES_HOST: ragflow-es
+      ELASTIC_PASSWORD: ${RAGFLOW_ELASTIC_PASSWORD:-infini_rag_flow}
+      MINIO_HOST: ragflow-minio
+      MINIO_USER: ${RAGFLOW_MINIO_USER:-rag_flow}
+      MINIO_PASSWORD: ${RAGFLOW_MINIO_PASSWORD:-infini_rag_flow}
+    volumes:
+      - ./ragflow/service_conf.yaml.template:/ragflow/conf/service_conf.yaml.template
+      - ./ragflow/logs:/ragflow/logs
+
+volumes:
+  ragflow-es-data:
+  ragflow-minio-data:

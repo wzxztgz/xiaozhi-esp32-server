@@ -521,7 +521,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
             return List.of();
         }
         QueryWrapper<AgentEntity> wrapper = new QueryWrapper<>();
-        wrapper.in("user_id", userIds).orderByDesc("update_date");
+        wrapper.in("user_id", userIds).orderByDesc("updated_at");
         List<AgentEntity> rows = baseDao.selectList(wrapper);
         return rows == null ? List.of() : rows;
     }

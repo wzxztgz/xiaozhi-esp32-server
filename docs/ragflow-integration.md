@@ -5,7 +5,27 @@
 - 一、如何部署ragflow
 - 二、如何在智控台配置ragflow接口
 
-如果您对ragflow很熟悉，且已经部署了ragflow，可直接跳过第一部分，直接进入第二部分。但是如果你希望有人指导你部署ragflow，让它能够和`xiaozhi-esp32-server`共同使用`mysql`、`redis`基础服务，以减少资源成本，你需要从第一部分开始。
+如果您对ragflow很熟悉，且已经部署了ragflow，可直接跳过第一部分，直接进入第二部分。
+
+使用本仓库的 `main/xiaozhi-server/docker-compose.local.yml` 时，不必再单独克隆 ragflow 仓库。它和智控台共用宿主机上已经映射出来的 MySQL、Redis，Elasticsearch 与 MinIO 由 compose 的 `ragflow` profile 自己启动。
+
+```shell
+# 在已有 MySQL 上执行一次
+mysql -h 127.0.0.1 -P 3306 -u root -p < main/xiaozhi-server/ragflow/init-mysql.sql
+
+cd main/xiaozhi-server
+docker compose -f docker-compose.local.yml --profile ragflow up -d
+```
+
+对象存储使用 `pgsty/silo`，不再使用 `quay.io/minio/minio`。后者匿名拉取会返回 `401 Unauthorized`。Silo 继续提供 RAGFlow 需要的 S3 接口。
+
+镜像里的 Nginx 默认只提供欢迎页。compose 会挂载 `ragflow/nginx/` 下的配置，把 80 端口转到 RAGFlow 页面和 `/v1` 接口。改过配置后需要重建 `ragflow` 容器。
+
+浏览器打开 `http://127.0.0.1:8008` 注册并创建 API Key。智控台容器访问 RAGFlow 时，模型配置里的服务地址填 `http://host.docker.internal:8008`。账号密码和端口见 `.env.local.example` 里的 `RAGFLOW_*`。Redis 没有密码时保持 `REDIS_PASSWORD` 为空即可，compose 挂载的配置不会再把它填成 `infini_rag_flow`。
+
+如果 Elasticsearch 启动失败并提示 `max virtual memory areas vm.max_map_count [65530] is too low`，在宿主机执行 `sudo sysctl -w vm.max_map_count=262144` 后再启动。
+
+下面第一部分仍然适用于不使用这份 compose、需要手工部署 ragflow 的情况。
 
 # 第一部分 如何部署ragflow
 ## 第一步， 确认mysql、redis是否可用

@@ -7,6 +7,7 @@ import traceback
 from pathlib import Path
 from core.providers.tts.dto.dto import TTSMessageDTO, SentenceType, ContentType
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
+from .netease_audio import fetch_netease_audio
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,6 +39,16 @@ play_music_function_desc = {
 @register_function("play_music", play_music_function_desc, ToolType.SYSTEM_CTL)
 async def play_music(conn: "ConnectionHandler", song_name: str):
     try:
+        config = conn.config.get("server", {}).get("netease_audio", {})
+        if config.get("enabled") is not False and config.get("url") and song_name != "random":
+            sentence_id = conn.sentence_id
+            audio_file = await fetch_netease_audio(config, song_name)
+            if conn.client_abort or conn.sentence_id != sentence_id or conn.stop_event.is_set():
+                audio_file.close()
+                return ActionResponse(action=Action.RECORD, result="播放已取消")
+            text = f"正在播放《{song_name}》"
+            _enqueue_music(conn, audio_file.name, text, audio_file=audio_file)
+            return ActionResponse(action=Action.RECORD, result="音乐已进入设备播放队列", response=text)
         music_intent = (
             f"播放音乐 {song_name}" if song_name != "random" else "随机播放音乐"
         )
@@ -193,42 +204,22 @@ async def play_local_music(conn: "ConnectionHandler", specific_file=None):
             conn.logger.bind(tag=TAG).error(f"选定的音乐文件不存在: {music_path}")
             return
         text = _get_random_play_prompt(selected_music)
-        conn.tts.store_tts_text(conn.sentence_id, text)
-        # conn.dialogue.put(Message(role="assistant", content=text))
-
-        if conn.intent_type == "intent_llm":
-            conn.tts.tts_text_queue.put(
-                TTSMessageDTO(
-                    sentence_id=conn.sentence_id,
-                    sentence_type=SentenceType.FIRST,
-                    content_type=ContentType.ACTION,
-                )
-            )
-        conn.tts.tts_text_queue.put(
-            TTSMessageDTO(
-                sentence_id=conn.sentence_id,
-                sentence_type=SentenceType.MIDDLE,
-                content_type=ContentType.TEXT,
-                content_detail=text,
-            )
-        )
-        conn.tts.tts_text_queue.put(
-            TTSMessageDTO(
-                sentence_id=conn.sentence_id,
-                sentence_type=SentenceType.MIDDLE,
-                content_type=ContentType.FILE,
-                content_file=music_path,
-            )
-        )
-        if conn.intent_type == "intent_llm":
-            conn.tts.tts_text_queue.put(
-                TTSMessageDTO(
-                    sentence_id=conn.sentence_id,
-                    sentence_type=SentenceType.LAST,
-                    content_type=ContentType.ACTION,
-                )
-            )
+        _enqueue_music(conn, music_path, text)
 
     except Exception as e:
         conn.logger.bind(tag=TAG).error(f"播放音乐失败: {str(e)}")
         conn.logger.bind(tag=TAG).error(f"详细错误: {traceback.format_exc()}")
+
+
+def _enqueue_music(conn, music_path, text, audio_file=None):
+    conn.tts.store_tts_text(conn.sentence_id, text)
+    queue = conn.tts.tts_text_queue
+    if conn.intent_type == "intent_llm":
+        queue.put(TTSMessageDTO(conn.sentence_id, SentenceType.FIRST, ContentType.ACTION))
+    queue.put(TTSMessageDTO(conn.sentence_id, SentenceType.MIDDLE, ContentType.TEXT, content_detail=text))
+    message = TTSMessageDTO(conn.sentence_id, SentenceType.MIDDLE, ContentType.FILE, content_file=music_path)
+    # Retain the temporary file until the TTS worker decodes or discards this message.
+    message.temporary_audio_file = audio_file
+    queue.put(message)
+    if conn.intent_type == "intent_llm":
+        queue.put(TTSMessageDTO(conn.sentence_id, SentenceType.LAST, ContentType.ACTION))

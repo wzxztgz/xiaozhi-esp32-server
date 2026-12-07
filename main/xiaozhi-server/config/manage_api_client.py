@@ -2,9 +2,10 @@ import os
 import base64
 import asyncio
 import functools
+import json
 import threading
 import traceback
-from typing import Optional, Dict
+from typing import Optional, Dict, Any
 
 import httpx
 
@@ -400,6 +401,83 @@ async def lookup_address_book(instance, caller_mac: str, nickname: str) -> Optio
         "GET",
         f"/device/address-book/lookup?callerMac={caller_mac}&nickname={nickname}",
     )
+
+
+def _log_voice_msg_http(kind: str, request: httpx.Request, response: Optional[httpx.Response] = None, error: Optional[BaseException] = None):
+    from config.logger import setup_logging
+
+    headers = {key: value for key, value in request.headers.items()}
+    body = request.content.decode("utf-8", errors="replace")
+    message = (
+        f"留言接口{kind}: method={request.method} url={request.url} "
+        f"headers={json.dumps(headers, ensure_ascii=False)} body={body}"
+    )
+    if response is not None:
+        resp_headers = {key: value for key, value in response.headers.items()}
+        message += (
+            f" status={response.status_code} "
+            f"response_headers={json.dumps(resp_headers, ensure_ascii=False)} response_body={response.text}"
+        )
+    if error is not None:
+        message += f" err={error}"
+    logger = setup_logging()
+    if error is None and (response is None or response.status_code < 400):
+        logger.bind(tag=TAG).info(message)
+    else:
+        logger.bind(tag=TAG).error(message)
+
+
+async def _post_voice_msg(instance, endpoint: str, payload: Dict[str, Any]) -> Dict:
+    """发送一条语音留言内部接口，并打印完整请求与响应。"""
+    timeout = httpx.Timeout(10.0, connect=3.0)
+    async with instance._build_client() as client:
+        request = client.build_request("POST", endpoint, json=payload, timeout=timeout)
+        _log_voice_msg_http("请求", request)
+        response = None
+        try:
+            response = await client.send(request)
+            _log_voice_msg_http("响应", request, response)
+            response.raise_for_status()
+            result = response.json()
+            if result.get("code") == 10041:
+                raise DeviceNotFoundException(result.get("msg"))
+            if result.get("code") == 10042:
+                raise DeviceBindException(result.get("msg"))
+            if result.get("code") != 0:
+                raise ManageApiError(result.get("code"), result.get("msg", "未知错误"), result.get("data"))
+            return result.get("data")
+        except Exception as exc:
+            _log_voice_msg_http("失败", request, response, exc)
+            raise
+        finally:
+            if response is not None:
+                await response.aclose()
+
+
+@api_guard("加好友请求失败")
+async def add_voice_msg_friends(
+    instance, caller_mac: str, target_macs: list, request_id: Optional[str] = None
+) -> Optional[Dict]:
+    """调用管理后台建立好友关系（单次紧凑超时，重试由管理后台侧统一控制）"""
+    payload: Dict[str, Any] = {
+        "callerMac": caller_mac,
+        "macs": target_macs,
+    }
+    if request_id:
+        payload["requestId"] = request_id
+    return await _post_voice_msg(instance, "/device/voice-msg/friends/add", payload)
+
+
+@api_guard("申请发送留言失败")
+async def prepare_voice_message(
+    instance, sender_mac: str, nicknames: list
+) -> Optional[Dict]:
+    """调用管理后台匹配好友昵称并申请发送语音留言批次"""
+    payload = {
+        "senderMac": sender_mac,
+        "nicknames": nicknames,
+    }
+    return await _post_voice_msg(instance, "/device/voice-msg/messages/prepare", payload)
 
 
 def init_service(config):

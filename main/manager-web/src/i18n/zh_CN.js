@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': '无法确认智能体信息，请刷新后重试',
   'home.deleteSuccess': '删除成功',
   'home.deleteFailed': '删除失败',
+  'home.cleanupEmptyAgents': '清理空设备智能体',
+  'home.cleanupEmptyAgentsTitle': '清理空设备智能体',
+  'home.cleanupEmptyAgentsConfirm': '将删除全部账号下未绑定设备的智能体，包括聊天记录和配置，且无法恢复。',
+  'home.cleanupEmptyAgentsConfirmFiltered': '将删除账号“{account}”下未绑定设备的智能体，包括聊天记录和配置，且无法恢复。',
+  'home.cleanupEmptyAgentsSuccess': '已清理 {count} 个空设备智能体',
+  'home.cleanupEmptyAgentsFailed': '清理失败',
   'home.enableMemory': '请先在“配置角色”界面开启记忆',
 
   // 参数管理页面文本
@@ -971,6 +977,7 @@ export default {
   'agentSnapshot.field.initial': '初始快照',
   'agentSnapshot.field.agentCode': '助手编码',
   'agentSnapshot.field.agentName': '助手昵称',
+  'agentSnapshot.field.ownerTitle': '主人称呼',
   'agentSnapshot.field.asrModelId': '语音识别',
   'agentSnapshot.field.vadModelId': '语音活动检测',
   'agentSnapshot.field.llmModelId': '主语言模型',
@@ -1043,9 +1050,10 @@ export default {
 
   // 表单字段 Tooltip 提示说明
   'roleConfig.tooltip.agentName': '设置智能体的名称，用于标识和识别您的AI助手',
+  'roleConfig.tooltip.ownerTitle': '设置助手怎么称呼您，留空可清除称呼。',
   'roleConfig.tooltip.roleTemplate': '从预设的角色模板中选择，快速配置智能体的基础设定',
   'roleConfig.tooltip.contextProvider': '在小智被唤醒时，获取外部系统的数据，并将其动态注入到大模型的系统提示词中',
-  'roleConfig.tooltip.roleIntroduction': '定义AI助手的角色定位、人格特征、行为规范和专业知识背景',
+  'roleConfig.tooltip.roleIntroduction': '定义AI助手的角色定位、人格特征、行为规范和专业知识背景。使用 {ownerTitle} 引用主人称呼。',
   'roleConfig.tooltip.memoryHis': '总结聊天记录内容',
   'roleConfig.tooltip.languageCode': '设置语言代码，如zh-CN、en-US等，用于特定功能识别',
   'roleConfig.tooltip.interactionLanguage': '设置交互语言，指定AI助手使用的主要语言进行交流',

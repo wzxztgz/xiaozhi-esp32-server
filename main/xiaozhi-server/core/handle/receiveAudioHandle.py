@@ -192,6 +192,12 @@ async def startToChat(conn: "ConnectionHandler", text):
     if await dispatch_skill_keyword(conn, skill_request):
         return
 
+    if getattr(conn, "voice_msg_confirmation", None) is not None:
+        from plugins_func.functions.send_voice_message import handle_friend_confirmation
+
+        if await handle_friend_confirmation(conn, actual_text):
+            return
+
     # 首先进行意图分析，使用实际文本内容
     intent_handled = await handle_user_intent(conn, actual_text)
 

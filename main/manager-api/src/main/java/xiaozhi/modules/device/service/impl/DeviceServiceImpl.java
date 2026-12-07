@@ -6,10 +6,13 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -23,6 +26,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.aop.framework.AopContext;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -74,6 +78,7 @@ import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserUtilService;
+import xiaozhi.modules.voicemsg.service.VoiceMsgService;
 
 @Slf4j
 @Service
@@ -87,6 +92,12 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
     private final DeviceAddressBookService deviceAddressBookService;
     private final CellLocationService cellLocationService;
     private final AgentDao agentDao;
+    private VoiceMsgService voiceMsgService;
+
+    @Autowired(required = false)
+    public void setVoiceMsgService(@Lazy VoiceMsgService voiceMsgService) {
+        this.voiceMsgService = voiceMsgService;
+    }
 
     public DeviceServiceImpl(
             DeviceDao deviceDao,
@@ -452,6 +463,9 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
             return;
         }
         String macAddress = device.getMacAddress();
+        if (voiceMsgService != null) {
+            voiceMsgService.cleanupOnUnbind(device.getUserId(), macAddress);
+        }
         if (StringUtils.isNotBlank(device.getAgentId())) {
             // 清除智能体设备数量缓存
             redisUtils.delete(RedisKeys.getAgentDeviceCountById(device.getAgentId()));
@@ -635,6 +649,39 @@ public class DeviceServiceImpl extends BaseServiceImpl<DeviceDao, DeviceEntity> 
         QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
         wrapper.eq("agent_id", agentId);
         return baseDao.selectList(wrapper);
+    }
+
+    @Override
+    public List<DeviceEntity> listByUserIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
+        wrapper.in("user_id", userIds).orderByAsc("id");
+        List<DeviceEntity> rows = baseDao.selectList(wrapper);
+        return rows == null ? List.of() : rows;
+    }
+
+    @Override
+    public List<DeviceEntity> listByMacAddresses(Collection<String> macAddresses) {
+        if (macAddresses == null || macAddresses.isEmpty()) {
+            return List.of();
+        }
+        Set<String> variants = new HashSet<>();
+        for (String mac : macAddresses) {
+            if (StringUtils.isNotBlank(mac)) {
+                String trimmed = mac.trim();
+                variants.add(trimmed.toLowerCase(Locale.ROOT));
+                variants.add(trimmed.toUpperCase(Locale.ROOT));
+            }
+        }
+        if (variants.isEmpty()) {
+            return List.of();
+        }
+        QueryWrapper<DeviceEntity> wrapper = new QueryWrapper<>();
+        wrapper.in("mac_address", variants).orderByAsc("id");
+        List<DeviceEntity> rows = baseDao.selectList(wrapper);
+        return rows == null ? List.of() : rows;
     }
 
     @Override

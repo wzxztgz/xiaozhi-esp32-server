@@ -6,6 +6,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.apache.commons.lang3.StringUtils;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -21,7 +23,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import lombok.AllArgsConstructor;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.exception.ErrorCode;
 import xiaozhi.common.exception.RenException;
@@ -33,6 +35,8 @@ import xiaozhi.modules.agent.entity.AgentTemplateEntity;
 import xiaozhi.modules.agent.service.AgentMcpAccessPointService;
 import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.AgentTemplateService;
+import xiaozhi.modules.agent.service.impl.AgentServiceImpl;
+import xiaozhi.modules.agent.util.OwnerTitlePrompt;
 import xiaozhi.modules.device.dto.VoiceActivationBindDTO;
 import xiaozhi.modules.device.dto.VoiceActivationNicknameDTO;
 import xiaozhi.modules.device.dto.VoiceActivationRoleDTO;
@@ -50,10 +54,11 @@ import xiaozhi.modules.sms.service.VoiceSmsCodeService;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserService;
+import xiaozhi.modules.voicemsg.service.VoiceMsgService;
 
 @Slf4j
 @Service
-@AllArgsConstructor
+@RequiredArgsConstructor
 public class VoiceActivationService {
 
     public static final String ONBOARDING_NICKNAME = "nickname";
@@ -85,6 +90,13 @@ public class VoiceActivationService {
     private final RedisUtils redisUtils;
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
+
+    private VoiceMsgService voiceMsgService;
+
+    @Autowired(required = false)
+    public void setVoiceMsgService(@Lazy VoiceMsgService voiceMsgService) {
+        this.voiceMsgService = voiceMsgService;
+    }
 
     public VoiceActivationSessionVO session(String macAddress) {
         String mac = requireMac(macAddress);
@@ -145,7 +157,7 @@ public class VoiceActivationService {
         if (ownerTitle != null) {
             AgentEntity agent = agentService.selectById(agentId);
             agent.setOwnerTitle(ownerTitle);
-            agent.setSystemPrompt(composeRolePrompt(StringUtils.defaultString(agent.getSystemPrompt()), ownerTitle, null));
+            agent.setSystemPrompt(composeRolePrompt(agent.getSystemPrompt(), null));
             agentService.updateById(agent);
         }
         deviceService.activateDevice(agentId, activationCode, owner.getId(), phone, ONBOARDING_NICKNAME);
@@ -235,7 +247,7 @@ public class VoiceActivationService {
         }
         AgentTemplateEntity template = found.get(0);
         agent.setOwnerTitle(ownerTitle);
-        agent.setSystemPrompt(composeRolePrompt(template.getSystemPrompt(), ownerTitle, supplement));
+        agent.setSystemPrompt(composeRolePrompt(template.getSystemPrompt(), supplement));
         if (StringUtils.isNotBlank(template.getTtsModelId())) {
             agent.setTtsModelId(template.getTtsModelId());
         }
@@ -256,9 +268,9 @@ public class VoiceActivationService {
         }
     }
 
-    static String composeRolePrompt(String templatePrompt, String ownerTitle, String supplement) {
-        StringBuilder prompt = new StringBuilder(templatePrompt.trim());
-        prompt.append("\n[主人称呼]\n请称呼用户为「").append(ownerTitle).append("」。");
+    static String composeRolePrompt(String templatePrompt, String supplement) {
+        StringBuilder prompt = new StringBuilder(
+                OwnerTitlePrompt.parameterize(StringUtils.trimToEmpty(templatePrompt), true));
         if (StringUtils.isNotBlank(supplement)) {
             prompt.append("\n[补充设定]\n").append(supplement.trim());
         }
@@ -286,7 +298,8 @@ public class VoiceActivationService {
         if (StringUtils.isNotBlank(supplement)) {
             base = base + "\n[补充设定]\n" + supplement;
         }
-        agent.setSystemPrompt(base);
+        agent.setOwnerTitle(AgentServiceImpl.resolveOwnerTitle(agent));
+        agent.setSystemPrompt(OwnerTitlePrompt.parameterize(base, false));
         agentService.updateById(agent);
     }
 
@@ -511,6 +524,9 @@ public class VoiceActivationService {
             }
             if (alreadyGone) {
                 log.info("portal device already gone, continue unbind: mac={}", mac);
+            }
+            if (voiceMsgService != null) {
+                voiceMsgService.cleanupOnUnbind(device.getUserId(), mac);
             }
         } catch (RuntimeException e) {
             if (statusChanged) {

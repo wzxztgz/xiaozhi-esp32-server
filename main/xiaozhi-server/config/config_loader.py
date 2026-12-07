@@ -69,6 +69,9 @@ async def get_config_from_api_async(config):
     }
     # 监听地址和密钥以本地为准；系统参数里的 server.*（如 voice_activation）要留下来。
     apply_local_server_overrides(config_data, config)
+    # 热更新传入的是上一份生效配置，从磁盘读取原始本地配置作为兼容回退。
+    local_path = os.path.join(get_project_dir(), "data", ".config.yaml")
+    apply_netease_audio_settings(config_data, read_config(local_path) if os.path.isfile(local_path) else {})
     # 如果服务器没有prompt_template，则从本地配置读取
     if not config_data.get("prompt_template"):
         config_data["prompt_template"] = config.get("prompt_template")
@@ -158,6 +161,22 @@ def apply_local_server_overrides(api_config, local_config):
     merged["auth"] = {"enabled": auth_enabled}
     api_config["server"] = merged
     return api_config
+
+
+def apply_netease_audio_settings(api_config, local_config):
+    server = api_config["server"]
+    managed = server.get("netease_audio")
+    if isinstance(managed, Mapping):
+        if managed.get("enabled") is False:
+            server["netease_audio"] = {}
+            return
+        if managed.get("url") or managed.get("token"):
+            return
+
+    local_server = (local_config or {}).get("server")
+    local = local_server.get("netease_audio") if isinstance(local_server, Mapping) else None
+    if isinstance(local, Mapping):
+        server["netease_audio"] = dict(local)
 
 
 def merge_configs(default_config, custom_config):

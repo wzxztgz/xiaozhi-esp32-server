@@ -990,11 +990,10 @@ class ConnectionHandler:
             return
         if not private:
             return
-        if private.get("owner_title"):
-            self.config["owner_title"] = private.get("owner_title")
+        self.config["owner_title"] = private.get("owner_title")
         self._sync_refreshed_tts_voice(private)
         prompt = private.get("prompt")
-        if not prompt:
+        if prompt is None:
             return
         self.config["prompt"] = prompt
         enhanced = self.prompt_manager.build_enhanced_prompt(
@@ -1178,6 +1177,7 @@ class ConnectionHandler:
                 ] = expanded_functions
         if private_config.get("prompt", None) is not None:
             self.config["prompt"] = private_config["prompt"]
+        self.config["owner_title"] = private_config.get("owner_title")
         # 获取声纹信息
         if private_config.get("voiceprint", None) is not None:
             self.config["voiceprint"] = private_config["voiceprint"]

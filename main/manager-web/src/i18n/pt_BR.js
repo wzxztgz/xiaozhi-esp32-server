@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': 'Não foi possível confirmar as informações do agente. Atualize a página e tente novamente.',
   'home.deleteSuccess': 'Excluído com sucesso',
   'home.deleteFailed': 'Falha ao excluir',
+  'home.cleanupEmptyAgents': 'Remover agentes vazios',
+  'home.cleanupEmptyAgentsTitle': 'Remover agentes sem dispositivos',
+  'home.cleanupEmptyAgentsConfirm': 'Isto exclui todos os agentes sem dispositivo vinculado, incluindo histórico de conversa e configuração. Esta ação não pode ser desfeita.',
+  'home.cleanupEmptyAgentsConfirmFiltered': 'Isto exclui os agentes sem dispositivo vinculado da conta "{account}", incluindo histórico de conversa e configuração. Esta ação não pode ser desfeita.',
+  'home.cleanupEmptyAgentsSuccess': '{count} agentes sem dispositivos foram removidos',
+  'home.cleanupEmptyAgentsFailed': 'Falha na limpeza',
   'home.enableMemory': 'Por favor, ative a memória na página "Configurar Papel" primeiro',
 
   // Página de gerenciamento de parâmetros
@@ -916,6 +922,7 @@ export default {
   'agentSnapshot.field.initial': 'Snapshot inicial',
   'agentSnapshot.field.agentCode': 'Código do Agente',
   'agentSnapshot.field.agentName': 'Apelido',
+  'agentSnapshot.field.ownerTitle': 'Forma de tratamento',
   'agentSnapshot.field.asrModelId': 'Reconhecimento de Fala',
   'agentSnapshot.field.vadModelId': 'Detecção de Atividade de Voz',
   'agentSnapshot.field.llmModelId': 'Modelo de Linguagem Principal',
@@ -1038,9 +1045,10 @@ export default {
 
   // Descrições de Tooltip para campos de formulário
   'roleConfig.tooltip.agentName': 'Defina o nome do seu agente de IA para identificação e reconhecimento',
+  'roleConfig.tooltip.ownerTitle': 'Como o assistente se dirige a você. Deixe o campo em branco para remover a forma de tratamento.',
   'roleConfig.tooltip.roleTemplate': 'Escolha entre modelos de função predefinidos para configurar rapidamente as configurações básicas do seu agente',
   'roleConfig.tooltip.contextProvider': 'Quando o XiaoZhi é ativado, busca dados de sistemas externos e os injeta dinamicamente no prompt do sistema do LLM',
-  'roleConfig.tooltip.roleIntroduction': 'Defina o posicionamento do papel, traços de personalidade, normas comportamentais e histórico de conhecimento profissional do agente de IA',
+  'roleConfig.tooltip.roleIntroduction': 'Defina o posicionamento do papel, traços de personalidade, normas comportamentais e histórico de conhecimento profissional do agente de IA. Use {ownerTitle} para inserir a forma de tratamento.',
   'roleConfig.tooltip.memoryHis': 'Resumir conteúdo do registro de chat',
   'roleConfig.tooltip.languageCode': 'Defina o código de idioma como pt-BR, en-US, etc., usado para reconhecimento de recursos específicos',
   'roleConfig.tooltip.interactionLanguage': 'Defina o idioma de interação, especificando o idioma principal que o agente de IA usa para comunicação',

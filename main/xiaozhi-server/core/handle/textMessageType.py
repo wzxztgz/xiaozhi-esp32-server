@@ -11,3 +11,4 @@ class TextMessageType(Enum):
     SERVER = "server"
     PING = "ping"
     TIME_SYNC = "time_sync"
+    VOICE_MSG = "voice_msg"

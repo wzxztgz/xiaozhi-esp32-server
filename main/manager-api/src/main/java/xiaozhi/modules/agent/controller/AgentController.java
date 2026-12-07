@@ -220,6 +220,15 @@ public class AgentController {
         return new Result<>();
     }
 
+    @PostMapping("/cleanup-without-devices")
+    @Operation(summary = "清理未绑定设备的智能体")
+    @RequiresPermissions("sys:role:superAdmin")
+    public Result<Integer> cleanupAgentsWithoutDevices(
+            @RequestParam(value = "userId", required = false) Long userId) {
+        int deleted = agentService.deleteAgentsWithoutDevices(userId);
+        return new Result<Integer>().ok(deleted);
+    }
+
     @GetMapping("/{id}/sessions")
     @Operation(summary = "获取智能体会话列表")
     @RequiresPermissions("sys:role:normal")

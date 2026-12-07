@@ -772,6 +772,12 @@ export default {
   'home.deleteAgentMissingInfo': 'Không thể xác nhận thông tin tác nhân. Vui lòng tải lại rồi thử lại.',
   'home.deleteSuccess': 'Xóa thành công',
   'home.deleteFailed': 'Xóa thất bại',
+  'home.cleanupEmptyAgents': 'Xóa tác nhân không thiết bị',
+  'home.cleanupEmptyAgentsTitle': 'Xóa tác nhân không có thiết bị',
+  'home.cleanupEmptyAgentsConfirm': 'Thao tác này xóa mọi tác nhân chưa gắn thiết bị, gồm lịch sử trò chuyện và cấu hình, và không thể hoàn tác.',
+  'home.cleanupEmptyAgentsConfirmFiltered': 'Thao tác này xóa các tác nhân chưa gắn thiết bị thuộc tài khoản "{account}", gồm lịch sử trò chuyện và cấu hình, và không thể hoàn tác.',
+  'home.cleanupEmptyAgentsSuccess': 'Đã xóa {count} tác nhân không có thiết bị',
+  'home.cleanupEmptyAgentsFailed': 'Dọn dẹp thất bại',
   'home.enableMemory': 'Vui lòng bật bộ nhớ trong trang \"Cấu hình vai trò\" trước',
 
   // Parameter management page text
@@ -916,6 +922,7 @@ export default {
   'agentSnapshot.field.initial': 'Snapshot ban đầu',
   'agentSnapshot.field.agentCode': 'Mã tác nhân',
   'agentSnapshot.field.agentName': 'Biệt danh',
+  'agentSnapshot.field.ownerTitle': 'Cách xưng hô',
   'agentSnapshot.field.asrModelId': 'Nhận dạng giọng nói',
   'agentSnapshot.field.vadModelId': 'Phát hiện hoạt động giọng nói',
   'agentSnapshot.field.llmModelId': 'Mô hình ngôn ngữ chính',
@@ -1038,9 +1045,10 @@ export default {
 
   // Mô tả Tooltip cho trường biểu mẫu
   'roleConfig.tooltip.agentName': 'Đặt tên cho tác nhân AI của bạn để nhận dạng và nhận biết',
+  'roleConfig.tooltip.ownerTitle': 'Cách trợ lý gọi bạn. Để trống trường này để xóa cách xưng hô.',
   'roleConfig.tooltip.roleTemplate': 'Chọn từ các mẫu vai trò được đặt trước để nhanh chóng định cấu hình cài đặt cơ bản cho tác nhân của bạn',
   'roleConfig.tooltip.contextProvider': 'Khi XiaoZhi được kích hoạt, lấy dữ liệu từ hệ thống bên ngoài và tiêm động vào lời nhắc hệ thống của LLM',
-  'roleConfig.tooltip.roleIntroduction': 'Xác định vị trí vai trò, đặc điểm tính cách, quy tắc hành vi và nền tảng kiến thức chuyên môn của tác nhân AI',
+  'roleConfig.tooltip.roleIntroduction': 'Xác định vị trí vai trò, đặc điểm tính cách, quy tắc hành vi và nền tảng kiến thức chuyên môn của tác nhân AI. Dùng {ownerTitle} để chèn cách xưng hô.',
   'roleConfig.tooltip.memoryHis': 'Tóm tắt nội dung bản ghi trò chuyện',
   'roleConfig.tooltip.languageCode': 'Đặt mã ngôn ngữ như vi-VN, en-US, v.v., được sử dụng để nhận dạng các tính năng cụ thể',
   'roleConfig.tooltip.interactionLanguage': 'Đặt ngôn ngữ tương tác, chỉ định ngôn ngữ chính mà tác nhân AI sử dụng để giao tiếp',

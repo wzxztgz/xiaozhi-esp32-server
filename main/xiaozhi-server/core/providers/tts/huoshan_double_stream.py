@@ -75,6 +75,20 @@ EVENT_TTSSentenceEnd = 351
 
 EVENT_TTSResponse = 352
 
+# 豆包语音合成 2.0：角色语言为德语时写入 additions.explicit_language=de。
+_SEED_TTS_2_EXPLICIT_LANGUAGE = {
+    "德语": "de",
+    "德文": "de",
+    "german": "de",
+    "de": "de",
+    "de-de": "de",
+}
+
+
+def _normalize_language_name(language) -> str:
+    text = str(language or "").strip()
+    return text.lower() if text.isascii() else text
+
 
 class Header:
     def __init__(
@@ -164,6 +178,7 @@ class TTSProvider(TTSProviderBase):
             self.voice = config.get("private_voice")
         else:
             self.voice = config.get("speaker")
+        self.language = config.get("language")
 
         # 默认 audio_params 配置
         default_audio_params = {
@@ -843,6 +858,25 @@ class TTSProvider(TTSProviderBase):
         payload = str.encode("{}")
         return await self.send_event(self.ws, header, optional, payload)
 
+    def _explicit_language_code(self) -> str | None:
+        """seed-tts-2.0 在角色语言为德语时指定朗读语种。未选语言但音色是 de_ 时同样指定。"""
+        if self.resource_id != "seed-tts-2.0":
+            return None
+        language = _normalize_language_name(self.language)
+        if language:
+            return _SEED_TTS_2_EXPLICIT_LANGUAGE.get(language)
+        voice = str(self.voice or "")
+        if voice.startswith("de_"):
+            return "de"
+        return None
+
+    def _request_additions(self) -> dict:
+        additions = dict(self.additions)
+        code = self._explicit_language_code()
+        if code:
+            additions["explicit_language"] = code
+        return additions
+
     def print_response(self, res, tag_msg: str):
         logger.bind(tag=TAG).debug(f"===>{tag_msg} header:{res.header.__dict__}")
         logger.bind(tag=TAG).debug(f"===>{tag_msg} optional:{res.optional.__dict__}")
@@ -860,7 +894,7 @@ class TTSProvider(TTSProviderBase):
             "text": text,
             "speaker": speaker,
             "audio_params": {**self.audio_params, "format": audio_format},
-            "additions": json.dumps(self.additions)
+            "additions": json.dumps(self._request_additions())
         }
         
         # 如果有 mix_speaker 配置，添加到 req_params

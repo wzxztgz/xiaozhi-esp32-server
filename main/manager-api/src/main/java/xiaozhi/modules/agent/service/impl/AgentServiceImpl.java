@@ -1,6 +1,7 @@
 package xiaozhi.modules.agent.service.impl;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -11,8 +12,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.apache.commons.lang3.StringUtils;
@@ -55,6 +54,7 @@ import xiaozhi.modules.agent.service.AgentService;
 import xiaozhi.modules.agent.service.AgentSnapshotService;
 import xiaozhi.modules.agent.service.AgentTagService;
 import xiaozhi.modules.agent.service.AgentTemplateService;
+import xiaozhi.modules.agent.util.OwnerTitlePrompt;
 import xiaozhi.modules.agent.vo.AgentInfoVO;
 import xiaozhi.modules.correctword.service.CorrectWordFileService;
 import xiaozhi.modules.device.entity.DeviceEntity;
@@ -73,8 +73,7 @@ import xiaozhi.modules.timbre.service.TimbreService;
 
 @Service
 public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> implements AgentService {
-    private static final Pattern OWNER_TITLE_PROMPT_PATTERN = Pattern.compile(
-            "\\[主人称呼](?:\\s|\\\\n)*请称呼用户为[「\"']([^」\"'\\n]{1,32})[」\"']");
+
 
     private final AgentDao agentDao;
     private final AgentTagDao agentTagDao;
@@ -162,6 +161,8 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
             throw new RenException(ErrorCode.AGENT_NOT_FOUND);
         }
         requireCurrentUserPermissionIfPresent(agent);
+        agent.setOwnerTitle(resolveOwnerTitle(agent));
+        agent.setSystemPrompt(OwnerTitlePrompt.parameterize(agent.getSystemPrompt(), false));
 
         if (agent.getMemModelId() != null && agent.getMemModelId().equals(Constant.MEMORY_NO_MEM)) {
             agent.setChatHistoryConf(Constant.ChatHistoryConfEnum.IGNORE.getCode());
@@ -280,8 +281,44 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteAgent(String agentId) {
+        deleteAgentInternal(agentId, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int deleteAgentsWithoutDevices(Long userId) {
+        if (!isCurrentUserSuperAdmin()) {
+            throw new RenException(ErrorCode.NO_PERMISSION);
+        }
+        List<String> agentIds = agentDao.selectAgentIdsWithoutDevices(userId);
+        if (CollUtil.isEmpty(agentIds)) {
+            return 0;
+        }
+        int deleted = 0;
+        for (String agentId : agentIds) {
+            if (StringUtils.isBlank(agentId)) {
+                continue;
+            }
+            if (deleteAgentInternal(agentId, true)) {
+                deleted++;
+            }
+        }
+        return deleted;
+    }
+
+    /**
+     * @param skipIfHasDevices 为 true 时，锁定后若已有设备则保留该智能体
+     * @return 是否删除了智能体
+     */
+    private boolean deleteAgentInternal(String agentId, boolean skipIfHasDevices) {
         if (agentDao.selectByIdForUpdate(agentId) == null) {
-            return;
+            return false;
+        }
+        if (skipIfHasDevices) {
+            Integer deviceCount = agentDao.getDeviceCountByAgentId(agentId);
+            if (deviceCount != null && deviceCount > 0) {
+                return false;
+            }
         }
         deviceService.deleteByAgentId(agentId);
         agentChatHistoryService.deleteByAgentId(agentId, true, true);
@@ -291,6 +328,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         agentTagService.deleteAgentTags(agentId);
         agentSnapshotService.deleteByAgentId(agentId);
         deleteById(agentId);
+        return true;
     }
 
     @Override
@@ -506,6 +544,26 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     }
 
     @Override
+    public List<AgentEntity> listByIds(Collection<String> agentIds) {
+        if (agentIds == null || agentIds.isEmpty()) {
+            return List.of();
+        }
+        List<AgentEntity> rows = baseDao.selectByIds(agentIds);
+        return rows == null ? List.of() : rows;
+    }
+
+    @Override
+    public List<AgentEntity> listByUserIds(Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return List.of();
+        }
+        QueryWrapper<AgentEntity> wrapper = new QueryWrapper<>();
+        wrapper.in("user_id", userIds).orderByDesc("updated_at");
+        List<AgentEntity> rows = baseDao.selectList(wrapper);
+        return rows == null ? List.of() : rows;
+    }
+
+    @Override
     public String getOwnerTitleByMacAddress(String macAddress) {
         AgentEntity agent = getDefaultAgentByMacAddress(macAddress);
         return resolveOwnerTitle(agent);
@@ -532,15 +590,7 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
     }
 
     public static String extractOwnerTitleFromPrompt(String systemPrompt) {
-        if (StringUtils.isBlank(systemPrompt)) {
-            return null;
-        }
-        Matcher matcher = OWNER_TITLE_PROMPT_PATTERN.matcher(systemPrompt);
-        if (!matcher.find()) {
-            return null;
-        }
-        String extracted = matcher.group(1);
-        return StringUtils.isBlank(extracted) ? null : extracted.trim();
+        return OwnerTitlePrompt.extractLegacyTitle(systemPrompt);
     }
 
     @Override
@@ -590,9 +640,6 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
         // 只更新提供的非空字段
         if (dto.getAgentName() != null) {
             existingEntity.setAgentName(dto.getAgentName());
-        }
-        if (dto.getOwnerTitle() != null) {
-            existingEntity.setOwnerTitle(StringUtils.trimToNull(dto.getOwnerTitle()));
         }
         if (dto.getAgentCode() != null) {
             existingEntity.setAgentCode(dto.getAgentCode());
@@ -647,13 +694,18 @@ public class AgentServiceImpl extends BaseServiceImpl<AgentDao, AgentEntity> imp
             existingEntity.setE2eProvider(provider);
         }
         if (dto.getSystemPrompt() != null) {
-            existingEntity.setSystemPrompt(dto.getSystemPrompt());
+            existingEntity.setSystemPrompt(OwnerTitlePrompt.parameterize(dto.getSystemPrompt(), false));
             if (dto.getOwnerTitle() == null) {
                 String parsedOwnerTitle = extractOwnerTitleFromPrompt(dto.getSystemPrompt());
                 if (parsedOwnerTitle != null) {
                     existingEntity.setOwnerTitle(parsedOwnerTitle);
                 }
             }
+        }
+        if (dto.getOwnerTitle() != null) {
+            String title = dto.getOwnerTitle().trim();
+            existingEntity.setOwnerTitle(title);
+            existingEntity.setSystemPrompt(OwnerTitlePrompt.parameterize(existingEntity.getSystemPrompt(), !title.isEmpty()));
         }
         if (dto.getSummaryMemory() != null) {
             existingEntity.setSummaryMemory(dto.getSummaryMemory());

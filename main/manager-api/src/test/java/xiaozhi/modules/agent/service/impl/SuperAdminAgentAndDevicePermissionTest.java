@@ -418,6 +418,78 @@ class SuperAdminAgentAndDevicePermissionTest {
         assertEquals("周总", pageData.getList().get(0).getOwnerTitle());
     }
 
+    @Test
+    @DisplayName("超管可清理未绑定设备的智能体，已绑定设备或普通用户不会被删除")
+    void superAdminDeletesAgentsWithoutDevicesAndSkipsBoundAgents() {
+        AgentDao agentDao = mock(AgentDao.class);
+        DeviceService deviceService = mock(DeviceService.class);
+        AgentChatHistoryService chatHistoryService = mock(AgentChatHistoryService.class);
+        AgentPluginMappingService pluginMappingService = mock(AgentPluginMappingService.class);
+        AgentContextProviderService contextProviderService = mock(AgentContextProviderService.class);
+        AgentTagService agentTagService = mock(AgentTagService.class);
+        CorrectWordFileService correctWordFileService = mock(CorrectWordFileService.class);
+        AgentSnapshotService agentSnapshotService = mock(AgentSnapshotService.class);
+
+        AgentServiceImpl service = new AgentServiceImpl(
+                agentDao, mock(AgentTagDao.class), mock(TimbreService.class), mock(ModelConfigService.class),
+                mock(RedisUtils.class), deviceService, pluginMappingService, chatHistoryService,
+                mock(AgentTemplateService.class), mock(ModelProviderService.class),
+                contextProviderService, agentTagService, correctWordFileService, agentSnapshotService,
+                mock(SysUserDao.class));
+        ReflectionTestUtils.setField(service, "baseDao", agentDao);
+
+        when(agentDao.selectAgentIdsWithoutDevices(null)).thenReturn(List.of("empty-agent", "bound-later", " "));
+        when(agentDao.selectByIdForUpdate("empty-agent")).thenReturn(new AgentEntity());
+        when(agentDao.selectByIdForUpdate("bound-later")).thenReturn(new AgentEntity());
+        when(agentDao.getDeviceCountByAgentId("empty-agent")).thenReturn(0);
+        when(agentDao.getDeviceCountByAgentId("bound-later")).thenReturn(2);
+        when(agentDao.deleteById(any())).thenReturn(1);
+
+        try (MockedStatic<SecurityUser> sec = mockStatic(SecurityUser.class)) {
+            sec.when(SecurityUser::getUser).thenReturn(normalUserDetail(100L));
+            RenException denied = assertThrows(RenException.class, () -> service.deleteAgentsWithoutDevices(null));
+            assertEquals(ErrorCode.NO_PERMISSION, denied.getCode());
+            verify(agentDao, never()).selectAgentIdsWithoutDevices(any());
+
+            sec.when(SecurityUser::getUser).thenReturn(superAdminDetail(1L));
+            assertEquals(1, service.deleteAgentsWithoutDevices(null));
+            when(agentDao.selectAgentIdsWithoutDevices(200L)).thenReturn(List.of());
+            assertEquals(0, service.deleteAgentsWithoutDevices(200L));
+        }
+
+        verify(deviceService).deleteByAgentId("empty-agent");
+        verify(deviceService, never()).deleteByAgentId("bound-later");
+        verify(chatHistoryService).deleteByAgentId("empty-agent", true, true);
+        verify(pluginMappingService).deleteByAgentId("empty-agent");
+        verify(contextProviderService).deleteByAgentId("empty-agent");
+        verify(correctWordFileService).deleteMappingsByAgentId("empty-agent");
+        verify(agentTagService).deleteAgentTags("empty-agent");
+        verify(agentSnapshotService).deleteByAgentId("empty-agent");
+        verify(agentDao).deleteById("empty-agent");
+        verify(agentDao, never()).deleteById("bound-later");
+        verify(agentDao).selectAgentIdsWithoutDevices(200L);
+    }
+
+    @Test
+    @DisplayName("AgentController.cleanupAgentsWithoutDevices 返回删除数量")
+    void agentControllerReturnsCleanupCount() {
+        AgentService agentService = mock(AgentService.class);
+        AgentController controller = new AgentController(
+                agentService,
+                mock(AgentChatHistoryService.class),
+                mock(AgentChatAudioService.class),
+                mock(AgentChatSummaryService.class),
+                mock(RedisUtils.class),
+                mock(AgentTagService.class));
+        when(agentService.deleteAgentsWithoutDevices(200L)).thenReturn(4);
+
+        xiaozhi.common.utils.Result<Integer> result = controller.cleanupAgentsWithoutDevices(200L);
+
+        assertEquals(0, result.getCode());
+        assertEquals(4, result.getData());
+        verify(agentService).deleteAgentsWithoutDevices(200L);
+    }
+
     private UserDetail superAdminDetail(Long id) {
         UserDetail detail = new UserDetail();
         detail.setId(id);

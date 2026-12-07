@@ -8,6 +8,8 @@ import java.util.Map;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import lombok.Data;
 import xiaozhi.common.utils.JsonUtils;
 
@@ -28,6 +30,8 @@ public class AgentUpdateDTO implements Serializable {
     private String agentName;
 
     @Schema(description = "主人称呼", example = "张先生", nullable = true)
+    @Size(max = 64)
+    @Pattern(regexp = "[^\\p{Cntrl}「」]*")
     private String ownerTitle;
 
     @Schema(description = "语音识别模型标识", example = "asr_model_02", nullable = true)

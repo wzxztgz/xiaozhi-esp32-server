@@ -58,6 +58,7 @@ import xiaozhi.modules.agent.service.AgentChatHistoryService;
 import xiaozhi.modules.agent.service.AgentContextProviderService;
 import xiaozhi.modules.agent.service.AgentPluginMappingService;
 import xiaozhi.modules.agent.service.AgentSnapshotService;
+import xiaozhi.modules.agent.util.OwnerTitlePrompt;
 import xiaozhi.modules.agent.service.AgentTagService;
 import xiaozhi.modules.agent.vo.AgentInfoVO;
 import xiaozhi.modules.agent.vo.AgentSnapshotVO;
@@ -330,6 +331,7 @@ public class AgentSnapshotServiceImpl extends BaseServiceImpl<AgentSnapshotDao, 
         AgentSnapshotDataDTO data = new AgentSnapshotDataDTO();
         data.setAgentCode(agent.getAgentCode());
         data.setAgentName(agent.getAgentName());
+        data.setOwnerTitle(AgentServiceImpl.resolveOwnerTitle(agent));
         data.setAsrModelId(agent.getAsrModelId());
         data.setVadModelId(agent.getVadModelId());
         data.setLlmModelId(agent.getLlmModelId());
@@ -345,7 +347,7 @@ public class AgentSnapshotServiceImpl extends BaseServiceImpl<AgentSnapshotDao, 
         data.setIntentModelId(agent.getIntentModelId());
         data.setE2eProvider(agent.getE2eProvider());
         data.setChatHistoryConf(agent.getChatHistoryConf());
-        data.setSystemPrompt(agent.getSystemPrompt());
+        data.setSystemPrompt(OwnerTitlePrompt.parameterize(agent.getSystemPrompt(), false));
         data.setSummaryMemory(agent.getSummaryMemory());
         data.setLangCode(agent.getLangCode());
         data.setLanguage(agent.getLanguage());
@@ -459,7 +461,7 @@ public class AgentSnapshotServiceImpl extends BaseServiceImpl<AgentSnapshotDao, 
             case CONTEXT_PROVIDERS -> normalizeJsonList((List<?>) value);
             case CORRECT_WORD_FILE_IDS -> normalizeStringList((List<String>) value);
             case TAG_NAMES -> normalizeStringList((List<String>) value);
-            case SUMMARY_MEMORY -> normalizeBlankText(value);
+            case OWNER_TITLE, SUMMARY_MEMORY -> normalizeBlankText(value);
             default -> value;
         };
     }
@@ -743,7 +745,12 @@ public class AgentSnapshotServiceImpl extends BaseServiceImpl<AgentSnapshotDao, 
             return null;
         }
         try {
-            return SNAPSHOT_OBJECT_MAPPER.readValue(value, AgentSnapshotDataDTO.class);
+            AgentSnapshotDataDTO data = SNAPSHOT_OBJECT_MAPPER.readValue(value, AgentSnapshotDataDTO.class);
+            if (data.getOwnerTitle() == null) {
+                data.setOwnerTitle(AgentServiceImpl.extractOwnerTitleFromPrompt(data.getSystemPrompt()));
+            }
+            data.setSystemPrompt(OwnerTitlePrompt.parameterize(data.getSystemPrompt(), false));
+            return data;
         } catch (Exception exception) {
             throw new RenException("快照数据无法解析");
         }

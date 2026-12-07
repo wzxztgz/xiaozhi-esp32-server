@@ -7,6 +7,10 @@
 # #####################################################################################
 # #############################以下是服务器基本运行配置####################################
 server:
+  # 配置中心优先使用系统参数 server.netease_audio.*，本地部署可写到 data/.config.yaml。
+  # netease_audio:
+  #   url: "http://MCP机私网IP:5007/device/music"
+  #   token: "与 MCP 机的 NCM_DEVICE_AUDIO_TOKEN 相同"
   # 服务器监听地址和端口(Server listening address and port)
   ip: 0.0.0.0
   port: 8000
@@ -114,8 +118,8 @@ tencent_ete:
 
 doubao_ete:
   api_key: ""
-  url: wss://openspeech.bytedance.com/api/v3/realtime
-  model: "1.3.0.0"
+  url: wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue
+  model: "1.2.6.1"
   voices:
     female: zh_female_vv_jupiter_bigtts
     male: zh_male_yunzhou_jupiter_bigtts
@@ -306,6 +310,8 @@ Intent:
       - get_weather
       - get_news_from_newsnow
       - play_music
+      - send_voice_message
+      - remove_voice_message_friend
   function_call:
     # 不需要动type
     type: function_call
@@ -322,6 +328,8 @@ Intent:
       # play_music是服务器自带的音乐播放，hass_play_music是通过home assistant控制的独立外部程序音乐播放
       # 如果用了hass_play_music，就不要开启play_music，两者只留一个
       - play_music
+      - send_voice_message
+      - remove_voice_message_friend
       #- hass_state
       #- hass_play_music
 
@@ -911,7 +919,7 @@ TTS:
     additions:
       post_process:
         pitch: 0  # 音高(-12~12)
-    # language: "中文"  # 指定输出语种,如:中文、英语、日语、韩语等,请根据所选音色支持的语言进行设置,不填则默认为中文
+    # language: "中文"  # 指定输出语种,如:中文、英语、德语。德语请使用 Stella / Sven，服务端会设置 explicit_language=de
   CosyVoiceSiliconflow:
     type: siliconflow
     # 硅基流动TTS

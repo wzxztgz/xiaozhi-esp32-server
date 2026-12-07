@@ -13,7 +13,11 @@ def performance_trace_enabled(conn) -> bool:
     config = getattr(server, "config", None)
     if config is None:
         config = getattr(conn, "config", None)
-    return ((config or {}).get("log") or {}).get("enable_performance_trace", False)
+    log_config = (config or {}).get("log")
+    return (
+        isinstance(log_config, dict)
+        and log_config.get("enable_performance_trace") is True
+    )
 
 
 def log_perf(conn, event: str, **fields) -> None:

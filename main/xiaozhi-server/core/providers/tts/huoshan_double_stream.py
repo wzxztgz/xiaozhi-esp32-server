@@ -1,4 +1,6 @@
 import os
+import threading
+import time
 import math
 import uuid
 import json
@@ -157,6 +159,8 @@ class TTSProvider(TTSProviderBase):
         self.resource_type = True if self.resource_id == "seed-tts-2.0" else False
         self.report_on_last = self.resource_type
         self.activate_session = False
+        self._file_playback_pending = False
+        self._file_intro_finished = threading.Event()
         self._tts_epoch = None
         self._abort_cancel_sent = False
         # 服务端拒绝过会话（EVENT_SessionFailed）后，本条连接上继续发文本没有意义
@@ -395,6 +399,8 @@ class TTSProvider(TTSProviderBase):
                 )
 
                 if message.sentence_type == SentenceType.FIRST:
+                    self._file_playback_pending = False
+                    self._file_intro_finished.clear()
                     # 重置流式处理状态
                     self.reset_stream_state()
                     self._perf_first_opus_logged = False
@@ -451,9 +457,36 @@ class TTSProvider(TTSProviderBase):
                         f"添加音频文件到待播放列表: {message.content_file}"
                     )
                     if message.content_file and os.path.exists(message.content_file):
-                        # 先处理文件音频数据
-                        self._process_audio_file_stream(message.content_file, callback=lambda audio_data: self.handle_audio_file(audio_data, message.content_detail))
+                        # Finish the spoken introduction before streaming file frames.
+                        if not self._file_playback_pending:
+                            self._file_playback_pending = True
+                            self._file_intro_finished.clear()
+                            future = asyncio.run_coroutine_threadsafe(
+                                self.finish_session(self.conn.sentence_id),
+                                loop=self.conn.loop,
+                            )
+                            future.result(timeout=self.tts_timeout)
+                            deadline = time.monotonic() + self.tts_timeout
+                            while not self._file_intro_finished.wait(0.05):
+                                if (
+                                    self._closed or self.conn.stop_event.is_set()
+                                    or self.conn.client_abort
+                                    or message.sentence_id != self.conn.sentence_id
+                                ):
+                                    raise InterruptedError("Audio file playback cancelled")
+                                if self._session_failed:
+                                    raise RuntimeError("TTS introduction failed")
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError("TTS introduction did not finish")
+                        if message.sentence_id == self.conn.sentence_id:
+                            self.stream_audio_file(message.content_file)
                 if message.sentence_type == SentenceType.LAST:
+                    if self._file_playback_pending:
+                        self._file_playback_pending = False
+                        self.tts_audio_queue.put(
+                            (SentenceType.LAST, [], None, message.sentence_id)
+                        )
+                        continue
                     try:
                         logger.bind(tag=TAG).debug("开始结束TTS会话...")
                         future = asyncio.run_coroutine_threadsafe(
@@ -709,7 +742,10 @@ class TTSProvider(TTSProviderBase):
                                 b"", is_end=True, callback=self.handle_opus
                             )
                         self.activate_session = False
-                        self._process_before_stop_play_files()
+                        if self._file_playback_pending:
+                            self._file_intro_finished.set()
+                        else:
+                            self._process_before_stop_play_files()
                         # 非复用模式下，会话结束后发送 FinishConnection
                         if not self.enable_ws_reuse:
                             await self.finish_connection()

@@ -573,9 +573,49 @@ class TTSProviderBase(ABC):
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     tts_file = message.content_file
                     if tts_file and os.path.exists(tts_file):
-                        self._process_audio_file_stream(
-                            tts_file, callback=self.handle_opus
-                        )
+                        file_name = os.path.basename(tts_file)
+                        started = time.monotonic()
+                        produced_frames = 0
+                        file_sentence_id = self.conn.sentence_id
+                        log_perf(self.conn, "audio_file_start", file=file_name)
+
+                        def file_opus_handler(opus_data):
+                            nonlocal produced_frames
+                            # Bound queued audio to roughly three seconds.
+                            while True:
+                                if (
+                                    self._closed or self.conn.stop_event.is_set()
+                                    or self.conn.client_abort
+                                    or self.conn.sentence_id != file_sentence_id
+                                ):
+                                    raise InterruptedError("Audio file playback cancelled")
+                                rate = getattr(self.conn, "audio_rate_controller", None)
+                                pending = self.tts_audio_queue.qsize() + len(
+                                    getattr(rate, "queue", ())
+                                )
+                                if pending < 50:
+                                    break
+                                self.conn.stop_event.wait(0.02)
+                            produced_frames += 1
+                            if produced_frames == 1:
+                                log_perf(self.conn, "audio_file_first_frame", file=file_name)
+                            self.handle_opus(opus_data)
+
+                        try:
+                            self._process_audio_file_stream(
+                                tts_file, callback=file_opus_handler
+                            )
+                        except InterruptedError:
+                            log_perf(self.conn, "audio_file_cancelled", file=file_name)
+                        except Exception:
+                            log_perf(self.conn, "audio_file_error", file=file_name)
+                            raise
+                        else:
+                            log_perf(
+                                self.conn, "audio_file_processed",
+                                file=file_name, produced_frames=produced_frames,
+                                elapsed_ms=round((time.monotonic() - started) * 1000),
+                            )
                 if message.sentence_type == SentenceType.LAST:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     # LAST 已被本实例消费：切换成功时要把收尾标记补给新实例

@@ -10,7 +10,7 @@ from core.utils import textUtils
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.audioRateController import AudioRateController
-from core.utils.performance_trace import performance_trace_enabled
+from core.utils.performance_trace import log_perf, performance_trace_enabled
 
 TAG = __name__
 # 音频帧时长（毫秒）
@@ -296,6 +296,14 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     # 更新流控状态
     flow_control["packet_count"] = packet_index + 1
     flow_control["sequence"] = sequence + 1
+    sent_frames = packet_index + 1
+    if sent_frames == 1 or sent_frames % 167 == 0:
+        log_perf(
+            conn, "audio_send_progress",
+            sentence_id=flow_control.get("sentence_id"),
+            sent_frames=sent_frames,
+            audio_ms=sent_frames * AUDIO_FRAME_DURATION,
+        )
 
 
 async def send_tts_message(conn: "ConnectionHandler", state, text=None):

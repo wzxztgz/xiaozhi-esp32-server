@@ -9,6 +9,7 @@ import asyncio
 import threading
 import requests
 import subprocess
+import tempfile
 import numpy as np
 import opuslib_next
 from io import BytesIO
@@ -306,15 +307,40 @@ def audio_to_data_stream(
 def _audio_to_data_stream_inner(
     audio_file_path, is_opus, callback, sample_rate, opus_encoder
 ):
-    file_type = os.path.splitext(audio_file_path)[1]
-    if file_type:
-        file_type = file_type.lstrip(".")
-    # -nostdin：避免 ffmpeg 阻塞等 stdin
-    audio = AudioSegment.from_file(
-        audio_file_path, format=file_type, parameters=["-nostdin"]
-    )
-    audio = audio.set_channels(1).set_frame_rate(sample_rate).set_sample_width(2)
-    pcm_to_data_stream(audio.raw_data, is_opus, callback, sample_rate, opus_encoder)
+    frame_bytes = int(sample_rate * 0.06) * 2
+    if is_opus and opus_encoder is None:
+        from core.utils.opus_encoder_utils import OpusEncoderUtils
+
+        opus_encoder = OpusEncoderUtils(sample_rate, 1, 60)
+    command = [
+        AudioSegment.converter, "-nostdin", "-hide_banner", "-loglevel", "error",
+        "-i", str(audio_file_path), "-map", "0:a:0", "-vn",
+        "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "pipe:1",
+    ]
+    # A file-backed stderr prevents a blocked pipe and bounds error reads.
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors
+        )
+        try:
+            while True:
+                chunk = process.stdout.read(frame_bytes)
+                if not chunk:
+                    break
+                pcm_to_data_stream(chunk, is_opus, callback, sample_rate, opus_encoder)
+            if process.wait() != 0:
+                errors.seek(0)
+                detail = errors.read(4096).decode("utf-8", errors="replace")
+                raise RuntimeError(f"FFmpeg audio decode failed: {detail}")
+        finally:
+            process.stdout.close()
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
 
 
 async def audio_to_data(

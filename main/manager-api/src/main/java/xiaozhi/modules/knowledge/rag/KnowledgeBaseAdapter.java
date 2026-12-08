@@ -113,6 +113,17 @@ public abstract class KnowledgeBaseAdapter {
                         ChunkDTO.ListReq req);
 
         /**
+         * 更新指定切片的内容
+         *
+         * @param datasetId  知识库ID
+         * @param documentId 文档ID
+         * @param chunkId    切片ID
+         * @param req        更新内容
+         */
+        public abstract void updateChunk(String datasetId, String documentId, String chunkId,
+                        ChunkDTO.UpdateReq req);
+
+        /**
          * 召回测试 - 从知识库中检索相关切片
          * 
          * @param req 检索测试请求参数

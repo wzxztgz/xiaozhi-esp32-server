@@ -31,6 +31,7 @@ services:
       TZ: ${TZ:-Asia/Shanghai}
     volumes:
       - ./data:/opt/xiaozhi-esp32-server/data
+      - ./music:/opt/xiaozhi-esp32-server/music
       # 挂目录而非单文件：宿主机缺少 model.pt 时，Docker 不会把 model.pt 建成空目录
       # 使用本地 FunASR 前请先下载：https://modelscope.cn/models/iic/SenseVoiceSmall/resolve/master/model.pt
       - ./models/SenseVoiceSmall:/opt/xiaozhi-esp32-server/models/SenseVoiceSmall

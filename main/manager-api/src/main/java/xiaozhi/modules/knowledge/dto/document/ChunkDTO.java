@@ -2,10 +2,18 @@ package xiaozhi.modules.knowledge.dto.document;
 
 import lombok.*;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.io.IOException;
 import java.io.Serializable;
+import java.util.ArrayList;
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
 import jakarta.validation.constraints.*;
 
 /**
@@ -48,6 +56,7 @@ public class ChunkDTO {
     @AllArgsConstructor
     @Schema(description = "更新切片请求参数")
     @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class UpdateReq implements Serializable {
         private static final long serialVersionUID = 1L;
 
@@ -134,6 +143,7 @@ public class ChunkDTO {
 
         @Schema(description = "重要关键词列表 (用于关键词增强检索)")
         @JsonProperty("important_keywords")
+        @JsonDeserialize(using = FlexibleStringListDeserializer.class)
         private List<String> importantKeywords;
 
         @Schema(description = "预设问题列表 (用于 Q&A 模式增强)")
@@ -150,8 +160,8 @@ public class ChunkDTO {
         @Schema(description = "切片是否可用 (true: 参与检索, false: 被禁用)")
         private Boolean available;
 
-        @Schema(description = "切片在原文中的位置索引列表 (RAGFlow返回嵌套数组, 如 [[start, end, filename]])")
-        private List<List<Object>> positions;
+        @Schema(description = "切片在原文中的位置索引。RAGFlow 有时返回嵌套数组，有时返回字符串列表")
+        private List<Object> positions;
 
         @Schema(description = "Token ID 列表")
         @JsonProperty("token")
@@ -178,5 +188,36 @@ public class ChunkDTO {
 
         @Schema(description = "总记录数")
         private Long total;
+    }
+
+    /**
+     * RAGFlow 的 important_keywords 有时是字符串数组，有时是空字符串。
+     */
+    public static class FlexibleStringListDeserializer extends JsonDeserializer<List<String>> {
+        @Override
+        public List<String> deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+            JsonToken token = parser.currentToken();
+            if (token == JsonToken.VALUE_NULL) {
+                return new ArrayList<>();
+            }
+            if (token == JsonToken.VALUE_STRING) {
+                String value = parser.getValueAsString();
+                if (value == null || value.isBlank()) {
+                    return new ArrayList<>();
+                }
+                return List.of(value);
+            }
+            if (token != JsonToken.START_ARRAY) {
+                return new ArrayList<>();
+            }
+            List<String> values = new ArrayList<>();
+            while (parser.nextToken() != JsonToken.END_ARRAY) {
+                String value = parser.getValueAsString();
+                if (value != null && !value.isBlank()) {
+                    values.add(value);
+                }
+            }
+            return values;
+        }
     }
 }

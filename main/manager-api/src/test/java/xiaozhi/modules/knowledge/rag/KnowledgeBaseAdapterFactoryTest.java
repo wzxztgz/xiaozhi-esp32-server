@@ -166,6 +166,11 @@ class KnowledgeBaseAdapterFactoryTest {
         }
 
         @Override
+        public void updateChunk(String datasetId, String documentId, String chunkId,
+                ChunkDTO.UpdateReq req) {
+        }
+
+        @Override
         public RetrievalDTO.ResultVO retrievalTest(RetrievalDTO.TestReq req) {
             return null;
         }

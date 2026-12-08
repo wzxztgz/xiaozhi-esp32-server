@@ -8,6 +8,12 @@ import java.util.Map;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.databind.DeserializationContext;
+import com.fasterxml.jackson.databind.JsonDeserializer;
+import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
+import java.io.IOException;
 import jakarta.validation.constraints.*;
 
 /**
@@ -177,6 +183,7 @@ public class DocumentDTO {
 
         @Schema(description = "文档解析方法 (决定了文档如何被切片)")
         @JsonProperty("chunk_method")
+        @JsonDeserialize(using = ChunkMethodDeserializer.class)
         private ChunkMethod chunkMethod;
 
         @Schema(description = "关联的 ETL Pipeline ID (如有)")
@@ -238,6 +245,7 @@ public class DocumentDTO {
         private String suffix;
 
         @Schema(description = "文档解析运行状态")
+        @JsonDeserialize(using = RunStatusDeserializer.class)
         private RunStatus run;
 
         @Schema(description = "文档可用状态 (1: 启用/正常, 0: 禁用/失效)", requiredMode = Schema.RequiredMode.REQUIRED)
@@ -298,7 +306,10 @@ public class DocumentDTO {
             KNOWLEDGE_GRAPH,
             @Schema(description = "邮件模式: 针对邮件格式优化")
             @JsonProperty("email")
-            EMAIL;
+            EMAIL,
+            @Schema(description = "标签模式")
+            @JsonProperty("tag")
+            TAG;
         }
 
         /**
@@ -319,7 +330,10 @@ public class DocumentDTO {
             DONE,
             @Schema(description = "失败: 解析过程中出错")
             @JsonProperty("FAIL")
-            FAIL;
+            FAIL,
+            @Schema(description = "排队中: 已调度，等待解析")
+            @JsonProperty("SCHEDULE")
+            SCHEDULE;
         }
 
         /**
@@ -350,9 +364,10 @@ public class DocumentDTO {
             @Schema(description = "分段分隔符 (支持转义字符, 如 \\n)")
             private String delimiter;
 
-            @Schema(description = "布局识别模型 (DeepDOC/Simple)")
+            @Schema(description = "布局识别模型 (DeepDOC/Simple，或具体视觉模型名)")
             @JsonProperty("layout_recognize")
-            private LayoutRecognize layoutRecognize;
+            @JsonDeserialize(using = LayoutRecognizeDeserializer.class)
+            private String layoutRecognize;
 
             @Schema(description = "是否将 Excel 转换为 HTML 表格")
             @JsonProperty("html4excel")
@@ -401,6 +416,85 @@ public class DocumentDTO {
                 @Schema(description = "是否启用 GraphRAG 索引")
                 @JsonProperty("use_graphrag")
                 private Boolean useGraphRag;
+            }
+        }
+
+        /**
+         * RAGFlow 的 chunk_method 既可能是 naive，也可能是新增取值。未知值回落到通用模式，避免整份文档解析失败。
+         */
+        public static class ChunkMethodDeserializer extends JsonDeserializer<ChunkMethod> {
+            @Override
+            public ChunkMethod deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+                String raw = parser.getValueAsString();
+                if (raw == null || raw.isBlank()) {
+                    return null;
+                }
+                String key = raw.trim();
+                for (ChunkMethod method : ChunkMethod.values()) {
+                    if (method.name().equalsIgnoreCase(key)) {
+                        return method;
+                    }
+                    JsonProperty property = jsonProperty(method);
+                    if (property != null && property.value().equalsIgnoreCase(key)) {
+                        return method;
+                    }
+                }
+                return ChunkMethod.NAIVE;
+            }
+        }
+
+        /**
+         * RAGFlow 文档状态在不同接口里会返回 UNSTART，或数字 0-5。
+         */
+        public static class RunStatusDeserializer extends JsonDeserializer<RunStatus> {
+            @Override
+            public RunStatus deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+                String raw;
+                if (parser.currentToken() == JsonToken.VALUE_NUMBER_INT) {
+                    raw = Integer.toString(parser.getIntValue());
+                } else {
+                    raw = parser.getValueAsString();
+                }
+                if (raw == null || raw.isBlank()) {
+                    return null;
+                }
+                return switch (raw.trim().toUpperCase()) {
+                    case "0", "UNSTART" -> RunStatus.UNSTART;
+                    case "1", "RUNNING" -> RunStatus.RUNNING;
+                    case "2", "CANCEL" -> RunStatus.CANCEL;
+                    case "3", "DONE" -> RunStatus.DONE;
+                    case "4", "FAIL" -> RunStatus.FAIL;
+                    case "5", "SCHEDULE" -> RunStatus.SCHEDULE;
+                    default -> RunStatus.UNSTART;
+                };
+            }
+        }
+
+        /**
+         * layout_recognize 有时是 DeepDOC 字符串，有时是布尔值 true/false。
+         */
+        public static class LayoutRecognizeDeserializer extends JsonDeserializer<String> {
+            @Override
+            public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+                JsonToken token = parser.currentToken();
+                if (token == JsonToken.VALUE_TRUE) {
+                    return "DeepDOC";
+                }
+                if (token == JsonToken.VALUE_FALSE) {
+                    return "Simple";
+                }
+                if (token == JsonToken.VALUE_NULL) {
+                    return null;
+                }
+                return parser.getValueAsString();
+            }
+        }
+
+        private static JsonProperty jsonProperty(ChunkMethod method) {
+            try {
+                return ChunkMethod.class.getField(method.name()).getAnnotation(JsonProperty.class);
+            } catch (NoSuchFieldException e) {
+                return null;
             }
         }
     }

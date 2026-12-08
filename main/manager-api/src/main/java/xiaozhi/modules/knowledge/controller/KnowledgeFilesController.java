@@ -188,6 +188,19 @@ public class KnowledgeFilesController {
         return new Result<ChunkDTO.ListVO>().ok(result);
     }
 
+    @PutMapping("/documents/{document_id}/chunks/{chunk_id}")
+    @Operation(summary = "更新指定文档的切片内容")
+    @RequiresPermissions("sys:role:normal")
+    public Result<Void> updateChunk(
+            @PathVariable("dataset_id") String datasetId,
+            @PathVariable("document_id") String documentId,
+            @PathVariable("chunk_id") String chunkId,
+            @RequestBody ChunkDTO.UpdateReq req) {
+        validateKnowledgeBasePermission(datasetId);
+        knowledgeFilesService.updateChunk(datasetId, documentId, chunkId, req);
+        return new Result<>();
+    }
+
     @PostMapping("/retrieval-test")
     @Operation(summary = "召回测试")
     @RequiresPermissions("sys:role:normal")

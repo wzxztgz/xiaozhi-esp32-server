@@ -308,6 +308,22 @@ export default {
   },
 
   /**
+   * 更新文档切片内容
+   */
+  updateChunk(datasetId, documentId, chunkId, data, callback, errorCallback) {
+    makeApiRequest({
+      url: `${getServiceUrl()}/datasets/${datasetId}/documents/${documentId}/chunks/${chunkId}`,
+      method: 'PUT',
+      data: data,
+      headers: { 'Content-Type': 'application/json' },
+      callback: callback,
+      errorCallback: errorCallback,
+      errorMessage: '更新切片失败',
+      retryFunction: () => this.updateChunk(datasetId, documentId, chunkId, data, callback, errorCallback)
+    });
+  },
+
+  /**
    * 召回测试
    * @param {string} datasetId - 知识库ID
    * @param {Object} data - 召回测试参数

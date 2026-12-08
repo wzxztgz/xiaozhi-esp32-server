@@ -323,6 +323,23 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
     }
 
     @Override
+    public void updateChunk(String datasetId, String documentId, String chunkId, ChunkDTO.UpdateReq req) {
+        try {
+            if (req == null || StringUtils.isBlank(req.getContent())) {
+                throw new RenException(ErrorCode.RAG_API_ERROR, "切片内容不能为空");
+            }
+            log.info("=== [RAGFlow] 更新切片: datasetId={}, documentId={}, chunkId={} ===",
+                    datasetId, documentId, chunkId);
+            getClient().put(
+                    "/api/v1/datasets/" + datasetId + "/documents/" + documentId + "/chunks/" + chunkId,
+                    req);
+        } catch (Exception e) {
+            log.error("更新切片失败: docId={}, chunkId={}", documentId, chunkId, e);
+            throw convertToRenException(e);
+        }
+    }
+
+    @Override
     public RetrievalDTO.ResultVO retrievalTest(RetrievalDTO.TestReq req) {
         try {
             // [Production Reinforce] 参数防御性对齐：RAGFlow Python 端对 0 或负数分页敏感
@@ -448,9 +465,34 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
         }
     }
 
+    /**
+     * 编辑名称或描述时，请求体里不能带上空的 embedding_model / avatar。
+     * RAGFlow 0.22 的更新接口按 exclude_unset 处理：字段只要出现（含 null 和空串），
+     * 就会用知识库当前的 embd_id 重新校验。前端不传嵌入模型时，序列化出的 null
+     * 会变成 {@code Unsupported model: <>}。
+     */
+    static void prepareUpdateRequest(DatasetDTO.UpdateReq req) {
+        if (req == null) {
+            return;
+        }
+        if (StringUtils.isBlank(req.getEmbeddingModel())) {
+            req.setEmbeddingModel(null);
+        }
+        if (StringUtils.isBlank(req.getAvatar())) {
+            req.setAvatar(null);
+        }
+        if (StringUtils.isBlank(req.getPermission())) {
+            req.setPermission(null);
+        }
+        if (StringUtils.isBlank(req.getChunkMethod())) {
+            req.setChunkMethod(null);
+        }
+    }
+
     @Override
     public DatasetDTO.InfoVO updateDataset(String datasetId, DatasetDTO.UpdateReq req) {
         try {
+            prepareUpdateRequest(req);
             // RAGFlow API 更新建议路径带 ID
             Map<String, Object> response = getClient().put("/api/v1/datasets/" + datasetId, req);
 

@@ -41,6 +41,7 @@
             </div>
             <div class="progress-container">
               <span class="progress-label" :class="getProgressClass(doc)">{{ getDocStatusText(doc) }}</span>
+              <span v-if="doc.parseStatusCode === 4 && doc.error" class="doc-parse-error" :title="doc.error">{{ doc.error }}</span>
               <span class="doc-slice-count">{{ $t('knowledgeFileUpload.sliceCount') }} <b>{{ doc.sliceCount }}</b></span>
             </div>
           </div>
@@ -275,7 +276,9 @@ export default {
                     this.$message.success(`「${doc.name}」${this.$t('knowledgeFileUpload.parseSuccess')}`);
                     this.fetchSliceCountForSingleDocument(doc);
                   } else if (updated.parseStatusCode === 4) {
-                    this.$message.error(`「${doc.name}」${this.$t('knowledgeFileUpload.parseFailed')}`);
+                    this.$set(doc, 'error', updated.error);
+                    const reason = updated.error ? `：${updated.error}` : '';
+                    this.$message.error(`「${doc.name}」${this.$t('knowledgeFileUpload.parseFailed')}${reason}`);
                   }
                   return;
                 }
@@ -548,17 +551,28 @@ export default {
 }
 
 .progress-container {
-  height: 36px;
+  min-height: 36px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: flex-start;
+  gap: 2px;
   .progress-label {
     font-size: 12px;
     color: #7888a8;
   
     &.complete { color: #34c759; }
     &.processing { color: #2f5bff; }
+  }
+
+  .doc-parse-error {
+    max-width: 180px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: #f56c6c;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .doc-slice-count {

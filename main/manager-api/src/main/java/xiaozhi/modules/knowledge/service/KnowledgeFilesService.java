@@ -86,6 +86,16 @@ public interface KnowledgeFilesService {
         ChunkDTO.ListVO listChunks(String datasetId, String documentId, ChunkDTO.ListReq req);
 
         /**
+         * 更新指定切片内容
+         *
+         * @param datasetId  知识库ID
+         * @param documentId 文档ID
+         * @param chunkId    切片ID
+         * @param req        新的切片内容
+         */
+        void updateChunk(String datasetId, String documentId, String chunkId, ChunkDTO.UpdateReq req);
+
+        /**
          * 召回测试
          * 
          * @param req 检索测试请求参数

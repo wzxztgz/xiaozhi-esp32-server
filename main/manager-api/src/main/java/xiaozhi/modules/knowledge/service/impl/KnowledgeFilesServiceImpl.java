@@ -719,6 +719,32 @@ public class KnowledgeFilesServiceImpl extends BaseServiceImpl<DocumentDao, Docu
     }
 
     @Override
+    public void updateChunk(String datasetId, String documentId, String chunkId, ChunkDTO.UpdateReq req) {
+        if (StringUtils.isBlank(datasetId) || StringUtils.isBlank(documentId) || StringUtils.isBlank(chunkId)) {
+            throw new RenException(ErrorCode.RAG_DATASET_ID_AND_MODEL_ID_NOT_NULL);
+        }
+        if (req == null || StringUtils.isBlank(req.getContent())) {
+            throw new RenException(ErrorCode.RAG_API_ERROR, "切片内容不能为空");
+        }
+
+        log.info("=== 开始更新切片: datasetId={}, documentId={}, chunkId={} ===", datasetId, documentId, chunkId);
+        try {
+            Map<String, Object> ragConfig = knowledgeBaseService.getRAGConfigByDatasetId(datasetId);
+            KnowledgeBaseAdapter adapter = KnowledgeBaseAdapterFactory.getAdapter(extractAdapterType(ragConfig),
+                    ragConfig);
+            adapter.updateChunk(datasetId, documentId, chunkId, req);
+            log.info("切片更新成功: chunkId={}", chunkId);
+        } catch (Exception e) {
+            log.error("更新切片失败: {}", e.getMessage(), e);
+            if (e instanceof RenException) {
+                throw (RenException) e;
+            }
+            String errorMessage = e.getMessage() != null ? e.getMessage() : "null";
+            throw new RenException(ErrorCode.RAG_API_ERROR, errorMessage);
+        }
+    }
+
+    @Override
     public RetrievalDTO.ResultVO retrievalTest(RetrievalDTO.TestReq req) {
         if (CollectionUtils.isEmpty(req.getDatasetIds())) {
             throw new RenException("未指定召回测试的知识库");

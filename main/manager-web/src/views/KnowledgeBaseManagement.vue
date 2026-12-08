@@ -126,10 +126,32 @@
       <div class="slice-management">
         <div v-loading="sliceLoading" class="slice-content-container">
           <div v-if="sliceList.length > 0" class="slice-cards-container">
-            <div v-for="(slice, index) in sliceList" :key="index" class="slice-card">
+            <div v-for="(slice, index) in sliceList" :key="slice.id || index" class="slice-card">
               <div class="slice-card-content">
-                <span class="clice-index">{{ $t('knowledgeFileUpload.slice') }} {{ (sliceCurrentPage - 1) * slicePageSize + index + 1 }}</span>
-                <div class="content-text">{{ slice.content }}</div>
+                <div class="slice-card-toolbar">
+                  <span class="clice-index">{{ $t('knowledgeFileUpload.slice') }} {{ (sliceCurrentPage - 1) * slicePageSize + index + 1 }}</span>
+                  <div class="slice-card-actions">
+                    <el-button v-if="!slice.editing" type="text" @click="startEditSlice(slice)">
+                      {{ $t('knowledgeFileUpload.editSlice') }}
+                    </el-button>
+                    <template v-else>
+                      <el-button type="text" :loading="slice.saving" @click="saveSlice(slice)">
+                        {{ $t('knowledgeFileUpload.saveSlice') }}
+                      </el-button>
+                      <el-button type="text" :disabled="slice.saving" @click="cancelEditSlice(slice)">
+                        {{ $t('knowledgeFileUpload.cancel') }}
+                      </el-button>
+                    </template>
+                  </div>
+                </div>
+                <el-input
+                  v-if="slice.editing"
+                  v-model="slice.draft"
+                  type="textarea"
+                  :rows="6"
+                  :disabled="slice.saving"
+                />
+                <div v-else class="content-text">{{ slice.content }}</div>
               </div>
             </div>
           </div>
@@ -697,6 +719,49 @@ export default {
       this.fetchSlices();
     },
 
+    startEditSlice(slice) {
+      this.$set(slice, 'draft', slice.content || '');
+      this.$set(slice, 'editing', true);
+    },
+
+    cancelEditSlice(slice) {
+      this.$set(slice, 'editing', false);
+      this.$set(slice, 'draft', slice.content || '');
+    },
+
+    saveSlice(slice) {
+      const content = (slice.draft || '').trim();
+      if (!content) {
+        this.$message.error(this.$t('knowledgeFileUpload.sliceContentRequired'));
+        return;
+      }
+      if (!slice.id) {
+        this.$message.error(this.$t('knowledgeFileUpload.sliceUpdateFailed'));
+        return;
+      }
+      this.$set(slice, 'saving', true);
+      Api.knowledgeBase.updateChunk(
+        this.selectedKb.datasetId,
+        this.currentDocumentId,
+        slice.id,
+        { content },
+        ({ data }) => {
+          this.$set(slice, 'saving', false);
+          if (data && data.code === 0) {
+            this.$set(slice, 'content', content);
+            this.$set(slice, 'editing', false);
+            this.$message.success(this.$t('knowledgeFileUpload.sliceUpdated'));
+          } else {
+            this.$message.error(data?.msg || this.$t('knowledgeFileUpload.sliceUpdateFailed'));
+          }
+        },
+        (err) => {
+          this.$set(slice, 'saving', false);
+          this.$message.error(err?.data?.msg || this.$t('knowledgeFileUpload.sliceUpdateFailed'));
+        }
+      );
+    },
+
     getCardColorClass(index) {
       const colors = ['blue', 'green', 'purple', 'orange', 'pink', 'cyan'];
       return colors[index % colors.length];
@@ -1139,6 +1204,18 @@ export default {
     background: #e0e0e0;
     border-radius: 2px;
   }
+  .slice-card-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .slice-card-actions {
+    display: flex;
+    gap: 8px;
+  }
+
   .clice-index {
     color: #467afe;
     display: inline-block;

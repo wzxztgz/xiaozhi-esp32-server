@@ -104,6 +104,7 @@ public class DatasetDTO {
     @Builder
     @Schema(description = "更新知识库请求")
     @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class UpdateReq implements Serializable {
 
         @Schema(description = "知识库名称", example = "updated_dataset")

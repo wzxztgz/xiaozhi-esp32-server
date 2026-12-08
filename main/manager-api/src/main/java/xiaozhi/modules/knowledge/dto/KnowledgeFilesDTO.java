@@ -103,6 +103,7 @@ public class KnowledgeFilesDTO implements Serializable {
         // RAGFlow根据run字段的值直接映射到对应的状态码
         switch (run.toUpperCase()) {
             case "RUNNING":
+            case "SCHEDULE":
                 return STATUS_RUNNING;
             case "CANCEL":
                 return STATUS_CANCEL;

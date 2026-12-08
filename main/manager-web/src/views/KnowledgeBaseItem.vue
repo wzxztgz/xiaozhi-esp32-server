@@ -54,13 +54,12 @@
               {{ $t('knowledgeFileUpload.viewSlices') }}
             </el-button>
             <el-button
-              v-else
               type="text"
               :disabled="doc.parseStatusCode === 1"
               :loading="doc.parsing"
               @click.stop="handleParse(doc)"
             >
-              {{ $t('knowledgeFileUpload.parse') }}
+              {{ doc.parseStatusCode === 3 ? $t('knowledgeFileUpload.reparse') : $t('knowledgeFileUpload.parse') }}
             </el-button>
             <el-button type="text" class="delete-btn" :loading="deleteLoadingMap[doc.id]" @click.stop="handleDelete(doc)">
               {{ $t('knowledgeBaseManagement.delete') }}
@@ -81,6 +80,33 @@
       @page-change="handlePageChange"
       @size-change="handleSizeChange"
     />
+    <el-dialog
+      :visible.sync="parseDialogVisible"
+      width="520px"
+      append-to-body
+      class="parse-strategy-dialog"
+    >
+      <template slot="title">
+        <span>{{ $t('knowledgeFileUpload.chooseStrategy') }}</span>
+      </template>
+      <p class="strategy-hint">{{ $t('knowledgeFileUpload.strategyHint') }}</p>
+      <el-radio-group v-model="parseStrategy" class="strategy-list">
+        <el-radio v-for="item in parseStrategies" :key="item.id" :label="item.id" class="strategy-radio">
+          <span class="strategy-copy">
+            <span class="strategy-name">{{ item.name }}</span>
+            <span class="strategy-desc">{{ item.desc }}</span>
+          </span>
+        </el-radio>
+      </el-radio-group>
+      <div v-if="currentStrategyUsesToken" class="strategy-token">
+        <span>{{ $t('knowledgeFileUpload.chunkTokenNum') }}</span>
+        <el-input-number v-model="parseChunkTokenNum" :min="1" :max="2048" :step="64" size="small" />
+      </div>
+      <span slot="footer">
+        <el-button @click="parseDialogVisible = false">{{ $t('knowledgeFileUpload.cancel') }}</el-button>
+        <el-button type="primary" @click="confirmParse">{{ $t('knowledgeFileUpload.startParse') }}</el-button>
+      </span>
+    </el-dialog>
   </div>
 </template>
 
@@ -120,7 +146,31 @@ export default {
       currentPage: 1,
       pageSize: 10,
       pageSizeOptions: [10, 20, 50, 100],
+      parseDialogVisible: false,
+      parseTarget: null,
+      parseStrategy: 'sentence',
+      parseChunkTokenNum: 512,
     };
+  },
+  computed: {
+    parseStrategies() {
+      return [
+        { id: 'sentence', name: this.$t('knowledgeFileUpload.strategySentence'), desc: this.$t('knowledgeFileUpload.strategySentenceDesc'), token: true, defaultToken: 512 },
+        { id: 'paragraph', name: this.$t('knowledgeFileUpload.strategyParagraph'), desc: this.$t('knowledgeFileUpload.strategyParagraphDesc'), token: true, defaultToken: 512 },
+        { id: 'fine', name: this.$t('knowledgeFileUpload.strategyFine'), desc: this.$t('knowledgeFileUpload.strategyFineDesc'), token: true, defaultToken: 128 },
+        { id: 'one', name: this.$t('knowledgeFileUpload.strategyOne'), desc: this.$t('knowledgeFileUpload.strategyOneDesc'), token: false },
+        { id: 'qa', name: this.$t('knowledgeFileUpload.strategyQa'), desc: this.$t('knowledgeFileUpload.strategyQaDesc'), token: false },
+        { id: 'table', name: this.$t('knowledgeFileUpload.strategyTable'), desc: this.$t('knowledgeFileUpload.strategyTableDesc'), token: false },
+        { id: 'book', name: this.$t('knowledgeFileUpload.strategyBook'), desc: this.$t('knowledgeFileUpload.strategyBookDesc'), token: false },
+        { id: 'laws', name: this.$t('knowledgeFileUpload.strategyLaws'), desc: this.$t('knowledgeFileUpload.strategyLawsDesc'), token: false },
+        { id: 'paper', name: this.$t('knowledgeFileUpload.strategyPaper'), desc: this.$t('knowledgeFileUpload.strategyPaperDesc'), token: false },
+        { id: 'presentation', name: this.$t('knowledgeFileUpload.strategyPresentation'), desc: this.$t('knowledgeFileUpload.strategyPresentationDesc'), token: false },
+      ];
+    },
+    currentStrategyUsesToken() {
+      const current = this.parseStrategies.find(item => item.id === this.parseStrategy);
+      return !current || current.token;
+    },
   },
   watch: {
     kb: {
@@ -134,6 +184,12 @@ export default {
         }
       },
       immediate: true
+    },
+    parseStrategy(strategy) {
+      const current = this.parseStrategies.find(item => item.id === strategy);
+      if (current && current.token) {
+        this.parseChunkTokenNum = current.defaultToken;
+      }
     }
   },
   methods: {
@@ -228,34 +284,51 @@ export default {
     },
 
     handleParse(doc) {
-      this.$confirm(this.$t('knowledgeFileUpload.confirmParse'), this.$t('message.info'), {
-        confirmButtonText: this.$t('knowledgeFileUpload.confirm'),
-        cancelButtonText: this.$t('knowledgeFileUpload.cancel'),
-        type: 'info'
-      }).then(() => {
-        this.$set(doc, 'parsing', true);
-        doc.parseStatusCode = 1;
-        Api.knowledgeBase.parseDocument(
-          this.kb.datasetId,
-          doc.id,
-          ({ data }) => {
-            if (data && data.code === 0) {
-              this.$message.success(this.$t('knowledgeFileUpload.parsing'));
-              this.$set(doc, 'parsing', false);
-              this.startParsePolling(doc);
-            } else {
-              this.$set(doc, 'parsing', false);
-              doc.parseStatusCode = 0;
-              this.$message.error(data?.msg || this.$t('knowledgeFileUpload.parseFailed'));
-            }
-          },
-          (err) => {
+      if (!this.kb || doc.parseStatusCode === 1) return;
+      this.parseTarget = doc;
+      this.parseStrategy = 'sentence';
+      this.parseChunkTokenNum = 512;
+      this.parseDialogVisible = true;
+    },
+
+    confirmParse() {
+      const doc = this.parseTarget;
+      if (!doc || !this.kb) return;
+      const options = { strategy: this.parseStrategy };
+      if (this.currentStrategyUsesToken) {
+        const token = Number(this.parseChunkTokenNum);
+        if (!token || token < 1 || token > 2048) {
+          this.$message.error(this.$t('knowledgeFileUpload.chunkTokenInvalid'));
+          return;
+        }
+        options.chunk_token_num = token;
+      }
+      const previousStatus = doc.parseStatusCode;
+      this.parseDialogVisible = false;
+      this.$set(doc, 'parsing', true);
+      this.$set(doc, 'error', '');
+      doc.parseStatusCode = 1;
+      Api.knowledgeBase.parseDocument(
+        this.kb.datasetId,
+        doc.id,
+        options,
+        ({ data }) => {
+          if (data && data.code === 0) {
+            this.$message.success(this.$t('knowledgeFileUpload.parsing'));
             this.$set(doc, 'parsing', false);
-            doc.parseStatusCode = 0;
-            this.$message.error(err?.data?.msg || this.$t('knowledgeFileUpload.parseFailed'));
+            this.startParsePolling(doc);
+          } else {
+            this.$set(doc, 'parsing', false);
+            doc.parseStatusCode = previousStatus;
+            this.$message.error(data?.msg || this.$t('knowledgeFileUpload.parseFailed'));
           }
-        );
-      }).catch(() => {});
+        },
+        (err) => {
+          this.$set(doc, 'parsing', false);
+          doc.parseStatusCode = previousStatus;
+          this.$message.error(err?.data?.msg || this.$t('knowledgeFileUpload.parseFailed'));
+        }
+      );
     },
 
     startParsePolling(doc) {
@@ -633,5 +706,63 @@ export default {
   .doc-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+.strategy-hint {
+  margin: 0 0 12px;
+  color: #7888a8;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.strategy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.strategy-list :deep(.el-radio) {
+  display: flex;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid #e6ebf5;
+  border-radius: 8px;
+  white-space: normal;
+  height: auto;
+}
+
+.strategy-list :deep(.el-radio__label) {
+  white-space: normal;
+  line-height: 1.4;
+}
+
+.strategy-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.strategy-name {
+  color: #1f2a44;
+  font-weight: 600;
+}
+
+.strategy-desc {
+  color: #7888a8;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.strategy-token {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 16px;
+  color: #1f2a44;
+  font-size: 13px;
 }
 </style>

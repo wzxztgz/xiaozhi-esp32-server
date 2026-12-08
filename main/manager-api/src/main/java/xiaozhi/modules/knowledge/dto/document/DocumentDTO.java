@@ -160,6 +160,30 @@ public class DocumentDTO {
     }
 
     /**
+     * 解析文档请求。strategy 为空时按句子切分。
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    @Schema(description = "解析文档请求")
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class ParseReq implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        @Schema(description = "文档 ID 列表", requiredMode = Schema.RequiredMode.REQUIRED)
+        @JsonProperty("document_ids")
+        private List<String> documentIds;
+
+        @Schema(description = "切片策略: sentence / paragraph / fine / one / qa / table / paper / book / laws / presentation")
+        private String strategy;
+
+        @Schema(description = "每片大约 token 数，仅 sentence、paragraph、fine 生效")
+        @JsonProperty("chunk_token_num")
+        private Integer chunkTokenNum;
+    }
+
+    /**
      * 知识库文档信息 VO
      */
     @Data

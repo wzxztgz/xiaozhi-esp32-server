@@ -52,4 +52,38 @@ class RAGFlowAdapterUpdatePayloadTest {
         assertTrue(json.has("embedding_model"));
         assertEquals("BAAI/bge-large-zh-v1.5@BAAI", json.get("embedding_model").asText());
     }
+
+    @Test
+    void createUsesSentenceDelimiterInsteadOfFixedChunks() throws Exception {
+        DatasetDTO.CreateReq req = DatasetDTO.CreateReq.builder()
+                .name("xatom产品认知")
+                .chunkMethod("naive")
+                .build();
+
+        RAGFlowAdapter.applyDefaultParserConfig(req);
+        JsonNode json = objectMapper.valueToTree(req.getParserConfig());
+
+        assertEquals(512, json.get("chunk_token_num").asInt());
+        assertEquals("\n!?;。；！？", json.get("delimiter").asText());
+        assertFalse(json.get("raptor").get("use_raptor").asBoolean());
+        assertFalse(json.get("graphrag").get("use_graphrag").asBoolean());
+        assertFalse(json.has("layout_recognize"));
+    }
+
+    @Test
+    void explicitParserConfigIsKept() {
+        DatasetDTO.ParserConfig custom = DatasetDTO.ParserConfig.builder()
+                .chunkTokenNum(256)
+                .delimiter("\n")
+                .build();
+        DatasetDTO.CreateReq req = DatasetDTO.CreateReq.builder()
+                .name("kb")
+                .parserConfig(custom)
+                .build();
+
+        RAGFlowAdapter.applyDefaultParserConfig(req);
+
+        assertEquals(256, req.getParserConfig().getChunkTokenNum());
+        assertEquals("\n", req.getParserConfig().getDelimiter());
+    }
 }

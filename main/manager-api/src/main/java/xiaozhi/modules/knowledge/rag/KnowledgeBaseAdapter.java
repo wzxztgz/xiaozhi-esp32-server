@@ -101,6 +101,13 @@ public abstract class KnowledgeBaseAdapter {
         public abstract boolean parseDocuments(String datasetId, List<String> documentIds);
 
         /**
+         * 按指定切片策略解析。默认实现忽略策略，具体适配器可覆盖。
+         */
+        public boolean parseDocuments(String datasetId, List<String> documentIds, ChunkParseStrategy.Spec spec) {
+            return parseDocuments(datasetId, documentIds);
+        }
+
+        /**
          * 列出指定文档的切片
          * 
          * @param datasetId  知识库ID

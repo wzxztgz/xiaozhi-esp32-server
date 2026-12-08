@@ -28,6 +28,7 @@ import xiaozhi.modules.knowledge.dto.dataset.DatasetDTO;
 import xiaozhi.modules.knowledge.dto.document.ChunkDTO;
 import xiaozhi.modules.knowledge.dto.document.RetrievalDTO;
 import xiaozhi.modules.knowledge.dto.document.DocumentDTO;
+import xiaozhi.modules.knowledge.rag.ChunkParseStrategy;
 import xiaozhi.modules.knowledge.rag.KnowledgeBaseAdapter;
 import xiaozhi.modules.knowledge.rag.RAGFlowClient;
 
@@ -279,8 +280,26 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
 
     @Override
     public boolean parseDocuments(String datasetId, List<String> documentIds) {
+        return parseDocuments(datasetId, documentIds, ChunkParseStrategy.resolve(null, null));
+    }
+
+    @Override
+    public boolean parseDocuments(String datasetId, List<String> documentIds, ChunkParseStrategy.Spec spec) {
         try {
-            log.info("=== [RAGFlow] 解析文档 ===");
+            ChunkParseStrategy.Spec resolved = spec == null ? ChunkParseStrategy.resolve(null, null) : spec;
+            log.info("=== [RAGFlow] 解析文档 strategy={}, chunkMethod={} ===", resolved.id(), resolved.chunkMethod());
+            // 上传时文档会复制知识库上的旧配置，0.22 的上传接口也不读 parser_config。
+            // 解析前把本次选择写到文档上，重新解析才会换策略。
+            Map<String, Object> parserBody = new HashMap<>();
+            parserBody.put("chunk_method", resolved.chunkMethod());
+            parserBody.put("parser_config", resolved.parserConfig());
+            for (String documentId : documentIds) {
+                if (StringUtils.isBlank(documentId)) {
+                    continue;
+                }
+                getClient().put("/api/v1/datasets/" + datasetId + "/documents/" + documentId, parserBody);
+            }
+
             Map<String, Object> body = new HashMap<>();
             body.put("document_ids", documentIds);
 
@@ -433,6 +452,7 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
             if (StringUtils.isBlank(req.getChunkMethod())) {
                 req.setChunkMethod("naive");
             }
+            applyDefaultParserConfig(req);
 
             // 🤖 自动补全嵌入模型：优先使用请求传参，其次使用配置中的默认模型
             if (StringUtils.isBlank(req.getEmbeddingModel())) {
@@ -471,6 +491,21 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
      * 就会用知识库当前的 embd_id 重新校验。前端不传嵌入模型时，序列化出的 null
      * 会变成 {@code Unsupported model: <>}。
      */
+    /**
+     * 创建知识库时如果没带解析配置，写入句子切分配置。
+     * RAGFlow 会把它和内置默认值合并；不传时 delimiter 只有换行，并且 RAPTOR、GraphRAG 默认开启。
+     */
+    static void applyDefaultParserConfig(DatasetDTO.CreateReq req) {
+        if (req == null || req.getParserConfig() != null) {
+            return;
+        }
+        req.setParserConfig(naiveParserConfig());
+    }
+
+    static DatasetDTO.ParserConfig naiveParserConfig() {
+        return ChunkParseStrategy.resolve(null, null).parserConfig();
+    }
+
     static void prepareUpdateRequest(DatasetDTO.UpdateReq req) {
         if (req == null) {
             return;

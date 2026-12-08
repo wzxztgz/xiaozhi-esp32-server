@@ -36,6 +36,7 @@ import xiaozhi.common.redis.RedisUtils;
 import xiaozhi.common.service.impl.BaseServiceImpl;
 import xiaozhi.modules.knowledge.dao.DocumentDao;
 import xiaozhi.modules.knowledge.entity.DocumentEntity;
+import xiaozhi.modules.knowledge.rag.ChunkParseStrategy;
 import xiaozhi.modules.knowledge.rag.KnowledgeBaseAdapter;
 import xiaozhi.modules.knowledge.rag.KnowledgeBaseAdapterFactory;
 import xiaozhi.modules.knowledge.service.KnowledgeBaseService;
@@ -638,12 +639,24 @@ public class KnowledgeFilesServiceImpl extends BaseServiceImpl<DocumentDao, Docu
 
     @Override
     public boolean parseDocuments(String datasetId, List<String> documentIds) {
+        return parseDocuments(datasetId, documentIds, null, null);
+    }
+
+    @Override
+    public boolean parseDocuments(String datasetId, List<String> documentIds, String strategy, Integer chunkTokenNum) {
         if (StringUtils.isBlank(datasetId) || documentIds == null || documentIds.isEmpty()) {
             throw new RenException(ErrorCode.RAG_DATASET_ID_AND_MODEL_ID_NOT_NULL);
         }
 
+        ChunkParseStrategy.Spec spec;
+        try {
+            spec = ChunkParseStrategy.resolve(strategy, chunkTokenNum);
+        } catch (IllegalArgumentException e) {
+            throw new RenException(ErrorCode.RAG_API_ERROR, e.getMessage());
+        }
+
         log.info("=== 开始解析文档（切块） ===");
-        log.info("datasetId: {}, documentIds: {}", datasetId, documentIds);
+        log.info("datasetId: {}, documentIds: {}, strategy: {}", datasetId, documentIds, spec.id());
 
         try {
             // 获取RAG配置
@@ -658,7 +671,7 @@ public class KnowledgeFilesServiceImpl extends BaseServiceImpl<DocumentDao, Docu
             log.debug("解析文档参数: documentIds: {}", documentIds);
 
             // 调用适配器解析文档
-            boolean result = adapter.parseDocuments(datasetId, documentIds);
+            boolean result = adapter.parseDocuments(datasetId, documentIds, spec);
 
             if (result) {
                 log.info("文档解析命令发送成功，准备同步本地影子库状态，datasetId: {}, documentIds: {}", datasetId, documentIds);

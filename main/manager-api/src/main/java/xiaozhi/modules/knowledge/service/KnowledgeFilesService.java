@@ -76,6 +76,11 @@ public interface KnowledgeFilesService {
         boolean parseDocuments(String datasetId, List<String> documentIds);
 
         /**
+         * 按切片策略解析。strategy 为空时按句子切分。
+         */
+        boolean parseDocuments(String datasetId, List<String> documentIds, String strategy, Integer chunkTokenNum);
+
+        /**
          * 列出指定文档的切片
          * 
          * @param datasetId  知识库ID

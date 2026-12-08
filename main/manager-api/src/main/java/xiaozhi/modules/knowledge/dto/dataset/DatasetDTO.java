@@ -31,13 +31,14 @@ public class DatasetDTO {
     @Builder
     @Schema(description = "解析器配置")
     @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public static class ParserConfig implements Serializable {
 
-        @Schema(description = "分块 token 数量", example = "128")
+        @Schema(description = "分块 token 数量", example = "512")
         @JsonProperty("chunk_token_num")
         private Integer chunkTokenNum;
 
-        @Schema(description = "分隔符", example = "\\n!?;。；！？")
+        @Schema(description = "分隔符。换行和中英文句末标点都会作为切分点", example = "\\n!?;。；！？")
         private String delimiter;
 
         @Schema(description = "布局识别模型: DeepDOC / Simple", example = "DeepDOC")
@@ -54,6 +55,35 @@ public class DatasetDTO {
         @Schema(description = "自动生成问题数量 (0 表示关闭)", example = "0")
         @JsonProperty("auto_questions")
         private Integer autoQuestions;
+
+        @Schema(description = "RAPTOR 递归摘要。关闭后解析只产出可编辑的正文切片")
+        private RaptorConfig raptor;
+
+        @Schema(description = "GraphRAG 知识图谱。关闭后解析不会额外抽取实体")
+        @JsonProperty("graphrag")
+        private GraphRagConfig graphRag;
+
+        @Data
+        @Builder
+        @NoArgsConstructor
+        @AllArgsConstructor
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public static class RaptorConfig implements Serializable {
+            @JsonProperty("use_raptor")
+            private Boolean useRaptor;
+        }
+
+        @Data
+        @Builder
+        @NoArgsConstructor
+        @AllArgsConstructor
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        public static class GraphRagConfig implements Serializable {
+            @JsonProperty("use_graphrag")
+            private Boolean useGraphRag;
+        }
     }
 
     // ========== 请求类 ==========

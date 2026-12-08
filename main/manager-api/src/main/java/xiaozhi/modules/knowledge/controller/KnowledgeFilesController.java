@@ -144,16 +144,17 @@ public class KnowledgeFilesController {
     @Operation(summary = "解析文档（切块）")
     @RequiresPermissions("sys:role:normal")
     public Result<Void> parseDocuments(@PathVariable("dataset_id") String datasetId,
-            @RequestBody Map<String, List<String>> requestBody) {
+            @RequestBody DocumentDTO.ParseReq requestBody) {
         // 验证知识库权限
         validateKnowledgeBasePermission(datasetId);
 
-        List<String> documentIds = requestBody.get("document_ids");
+        List<String> documentIds = requestBody == null ? null : requestBody.getDocumentIds();
         if (documentIds == null || documentIds.isEmpty()) {
             return new Result<Void>().error("document_ids参数不能为空");
         }
 
-        boolean success = knowledgeFilesService.parseDocuments(datasetId, documentIds);
+        boolean success = knowledgeFilesService.parseDocuments(datasetId, documentIds,
+                requestBody.getStrategy(), requestBody.getChunkTokenNum());
         if (success) {
             return new Result<Void>();
         } else {

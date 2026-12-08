@@ -243,9 +243,10 @@ export default {
    * @param {Function} callback - 回调函数
    * @param {Function} errorCallback - 错误回调
    */
-  parseDocument(datasetId, documentId, callback, errorCallback) {
+  parseDocument(datasetId, documentId, options, callback, errorCallback) {
     const requestBody = {
-      document_ids: [documentId]
+      document_ids: [documentId],
+      ...(options || {})
     };
 
     makeApiRequest({
@@ -256,7 +257,7 @@ export default {
       callback: callback,
       errorCallback: errorCallback,
       errorMessage: '解析文档失败',
-      retryFunction: () => this.parseDocument(datasetId, documentId, callback, errorCallback)
+      retryFunction: () => this.parseDocument(datasetId, documentId, options, callback, errorCallback)
     });
   },
 

@@ -74,6 +74,9 @@
                     </div>
                   </div>
                   <div class="kb-card-desc">{{ kb.description || '-' }}</div>
+                  <div class="kb-card-retrieval" :title="retrievalSummary(kb)">
+                    {{ retrievalSummary(kb) }}
+                  </div>
                   <div v-if="isSuperAdmin" class="kb-publish-row" @click.stop>
                     <span v-if="kb.published === 1" class="kb-published-tag">{{ $t('knowledgeBaseManagement.published') }}</span>
                     <button type="button" class="kb-publish-btn" @click.stop="togglePublish(kb)">
@@ -226,7 +229,7 @@
       @confirm="runRetrievalTest"
     >
       <div class="retrieval-test-form">
-        <el-form :model="retrievalTestForm" label-width="100px" @submit.native.prevent>
+        <el-form :model="retrievalTestForm" label-width="140px" @submit.native.prevent>
           <el-form-item :label="$t('knowledgeFileUpload.testQuestion')" required>
             <el-input
               v-model="retrievalTestForm.question"
@@ -234,6 +237,19 @@
               clearable
               :placeholder="$t('knowledgeFileUpload.testQuestionPlaceholder')"
             />
+          </el-form-item>
+          <el-form-item :label="$t('knowledgeBaseDialog.similarityThreshold')">
+            <el-input-number v-model="retrievalTestForm.similarityThreshold" :min="0" :max="1" :step="0.01" :precision="2"
+              controls-position="right" style="width: 220px" />
+          </el-form-item>
+          <el-form-item :label="$t('knowledgeBaseDialog.vectorSimilarityWeight')">
+            <el-input-number v-model="retrievalTestForm.vectorSimilarityWeight" :min="0" :max="1" :step="0.01" :precision="2"
+              controls-position="right" style="width: 220px" />
+          </el-form-item>
+          <el-form-item :label="$t('knowledgeBaseDialog.topK')">
+            <el-input-number v-model="retrievalTestForm.topK" :min="1" :max="2048" :step="1" :precision="0"
+              controls-position="right" style="width: 220px" />
+            <div class="form-tip">{{ $t('knowledgeFileUpload.retrievalParamsHint') }}</div>
           </el-form-item>
         </el-form>
         <div v-if="retrievalTestResult" class="retrieval-test-result" style="margin-top: 20px;">
@@ -302,13 +318,19 @@ export default {
         datasetId: null,
         name: '',
         description: '',
-        status: 1
+        status: 1,
+        similarityThreshold: 0.2,
+        vectorSimilarityWeight: 0.3,
+        topK: 1024
       },
       uploadDialogVisible: false,
       sliceDialogVisible: false,
       retrievalTestDialogVisible: false,
       retrievalTestForm: {
-        question: ''
+        question: '',
+        similarityThreshold: 0.2,
+        vectorSimilarityWeight: 0.3,
+        topK: 1024
       },
       retrievalTestResult: null,
       retrievalTestLoading: false,
@@ -390,9 +412,23 @@ export default {
         datasetId: null,
         name: '',
         description: '',
-        status: 1
+        status: 1,
+        similarityThreshold: 0.2,
+        vectorSimilarityWeight: 0.3,
+        topK: 1024
       };
       this.dialogVisible = true;
+    },
+
+    retrievalValue(value, fallback) {
+      return value == null || value === '' ? fallback : Number(value);
+    },
+
+    retrievalSummary(kb) {
+      const threshold = this.retrievalValue(kb && kb.similarityThreshold, 0.2).toFixed(2);
+      const weight = this.retrievalValue(kb && kb.vectorSimilarityWeight, 0.3).toFixed(2);
+      const topK = this.retrievalValue(kb && kb.topK, 1024);
+      return `${this.$t('knowledgeBaseDialog.similarityThreshold')} ${threshold} · ${this.$t('knowledgeBaseDialog.vectorSimilarityWeight')} ${weight} · Top K ${topK}`;
     },
 
     editKnowledgeBase(kb) {
@@ -403,7 +439,10 @@ export default {
         name: kb.name,
         description: kb.description || '',
         status: kb.status,
-        ragModelId: kb.ragModelId
+        ragModelId: kb.ragModelId,
+        similarityThreshold: this.retrievalValue(kb.similarityThreshold, 0.2),
+        vectorSimilarityWeight: this.retrievalValue(kb.vectorSimilarityWeight, 0.3),
+        topK: this.retrievalValue(kb.topK, 1024)
       };
       this.dialogVisible = true;
     },
@@ -512,7 +551,10 @@ export default {
           name: form.name,
           description: form.description,
           status: form.status,
-          ragModelId: form.ragModelId
+          ragModelId: form.ragModelId,
+          similarityThreshold: form.similarityThreshold,
+          vectorSimilarityWeight: form.vectorSimilarityWeight,
+          topK: form.topK
         };
         Api.knowledgeBase.createKnowledgeBase(createData, (res) => {
           if (res.data && res.data.code === 0) {
@@ -623,9 +665,53 @@ export default {
     },
 
     showRetrievalTestDialog() {
+      const kb = this.selectedKb || {};
       this.retrievalTestForm.question = '';
+      this.retrievalTestForm.similarityThreshold = this.retrievalValue(kb.similarityThreshold, 0.2);
+      this.retrievalTestForm.vectorSimilarityWeight = this.retrievalValue(kb.vectorSimilarityWeight, 0.3);
+      this.retrievalTestForm.topK = this.retrievalValue(kb.topK, 1024);
       this.retrievalTestResult = null;
       this.retrievalTestDialogVisible = true;
+    },
+
+    saveRetrievalParams() {
+      const kb = this.selectedKb;
+      if (!kb) {
+        return;
+      }
+      const form = this.retrievalTestForm;
+      const same = this.retrievalValue(kb.similarityThreshold, 0.2) === Number(form.similarityThreshold)
+        && this.retrievalValue(kb.vectorSimilarityWeight, 0.3) === Number(form.vectorSimilarityWeight)
+        && this.retrievalValue(kb.topK, 1024) === Number(form.topK);
+      if (same) {
+        return;
+      }
+      const payload = {
+        similarityThreshold: form.similarityThreshold,
+        vectorSimilarityWeight: form.vectorSimilarityWeight,
+        topK: form.topK
+      };
+      Api.knowledgeBase.updateKnowledgeBase(kb.datasetId, {
+        id: kb.id,
+        datasetId: kb.datasetId,
+        name: kb.name,
+        description: kb.description,
+        status: kb.status,
+        ragModelId: kb.ragModelId,
+        ...payload
+      }, ({ data }) => {
+        if (data && data.code === 0) {
+          Object.assign(kb, payload);
+          const card = this.knowledgeBases.find(item => item.datasetId === kb.datasetId);
+          if (card) {
+            Object.assign(card, payload);
+          }
+        } else {
+          this.$message.error(data?.msg || this.$t('knowledgeBaseManagement.updateFailed'));
+        }
+      }, (err) => {
+        this.$message.error(err?.data?.msg || this.$t('knowledgeBaseManagement.updateFailed'));
+      });
     },
 
     runRetrievalTest() {
@@ -634,10 +720,16 @@ export default {
         this.$message.error(this.$t('knowledgeFileUpload.testQuestionRequired'));
         return;
       }
+      this.saveRetrievalParams();
       this.retrievalTestLoading = true;
       Api.knowledgeBase.retrievalTest(
         this.selectedKb.datasetId,
-        { question: this.retrievalTestForm.question.trim() },
+        {
+          question: this.retrievalTestForm.question.trim(),
+          similarity_threshold: this.retrievalTestForm.similarityThreshold,
+          vector_similarity_weight: this.retrievalTestForm.vectorSimilarityWeight,
+          top_k: this.retrievalTestForm.topK
+        },
         ({ data }) => {
           this.retrievalTestLoading = false;
           if (data && data.code === 0) {
@@ -1115,6 +1207,17 @@ export default {
   overflow: hidden;
 }
 
+.kb-card-retrieval {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #5f70f3;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .kb-card-bottom {
   margin-top: auto;
   display: flex;
@@ -1327,6 +1430,13 @@ export default {
   display: flex;
   flex-direction: column;
   height: 100%;
+
+  .form-tip {
+    margin-top: 6px;
+    color: #909399;
+    font-size: 12px;
+    line-height: 1.5;
+  }
 
   .retrieval-test-result {
     flex: 1;

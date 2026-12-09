@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -443,7 +444,7 @@ class SuperAdminAgentAndDevicePermissionTest {
         when(agentDao.selectByIdForUpdate("bound-later")).thenReturn(new AgentEntity());
         when(agentDao.getDeviceCountByAgentId("empty-agent")).thenReturn(0);
         when(agentDao.getDeviceCountByAgentId("bound-later")).thenReturn(2);
-        when(agentDao.deleteById(any())).thenReturn(1);
+        when(agentDao.deleteById(anyString())).thenReturn(1);
 
         try (MockedStatic<SecurityUser> sec = mockStatic(SecurityUser.class)) {
             sec.when(SecurityUser::getUser).thenReturn(normalUserDetail(100L));

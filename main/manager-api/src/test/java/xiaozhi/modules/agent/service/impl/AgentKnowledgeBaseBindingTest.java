@@ -87,6 +87,95 @@ class AgentKnowledgeBaseBindingTest {
         assertEquals(1, params.size());
         assertEquals("search_from_ragflow", params.get(0).getProviderCode());
         assertTrue(params.get(0).getParamInfo().contains("dataset-admin"));
+        assertFalse(params.get(0).getParamInfo().contains("similarity_threshold"));
+        assertFalse(params.get(0).getParamInfo().contains("rerank_id"));
+    }
+
+    @Test
+    @DisplayName("知识库保存了召回参数时，设备检索带上这些参数且不指定重排序模型")
+    void deviceConfigIncludesRetrievalParamsWithoutRerankModel() {
+        AgentPluginMappingMapper mapper = mock(AgentPluginMappingMapper.class);
+        KnowledgeBaseService knowledgeBaseService = mock(KnowledgeBaseService.class);
+        ModelConfigService modelConfigService = mock(ModelConfigService.class);
+        AgentPluginMappingServiceImpl service = new AgentPluginMappingServiceImpl(
+                mapper, knowledgeBaseService, modelConfigService);
+
+        AgentPluginMapping mapping = new AgentPluginMapping();
+        mapping.setPluginId("dataset-admin");
+        when(mapper.selectPluginsByAgentId("agent-200")).thenReturn(new ArrayList<>(List.of(mapping)));
+
+        KnowledgeBaseEntity knowledgeBase = new KnowledgeBaseEntity();
+        knowledgeBase.setDatasetId("dataset-admin");
+        knowledgeBase.setName("超管知识库");
+        knowledgeBase.setDescription("产品说明");
+        knowledgeBase.setRagModelId("RAG_RAGFlow");
+        knowledgeBase.setSimilarityThreshold(0.35f);
+        knowledgeBase.setVectorSimilarityWeight(0.5f);
+        knowledgeBase.setTopK(128);
+        when(knowledgeBaseService.findByIdOrDatasetId("dataset-admin")).thenReturn(knowledgeBase);
+
+        ModelConfigEntity modelConfig = new ModelConfigEntity();
+        modelConfig.setModelCode("ragflow");
+        JSONObject configJson = new JSONObject();
+        configJson.put("base_url", "http://ragflow");
+        configJson.put("api_key", "ragflow-key");
+        modelConfig.setConfigJson(configJson);
+        when(modelConfigService.getModelByIdFromCache("RAG_RAGFlow")).thenReturn(modelConfig);
+
+        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200");
+
+        assertTrue(params.get(0).getParamInfo().contains("similarity_threshold"));
+        assertTrue(params.get(0).getParamInfo().contains("128"));
+        assertTrue(params.get(0).getParamInfo().contains("top_k"));
+        assertFalse(params.get(0).getParamInfo().contains("rerank_id"));
+    }
+
+    @Test
+    @DisplayName("同一连接下召回参数不一致时不指定该项")
+    void deviceConfigOmitsConflictingRetrievalParams() {
+        AgentPluginMappingMapper mapper = mock(AgentPluginMappingMapper.class);
+        KnowledgeBaseService knowledgeBaseService = mock(KnowledgeBaseService.class);
+        ModelConfigService modelConfigService = mock(ModelConfigService.class);
+        AgentPluginMappingServiceImpl service = new AgentPluginMappingServiceImpl(
+                mapper, knowledgeBaseService, modelConfigService);
+
+        AgentPluginMapping first = new AgentPluginMapping();
+        first.setPluginId("dataset-a");
+        AgentPluginMapping second = new AgentPluginMapping();
+        second.setPluginId("dataset-b");
+        when(mapper.selectPluginsByAgentId("agent-200"))
+                .thenReturn(new ArrayList<>(List.of(first, second)));
+
+        KnowledgeBaseEntity left = new KnowledgeBaseEntity();
+        left.setDatasetId("dataset-a");
+        left.setName("甲");
+        left.setDescription("说明甲");
+        left.setRagModelId("RAG_RAGFlow");
+        left.setSimilarityThreshold(0.2f);
+        left.setTopK(128);
+        KnowledgeBaseEntity right = new KnowledgeBaseEntity();
+        right.setDatasetId("dataset-b");
+        right.setName("乙");
+        right.setDescription("说明乙");
+        right.setRagModelId("RAG_RAGFlow");
+        right.setSimilarityThreshold(0.8f);
+        right.setTopK(128);
+        when(knowledgeBaseService.findByIdOrDatasetId("dataset-a")).thenReturn(left);
+        when(knowledgeBaseService.findByIdOrDatasetId("dataset-b")).thenReturn(right);
+
+        ModelConfigEntity modelConfig = new ModelConfigEntity();
+        modelConfig.setModelCode("ragflow");
+        JSONObject configJson = new JSONObject();
+        configJson.put("base_url", "http://ragflow");
+        configJson.put("api_key", "ragflow-key");
+        modelConfig.setConfigJson(configJson);
+        when(modelConfigService.getModelByIdFromCache("RAG_RAGFlow")).thenReturn(modelConfig);
+
+        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200");
+
+        assertEquals(1, params.size());
+        assertFalse(params.get(0).getParamInfo().contains("similarity_threshold"));
+        assertTrue(params.get(0).getParamInfo().contains("top_k"));
     }
 
     @Test

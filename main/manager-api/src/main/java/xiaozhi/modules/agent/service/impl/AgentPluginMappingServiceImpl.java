@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import org.apache.commons.lang3.StringUtils;
@@ -87,12 +88,18 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
                 agentPluginMapping.setProviderCode("search_from_" + pluginCode);
                 agentPluginMapping.setId(Long.valueOf(list.size() + 1));
 
-                Map<String, Object> paramInfo = new HashMap<>(4);
+                Map<String, Object> paramInfo = new HashMap<>(8);
                 ModelConfigEntity modelConfigEntity = modelConfigMap.get(pluginCode);
                 paramInfo.put("base_url", modelConfigEntity.getConfigJson().getStr("base_url"));
                 paramInfo.put("api_key", modelConfigEntity.getConfigJson().getStr("api_key"));
                 paramInfo.put("dataset_ids",
                         knowledgeBaseList.stream().map(KnowledgeBaseEntity::getDatasetId).toList());
+                putAgreedParam(paramInfo, "similarity_threshold", knowledgeBaseList.stream()
+                        .map(KnowledgeBaseEntity::getSimilarityThreshold).toList());
+                putAgreedParam(paramInfo, "vector_similarity_weight", knowledgeBaseList.stream()
+                        .map(KnowledgeBaseEntity::getVectorSimilarityWeight).toList());
+                putAgreedParam(paramInfo, "top_k", knowledgeBaseList.stream()
+                        .map(KnowledgeBaseEntity::getTopK).toList());
 
                 String description = "如果用户询问与【"
                         + String.join(",", knowledgeBaseList.stream().map(KnowledgeBaseEntity::getName).toList())
@@ -104,6 +111,15 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
             }
         }
         return list;
+    }
+
+    private <T> void putAgreedParam(Map<String, Object> paramInfo, String key, List<T> values) {
+        List<T> present = values.stream().filter(Objects::nonNull).distinct().toList();
+        if (present.size() == 1) {
+            paramInfo.put(key, present.get(0));
+        } else if (present.size() > 1) {
+            log.warn("同一 RAG 连接下的知识库 {} 不一致，检索时不指定: {}", key, present);
+        }
     }
 
     private void appendPublishedKnowledgeBases(Map<String, List<KnowledgeBaseEntity>> knowledgeBaseMap,

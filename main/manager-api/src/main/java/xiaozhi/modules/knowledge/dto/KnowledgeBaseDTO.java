@@ -35,6 +35,15 @@ public class KnowledgeBaseDTO implements Serializable {
     @Schema(description = "嵌入模型名称")
     private String embeddingModel;
 
+    @Schema(description = "相似度阈值，空则使用 RAGFlow 默认 0.2")
+    private Float similarityThreshold;
+
+    @Schema(description = "向量相似度权重，空则使用 RAGFlow 默认 0.3")
+    private Float vectorSimilarityWeight;
+
+    @Schema(description = "参与重排的 Top K，空则使用 RAGFlow 默认 1024")
+    private Integer topK;
+
     @Schema(description = "权限设置: me/team")
     private String permission;
 

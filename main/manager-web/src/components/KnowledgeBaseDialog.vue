@@ -1,6 +1,6 @@
 <template>
-  <CustomDialog :title="title" :visible.sync="dialogVisible" width="600px" class="knowledge-base-dialog" @close="handleClose" @confirm="handleSubmit">
-    <el-form ref="knowledgeBaseForm" :model="form" :rules="rules" label-width="100px" size="medium">
+  <CustomDialog :title="title" :visible.sync="dialogVisible" width="640px" class="knowledge-base-dialog" @close="handleClose" @confirm="handleSubmit">
+    <el-form ref="knowledgeBaseForm" :model="form" :rules="rules" label-width="140px" size="medium">
       <el-form-item :label="$t('knowledgeBaseDialog.name')" prop="name">
         <el-input v-model="form.name" :placeholder="$t('knowledgeBaseDialog.namePlaceholder')" clearable></el-input>
       </el-form-item>
@@ -14,6 +14,19 @@
           <el-option v-for="model in ragModels" :key="model.id" :label="model.modelName" :value="model.id">
           </el-option>
         </el-select>
+      </el-form-item>
+      <el-form-item :label="$t('knowledgeBaseDialog.similarityThreshold')">
+        <el-input-number v-model="form.similarityThreshold" :min="0" :max="1" :step="0.01" :precision="2"
+          controls-position="right" style="width: 100%"></el-input-number>
+      </el-form-item>
+      <el-form-item :label="$t('knowledgeBaseDialog.vectorSimilarityWeight')">
+        <el-input-number v-model="form.vectorSimilarityWeight" :min="0" :max="1" :step="0.01" :precision="2"
+          controls-position="right" style="width: 100%"></el-input-number>
+      </el-form-item>
+      <el-form-item :label="$t('knowledgeBaseDialog.topK')">
+        <el-input-number v-model="form.topK" :min="1" :max="2048" :step="1" :precision="0"
+          controls-position="right" style="width: 100%"></el-input-number>
+        <div class="form-tip">{{ $t('knowledgeBaseDialog.retrievalParamsHint') }}</div>
       </el-form-item>
     </el-form>
   </CustomDialog>
@@ -40,6 +53,9 @@ export default {
         id: null,
         datasetId: null,
         ragModelId: null,
+        similarityThreshold: 0.2,
+        vectorSimilarityWeight: 0.3,
+        topK: 1024,
         name: "",
         description: ""
       })
@@ -238,6 +254,13 @@ export default {
     display: flex;
     justify-content: flex-end;
     gap: 10px;
+  }
+
+  .form-tip {
+    margin-top: 6px;
+    color: #909399;
+    font-size: 12px;
+    line-height: 1.5;
   }
 }
 </style>

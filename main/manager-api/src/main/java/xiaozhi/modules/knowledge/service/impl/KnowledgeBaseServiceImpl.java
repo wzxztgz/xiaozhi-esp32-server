@@ -420,6 +420,22 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
             }
         }
 
+        if (dto.getSimilarityThreshold() == null) {
+            dto.setSimilarityThreshold(entity.getSimilarityThreshold());
+        } else {
+            dto.setSimilarityThreshold(clampUnit(dto.getSimilarityThreshold()));
+        }
+        if (dto.getVectorSimilarityWeight() == null) {
+            dto.setVectorSimilarityWeight(entity.getVectorSimilarityWeight());
+        } else {
+            dto.setVectorSimilarityWeight(clampUnit(dto.getVectorSimilarityWeight()));
+        }
+        if (dto.getTopK() == null) {
+            dto.setTopK(entity.getTopK());
+        } else {
+            dto.setTopK(clampTopK(dto.getTopK()));
+        }
+
         Integer publishedFlag = entity.getPublished();
         BeanUtils.copyProperties(dto, entity);
         entity.setPublished(publishedFlag);
@@ -527,6 +543,32 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
                 .eq("is_enabled", 1)
                 .orderByDesc("is_default")
                 .orderByDesc("create_date"));
+    }
+
+    static Float clampUnit(Float value) {
+        if (value == null) {
+            return null;
+        }
+        if (value < 0f) {
+            return 0f;
+        }
+        if (value > 1f) {
+            return 1f;
+        }
+        return value;
+    }
+
+    static Integer clampTopK(Integer value) {
+        if (value == null) {
+            return null;
+        }
+        if (value < 1) {
+            return 1;
+        }
+        if (value > 2048) {
+            return 2048;
+        }
+        return value;
     }
 
     // --- Helpers ---

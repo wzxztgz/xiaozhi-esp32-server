@@ -26,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
 import xiaozhi.common.exception.ErrorCode;
 import org.springframework.util.CollectionUtils;
 import xiaozhi.common.exception.RenException;
+import xiaozhi.modules.knowledge.dto.KnowledgeBaseDTO;
 import xiaozhi.modules.knowledge.dto.KnowledgeFilesDTO;
 import xiaozhi.modules.knowledge.dto.document.ChunkDTO;
 import xiaozhi.modules.knowledge.dto.document.RetrievalDTO;
@@ -757,6 +758,29 @@ public class KnowledgeFilesServiceImpl extends BaseServiceImpl<DocumentDao, Docu
         }
     }
 
+    /**
+     * 重排序模型使用 RAGFlow 服务上已配置的模型，这里不传 rerank_id。
+     * 请求没带召回参数时，用知识库上保存的阈值、向量权重和 Top K。
+     */
+    private void applyRetrievalParams(RetrievalDTO.TestReq req) {
+        req.setRerankId(null);
+        KnowledgeBaseDTO knowledgeBase = knowledgeBaseService.getByDatasetId(req.getDatasetIds().get(0));
+        if (knowledgeBase != null) {
+            if (req.getSimilarityThreshold() == null) {
+                req.setSimilarityThreshold(knowledgeBase.getSimilarityThreshold());
+            }
+            if (req.getVectorSimilarityWeight() == null) {
+                req.setVectorSimilarityWeight(knowledgeBase.getVectorSimilarityWeight());
+            }
+            if (req.getTopK() == null) {
+                req.setTopK(knowledgeBase.getTopK());
+            }
+        }
+        req.setSimilarityThreshold(KnowledgeBaseServiceImpl.clampUnit(req.getSimilarityThreshold()));
+        req.setVectorSimilarityWeight(KnowledgeBaseServiceImpl.clampUnit(req.getVectorSimilarityWeight()));
+        req.setTopK(KnowledgeBaseServiceImpl.clampTopK(req.getTopK()));
+    }
+
     @Override
     public RetrievalDTO.ResultVO retrievalTest(RetrievalDTO.TestReq req) {
         if (CollectionUtils.isEmpty(req.getDatasetIds())) {
@@ -769,6 +793,7 @@ public class KnowledgeFilesServiceImpl extends BaseServiceImpl<DocumentDao, Docu
             Map<String, Object> ragConfig = knowledgeBaseService.getRAGConfigByDatasetId(req.getDatasetIds().get(0));
             KnowledgeBaseAdapter adapter = KnowledgeBaseAdapterFactory.getAdapter(extractAdapterType(ragConfig),
                     ragConfig);
+            applyRetrievalParams(req);
 
             RetrievalDTO.ResultVO result = adapter.retrievalTest(req);
             log.info("召回测试成功: total={}", result != null ? result.getTotal() : 0);

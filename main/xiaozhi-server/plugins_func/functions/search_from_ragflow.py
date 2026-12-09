@@ -44,8 +44,12 @@ async def search_from_ragflow(conn: "ConnectionHandler", question=None):
     url = base_url + "/api/v1/retrieval"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
 
-    # 确保payload中的字符串都是UTF-8编码
+    # 重排序模型使用 RAGFlow 上已配置的模型，不传 rerank_id。
     payload = {"question": question, "dataset_ids": dataset_ids}
+    for key in ("similarity_threshold", "vector_similarity_weight", "top_k"):
+        value = ragflow_config.get(key)
+        if value is not None and value != "":
+            payload[key] = value
 
     try:
         # 使用ensure_ascii=False确保JSON序列化时正确处理中文

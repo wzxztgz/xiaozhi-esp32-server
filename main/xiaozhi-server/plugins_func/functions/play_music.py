@@ -2,6 +2,7 @@ import os
 import re
 import time
 import random
+import shutil
 import difflib
 import traceback
 from pathlib import Path
@@ -27,7 +28,13 @@ play_music_function_desc = {
             "properties": {
                 "song_name": {
                     "type": "string",
-                    "description": "歌曲名称，如果用户没有指定具体歌名则为'random', 明确指定的时返回音乐的名字 示例: ```用户:播放两只老虎\n参数：两只老虎``` ```用户:播放音乐 \n参数：random ```",
+                    "description": (
+                        "歌曲名称。用户明确指定歌名时返回歌名；"
+                        "仅当用户明确要求随便播/随机播放时才为'random'。"
+                        "示例: ```用户:播放两只老虎\n参数：两只老虎``` "
+                        "```用户:随便播一首\n参数：random``` "
+                        "```用户:随机播放音乐\n参数：random```"
+                    ),
                 }
             },
             "required": ["song_name"],
@@ -39,25 +46,71 @@ play_music_function_desc = {
 @register_function("play_music", play_music_function_desc, ToolType.SYSTEM_CTL)
 async def play_music(conn: "ConnectionHandler", song_name: str):
     try:
-        config = conn.config.get("server", {}).get("netease_audio", {})
-        if config.get("enabled") is not False and config.get("url") and song_name != "random":
-            sentence_id = conn.sentence_id
-            audio_file = await fetch_netease_audio(config, song_name)
-            if conn.client_abort or conn.sentence_id != sentence_id or conn.stop_event.is_set():
-                audio_file.close()
-                return ActionResponse(action=Action.RECORD, result="播放已取消")
-            text = f"正在播放《{song_name}》"
-            _enqueue_music(conn, audio_file.name, text, audio_file=audio_file)
-            return ActionResponse(action=Action.RECORD, result="音乐已进入设备播放队列", response=text)
-        music_intent = (
-            f"播放音乐 {song_name}" if song_name != "random" else "随机播放音乐"
+        # 指定歌名时优先扫本地 music 目录，命中则不调网易云
+        if song_name != "random":
+            played = await handle_music_command(
+                conn, f"播放音乐 {song_name}", allow_random=False
+            )
+            if played:
+                return ActionResponse(
+                    action=Action.RECORD,
+                    result="指令已接收",
+                    response="正在为您播放音乐",
+                )
+
+            config = conn.config.get("server", {}).get("netease_audio", {})
+            if config.get("enabled") is not False and config.get("url"):
+                sentence_id = conn.sentence_id
+                audio_file = await fetch_netease_audio(config, song_name)
+                if (
+                    conn.client_abort
+                    or conn.sentence_id != sentence_id
+                    or conn.stop_event.is_set()
+                ):
+                    audio_file.close()
+                    return ActionResponse(action=Action.RECORD, result="播放已取消")
+                text = f"正在播放《{song_name}》"
+                cached_rel = _cache_netease_to_music_dir(conn, song_name, audio_file)
+                if cached_rel:
+                    audio_file.close()
+                    music_path = os.path.join(MUSIC_CACHE["music_dir"], cached_rel)
+                    _enqueue_music(conn, music_path, text)
+                else:
+                    _enqueue_music(
+                        conn, audio_file.name, text, audio_file=audio_file
+                    )
+                return ActionResponse(
+                    action=Action.RECORD,
+                    result="音乐已进入设备播放队列",
+                    response=text,
+                )
+
+            return ActionResponse(
+                action=Action.RESPONSE,
+                result="song_not_found",
+                response=f"没有找到歌曲《{song_name}》",
+            )
+
+        played = await handle_music_command(
+            conn, "随机播放音乐", allow_random=True
         )
-        await handle_music_command(conn, music_intent)
+        if not played:
+            return ActionResponse(
+                action=Action.RESPONSE,
+                result="song_not_found",
+                response="本地音乐库里暂时没有可播放的歌曲",
+            )
         return ActionResponse(
             action=Action.RECORD, result="指令已接收", response="正在为您播放音乐"
         )
     except Exception as e:
         conn.logger.bind(tag=TAG).error(f"处理音乐意图错误: {e}")
+        if song_name != "random":
+            return ActionResponse(
+                action=Action.RESPONSE,
+                result=str(e),
+                response=f"没有找到歌曲《{song_name}》",
+            )
         return ActionResponse(
             action=Action.RESPONSE, result=str(e), response="播放音乐时出错了"
         )
@@ -126,40 +179,89 @@ def initialize_music_handler(conn: "ConnectionHandler"):
             MUSIC_CACHE["music_ext"] = (".mp3", ".wav", ".p3")
             MUSIC_CACHE["refresh_time"] = 60
         # 获取音乐文件列表
-        MUSIC_CACHE["music_files"], MUSIC_CACHE["music_file_names"] = get_music_files(
-            MUSIC_CACHE["music_dir"], MUSIC_CACHE["music_ext"]
-        )
-        MUSIC_CACHE["scan_time"] = time.time()
+        _refresh_music_files(force=True)
     return MUSIC_CACHE
 
 
-async def handle_music_command(conn: "ConnectionHandler", text):
+def _refresh_music_files(force=False):
+    """刷新本地曲库索引。"""
+    global MUSIC_CACHE
+    if "music_dir" not in MUSIC_CACHE:
+        return
+    if not force and "scan_time" in MUSIC_CACHE:
+        if time.time() - MUSIC_CACHE["scan_time"] <= MUSIC_CACHE["refresh_time"]:
+            return
+    if not os.path.exists(MUSIC_CACHE["music_dir"]):
+        MUSIC_CACHE["music_files"] = []
+        MUSIC_CACHE["music_file_names"] = []
+        MUSIC_CACHE["scan_time"] = time.time()
+        return
+    MUSIC_CACHE["music_files"], MUSIC_CACHE["music_file_names"] = get_music_files(
+        MUSIC_CACHE["music_dir"], MUSIC_CACHE["music_ext"]
+    )
+    MUSIC_CACHE["scan_time"] = time.time()
+
+
+def _sanitize_music_filename(song_name: str) -> str:
+    """把歌名整理成可写入 music 目录的文件名（不含扩展名）。"""
+    name = (song_name or "").strip()
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name)
+    name = re.sub(r"\s+", " ", name).strip(" .")
+    if not name:
+        name = "netease_track"
+    return name[:80]
+
+
+def _cache_netease_to_music_dir(conn: "ConnectionHandler", song_name: str, audio_file):
+    """将网易云拉取成功的 WAV 缓存到 music 目录，返回相对路径；失败返回 None。"""
+    try:
+        initialize_music_handler(conn)
+        music_dir = MUSIC_CACHE["music_dir"]
+        os.makedirs(music_dir, exist_ok=True)
+        filename = f"{_sanitize_music_filename(song_name)}.wav"
+        dest_path = os.path.join(music_dir, filename)
+        audio_file.seek(0)
+        with open(dest_path, "wb") as dest:
+            shutil.copyfileobj(audio_file, dest)
+        _refresh_music_files(force=True)
+        conn.logger.bind(tag=TAG).info(f"网易云音频已缓存到本地: {dest_path}")
+        return filename
+    except Exception as e:
+        conn.logger.bind(tag=TAG).warning(f"缓存网易云音频到本地失败: {e}")
+        return None
+
+
+async def handle_music_command(conn: "ConnectionHandler", text, allow_random=False):
+    """处理音乐播放指令。
+
+    allow_random=True 时，未指定歌名才从本地曲库随机播放；
+    指定了歌名却匹配不到时，不再静默随机，返回 False 由上层如实回复。
+    """
     initialize_music_handler(conn)
     global MUSIC_CACHE
 
-    """处理音乐播放指令"""
     clean_text = re.sub(r"[^\w\s]", "", text).strip()
     conn.logger.bind(tag=TAG).debug(f"检查是否是音乐命令: {clean_text}")
 
-    # 尝试匹配具体歌名
-    if os.path.exists(MUSIC_CACHE["music_dir"]):
-        if time.time() - MUSIC_CACHE["scan_time"] > MUSIC_CACHE["refresh_time"]:
-            # 刷新音乐文件列表
-            MUSIC_CACHE["music_files"], MUSIC_CACHE["music_file_names"] = (
-                get_music_files(MUSIC_CACHE["music_dir"], MUSIC_CACHE["music_ext"])
-            )
-            MUSIC_CACHE["scan_time"] = time.time()
+    if not os.path.exists(MUSIC_CACHE["music_dir"]):
+        conn.logger.bind(tag=TAG).error(f"音乐目录不存在: {MUSIC_CACHE['music_dir']}")
+        return False
 
-        potential_song = _extract_song_name(clean_text)
-        if potential_song:
-            best_match = _find_best_match(potential_song, MUSIC_CACHE["music_files"])
-            if best_match:
-                conn.logger.bind(tag=TAG).info(f"找到最匹配的歌曲: {best_match}")
-                await play_local_music(conn, specific_file=best_match)
-                return True
-    # 检查是否是通用播放音乐命令
-    await play_local_music(conn)
-    return True
+    _refresh_music_files()
+
+    potential_song = _extract_song_name(clean_text)
+    if potential_song:
+        best_match = _find_best_match(potential_song, MUSIC_CACHE["music_files"])
+        if best_match:
+            conn.logger.bind(tag=TAG).info(f"找到最匹配的歌曲: {best_match}")
+            return await play_local_music(conn, specific_file=best_match)
+        conn.logger.bind(tag=TAG).info(f"未找到匹配歌曲: {potential_song}")
+        return False
+
+    if allow_random:
+        return await play_local_music(conn)
+
+    return False
 
 
 def _get_random_play_prompt(song_name):
@@ -181,13 +283,13 @@ def _get_random_play_prompt(song_name):
 
 async def play_local_music(conn: "ConnectionHandler", specific_file=None):
     global MUSIC_CACHE
-    """播放本地音乐文件"""
+    """播放本地音乐文件，成功返回 True，失败返回 False。"""
     try:
         if not os.path.exists(MUSIC_CACHE["music_dir"]):
             conn.logger.bind(tag=TAG).error(
                 f"音乐目录不存在: " + MUSIC_CACHE["music_dir"]
             )
-            return
+            return False
 
         # 确保路径正确性
         if specific_file:
@@ -196,19 +298,21 @@ async def play_local_music(conn: "ConnectionHandler", specific_file=None):
         else:
             if not MUSIC_CACHE["music_files"]:
                 conn.logger.bind(tag=TAG).error("未找到MP3音乐文件")
-                return
+                return False
             selected_music = random.choice(MUSIC_CACHE["music_files"])
             music_path = os.path.join(MUSIC_CACHE["music_dir"], selected_music)
 
         if not os.path.exists(music_path):
             conn.logger.bind(tag=TAG).error(f"选定的音乐文件不存在: {music_path}")
-            return
+            return False
         text = _get_random_play_prompt(selected_music)
         _enqueue_music(conn, music_path, text)
+        return True
 
     except Exception as e:
         conn.logger.bind(tag=TAG).error(f"播放音乐失败: {str(e)}")
         conn.logger.bind(tag=TAG).error(f"详细错误: {traceback.format_exc()}")
+        return False
 
 
 def _enqueue_music(conn, music_path, text, audio_file=None):

@@ -69,6 +69,9 @@ class UnifiedToolHandler:
             # 初始化Home Assistant（如果需要）
             self._initialize_home_assistant()
 
+            # 把本地曲库写入系统提示，避免 function_call 瞎荐不可播的歌
+            self._initialize_music_prompt()
+
             self.finish_init = True
             self.logger.debug("统一工具处理器初始化完成")
 
@@ -116,6 +119,17 @@ class UnifiedToolHandler:
             pass  # 忽略导入错误
         except Exception as e:
             self.logger.error(f"初始化Home Assistant失败: {e}")
+
+    def _initialize_music_prompt(self):
+        """初始化本地曲库提示词"""
+        try:
+            from plugins_func.functions.play_music import append_music_to_prompt
+
+            append_music_to_prompt(self.conn)
+        except ImportError:
+            pass
+        except Exception as e:
+            self.logger.error(f"初始化音乐曲库提示词失败: {e}")
 
     def get_functions(self) -> List[Dict[str, Any]]:
         """获取所有工具的函数描述"""

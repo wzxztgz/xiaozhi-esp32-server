@@ -43,6 +43,51 @@ play_music_function_desc = {
 }
 
 
+def _netease_audio_config(conn: "ConnectionHandler"):
+    config = conn.config.get("server", {}).get("netease_audio") or {}
+    return config if isinstance(config, dict) else {}
+
+
+def _netease_audio_enabled(conn: "ConnectionHandler") -> bool:
+    config = _netease_audio_config(conn)
+    enabled = config.get("enabled")
+    if enabled in (False, "false", "False", 0, "0"):
+        return False
+    return bool(config.get("url"))
+
+
+def append_music_to_prompt(conn: "ConnectionHandler"):
+    """function_call 模式下把本地曲库写入系统提示，避免瞎荐不可播的歌。"""
+    if getattr(conn, "intent_type", None) != "function_call":
+        return
+    intent_name = conn.config.get("selected_module", {}).get("Intent")
+    funcs = (
+        conn.config.get("Intent", {}).get(intent_name, {}).get("functions", [])
+        if intent_name
+        else []
+    )
+    if "play_music" not in funcs:
+        return
+
+    initialize_music_handler(conn)
+    _refresh_music_files()
+    names = MUSIC_CACHE.get("music_file_names") or []
+    if _netease_audio_enabled(conn):
+        tip = (
+            "\n你可以通过 play_music 播放歌曲：优先匹配本地曲库，本地没有时会在线检索。"
+            "向用户推荐歌曲时优先从本地曲库选择；用户点播列表外的真实歌曲时也可直接调用 play_music。\n"
+        )
+    else:
+        tip = (
+            "\n当前只能播放本地曲库中的歌曲。向用户推荐或确认点播时，必须从下列歌名中选择；"
+            "若用户点播不在列表中的歌，请如实说明本地没有这首，不要编造能播放。\n"
+        )
+    tip += f"<musicNames>{names}</musicNames>\n"
+    conn.prompt += tip
+    if getattr(conn, "dialogue", None) is not None:
+        conn.dialogue.update_system_message(conn.prompt)
+
+
 @register_function("play_music", play_music_function_desc, ToolType.SYSTEM_CTL)
 async def play_music(conn: "ConnectionHandler", song_name: str):
     try:
@@ -58,8 +103,11 @@ async def play_music(conn: "ConnectionHandler", song_name: str):
                     response="正在为您播放音乐",
                 )
 
-            config = conn.config.get("server", {}).get("netease_audio", {})
-            if config.get("enabled") is not False and config.get("url"):
+            config = _netease_audio_config(conn)
+            if _netease_audio_enabled(conn):
+                conn.logger.bind(tag=TAG).info(
+                    f"本地未命中，尝试网易云在线拉取: {song_name}"
+                )
                 sentence_id = conn.sentence_id
                 audio_file = await fetch_netease_audio(config, song_name)
                 if (
@@ -85,10 +133,13 @@ async def play_music(conn: "ConnectionHandler", song_name: str):
                     response=text,
                 )
 
+            conn.logger.bind(tag=TAG).warning(
+                f"本地未找到歌曲且网易云未配置可用 url，无法在线拉取: {song_name}"
+            )
             return ActionResponse(
                 action=Action.RESPONSE,
                 result="song_not_found",
-                response=f"没有找到歌曲《{song_name}》",
+                response=f"本地曲库没有歌曲《{song_name}》",
             )
 
         played = await handle_music_command(
@@ -127,16 +178,37 @@ def _extract_song_name(text):
 
 
 def _find_best_match(potential_song, music_files):
-    """查找最匹配的歌曲"""
+    """查找最匹配的歌曲。
+
+    同时比对完整相对路径名、文件名，以及按 -/_/— 拆开的片段，
+    便于「给陌生的你听」命中「张思源-给陌生的你听」。
+    """
+    if not potential_song:
+        return None
+
+    needle = potential_song.strip()
     best_match = None
     highest_ratio = 0
 
     for music_file in music_files:
-        song_name = os.path.splitext(music_file)[0]
-        ratio = difflib.SequenceMatcher(None, potential_song, song_name).ratio()
-        if ratio > highest_ratio and ratio > 0.4:
-            highest_ratio = ratio
-            best_match = music_file
+        stem = os.path.splitext(music_file)[0]
+        base = os.path.basename(stem)
+        candidates = {stem, base}
+        for part in re.split(r"[-_—－/]", base):
+            part = part.strip()
+            if part:
+                candidates.add(part)
+
+        for candidate in candidates:
+            if needle == candidate:
+                ratio = 1.0
+            elif needle in candidate or candidate in needle:
+                ratio = 0.92
+            else:
+                ratio = difflib.SequenceMatcher(None, needle, candidate).ratio()
+            if ratio > highest_ratio and ratio > 0.4:
+                highest_ratio = ratio
+                best_match = music_file
     return best_match
 
 

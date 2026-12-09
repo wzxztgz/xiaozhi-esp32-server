@@ -37,13 +37,20 @@ async def _http_error(response):
 
 
 async def fetch_netease_audio(config, song_name):
-    token = config.get("token", "")
+    config = config or {}
+    enabled = config.get("enabled")
+    if enabled in (False, "false", "False", 0, "0"):
+        raise ValueError("网易云设备播放已关闭")
+    url = str(config.get("url") or "").strip()
+    if not url:
+        raise ValueError("网易云设备播放未配置接口地址")
+    token = str(config.get("token") or "").strip()
     if not token:
         raise ValueError("网易云设备播放未配置共享令牌")
     timeout = aiohttp.ClientTimeout(total=50, connect=5)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         async with session.post(
-            config["url"],
+            url,
             headers={"Authorization": f"Bearer {token}"},
             json={"keyword": song_name},
             allow_redirects=False,

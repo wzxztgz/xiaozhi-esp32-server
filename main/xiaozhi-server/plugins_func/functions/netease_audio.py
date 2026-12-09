@@ -20,18 +20,39 @@ _ERROR_DETAILS = {
 }
 
 
+def _error_text(payload):
+    if not isinstance(payload, dict):
+        return None
+    error = payload.get("error")
+    if isinstance(error, str) and error.strip():
+        return error.strip()
+    if isinstance(error, dict):
+        message = error.get("message")
+        if isinstance(message, str) and message.strip():
+            return message.strip()
+    message = payload.get("message")
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    return None
+
+
 async def _http_error(response):
-    code = None
-    if response.content_type == "application/json":
-        try:
-            payload = json.loads(await response.content.read(4096))
-            if isinstance(payload, dict) and isinstance(payload.get("error"), str):
-                code = payload["error"]
-        except ValueError:
-            pass
-    detail = _ERROR_DETAILS.get(code)
+    raw_body = await response.content.read(4096)
+    payload = None
+    try:
+        payload = json.loads(raw_body)
+    except ValueError:
+        payload = None
+    raw = _error_text(payload)
+    detail = _ERROR_DETAILS.get(raw) if raw else None
+    if detail is None and raw:
+        detail = raw
     if detail is None and response.status == 404:
         detail = "请检查 URL 是否为 /device/music，并确认 MCP 镜像已更新、设备播放已启用"
+    if detail is None and raw_body:
+        text = raw_body.decode("utf-8", "replace").strip()
+        if text and not text.startswith("<"):
+            detail = text[:200]
     suffix = f"：{detail}" if detail else ""
     return ValueError(f"网易云音频服务返回 HTTP {response.status}{suffix}")
 

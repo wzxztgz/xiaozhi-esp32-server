@@ -9,7 +9,7 @@
 server:
   # 配置中心优先使用系统参数 server.netease_audio.*，本地部署可写到 data/.config.yaml。
   # netease_audio:
-  #   url: "http://MCP机私网IP:5007/device/music"
+  #   url: "http://MCP机地址:5007/device/music"  # 私网或公网均可，路径须为 /device/music
   #   token: "与 MCP 机的 NCM_DEVICE_AUDIO_TOKEN 相同"
   # 服务器监听地址和端口(Server listening address and port)
   ip: 0.0.0.0

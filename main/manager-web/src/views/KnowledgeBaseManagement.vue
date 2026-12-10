@@ -562,7 +562,7 @@ export default {
           description: form.description,
           status: form.status,
           ragModelId: form.ragModelId,
-          embeddingModel: form.embeddingModel || "text-embedding-v4",
+          embeddingModel: form.embeddingModel || "text-embedding-v4@Tongyi-Qianwen",
           similarityThreshold: form.similarityThreshold,
           vectorSimilarityWeight: form.vectorSimilarityWeight,
           topK: form.topK

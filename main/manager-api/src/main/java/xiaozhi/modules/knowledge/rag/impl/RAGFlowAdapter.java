@@ -29,6 +29,7 @@ import xiaozhi.modules.knowledge.dto.document.ChunkDTO;
 import xiaozhi.modules.knowledge.dto.document.RetrievalDTO;
 import xiaozhi.modules.knowledge.dto.document.DocumentDTO;
 import xiaozhi.modules.knowledge.rag.ChunkParseStrategy;
+import xiaozhi.modules.knowledge.rag.EmbeddingModelIds;
 import xiaozhi.modules.knowledge.rag.KnowledgeBaseAdapter;
 import xiaozhi.modules.knowledge.rag.RAGFlowClient;
 
@@ -43,8 +44,8 @@ import xiaozhi.modules.knowledge.rag.RAGFlowClient;
 @Slf4j
 public class RAGFlowAdapter extends KnowledgeBaseAdapter {
 
-    /** 模型配置未填写嵌入模型时，新建知识库使用的默认值。可在智控台改成其他已接入模型。 */
-    public static final String DEFAULT_EMBEDDING_MODEL = "text-embedding-v4";
+    /** 模型配置未填写嵌入模型时，新建知识库使用的默认值。RAGFlow 要求带厂商。 */
+    public static final String DEFAULT_EMBEDDING_MODEL = "text-embedding-v4@Tongyi-Qianwen";
 
     private static final String ADAPTER_TYPE = "ragflow";
 
@@ -489,7 +490,8 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
             }
             applyDefaultParserConfig(req);
 
-            // 嵌入模型：知识库单独指定优先，否则用模型配置里的 embedding_model，再否则 text-embedding-v4
+            // 嵌入模型：知识库单独指定优先，否则用模型配置里的 embedding_model，再否则默认模型。
+            // RAGFlow 只接受 model@provider，单独的 text-embedding-v4 会被拒绝。
             if (StringUtils.isBlank(req.getEmbeddingModel())) {
                 String defaultModel = (String) getConfigValue(config, "embedding_model", "embeddingModel");
                 if (StringUtils.isBlank(defaultModel)) {
@@ -498,6 +500,7 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
                 log.info("RAGFlow: 使用默认嵌入模型: {}", defaultModel);
                 req.setEmbeddingModel(defaultModel);
             }
+            req.setEmbeddingModel(embeddingModelForRequest(req.getEmbeddingModel()));
 
             // 🖼️ 自动补全头像：若为空则提供一个 1x1 透明像素，防止 RAGFlow 校验 MIME Prefix 失败
             if (StringUtils.isBlank(req.getAvatar())) {
@@ -541,13 +544,23 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
         return ChunkParseStrategy.resolve(null, null).parserConfig();
     }
 
+    static String embeddingModelForRequest(String embeddingModel) {
+        if (StringUtils.isBlank(embeddingModel)) {
+            return null;
+        }
+        String qualified = EmbeddingModelIds.qualify(embeddingModel);
+        if (!EmbeddingModelIds.isQualified(qualified)) {
+            throw new RenException(ErrorCode.RAG_API_ERROR,
+                    "嵌入模型需写成「模型名@厂商」，例如 text-embedding-v4@Tongyi-Qianwen");
+        }
+        return qualified;
+    }
+
     static void prepareUpdateRequest(DatasetDTO.UpdateReq req) {
         if (req == null) {
             return;
         }
-        if (StringUtils.isBlank(req.getEmbeddingModel())) {
-            req.setEmbeddingModel(null);
-        }
+        req.setEmbeddingModel(embeddingModelForRequest(req.getEmbeddingModel()));
         if (StringUtils.isBlank(req.getAvatar())) {
             req.setAvatar(null);
         }

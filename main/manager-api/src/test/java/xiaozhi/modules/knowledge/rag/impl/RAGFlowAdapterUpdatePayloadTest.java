@@ -54,6 +54,21 @@ class RAGFlowAdapterUpdatePayloadTest {
     }
 
     @Test
+    void bareEmbeddingModelGetsProviderSuffix() throws Exception {
+        DatasetDTO.UpdateReq req = DatasetDTO.UpdateReq.builder()
+                .name("kb")
+                .embeddingModel("text-embedding-v4")
+                .build();
+
+        RAGFlowAdapter.prepareUpdateRequest(req);
+        JsonNode json = objectMapper.valueToTree(req);
+
+        assertEquals("text-embedding-v4@Tongyi-Qianwen", json.get("embedding_model").asText());
+        assertEquals("text-embedding-v4@Tongyi-Qianwen",
+                RAGFlowAdapter.embeddingModelForRequest("text-embedding-v4"));
+    }
+
+    @Test
     void createUsesSentenceDelimiterInsteadOfFixedChunks() throws Exception {
         DatasetDTO.CreateReq req = DatasetDTO.CreateReq.builder()
                 .name("xatom产品认知")

@@ -122,8 +122,14 @@ export default {
   },
   computed: {
     embeddingChoices() {
-      const values = ["text-embedding-v4", this.configuredEmbedding(), this.form && this.form.embeddingModel];
-      return values.filter((item, index) => item && values.indexOf(item) === index);
+      const values = [
+        "text-embedding-v4@Tongyi-Qianwen",
+        this.configuredEmbedding(),
+        this.form && this.form.embeddingModel
+      ];
+      return values
+        .map((item) => this.qualifyEmbedding(item))
+        .filter((item, index, list) => item && list.indexOf(item) === index);
     }
   },
   watch: {
@@ -188,13 +194,37 @@ export default {
         return "";
       }
       const value = config.embedding_model || config.embeddingModel;
-      return value ? String(value).trim() : "";
+      return this.qualifyEmbedding(value ? String(value).trim() : "");
+    },
+    qualifyEmbedding(value) {
+      if (!value) {
+        return "";
+      }
+      const trimmed = String(value).trim();
+      if (trimmed.includes("@")) {
+        return trimmed;
+      }
+      const providers = {
+        "text-embedding-v2": "Tongyi-Qianwen",
+        "text-embedding-v3": "Tongyi-Qianwen",
+        "text-embedding-v4": "Tongyi-Qianwen",
+        "text-embedding-3-small": "OpenAI",
+        "text-embedding-3-large": "OpenAI",
+        "text-embedding-ada-002": "OpenAI"
+      };
+      if (providers[trimmed]) {
+        return `${trimmed}@${providers[trimmed]}`;
+      }
+      if (trimmed.startsWith("BAAI/")) {
+        return `${trimmed}@BAAI`;
+      }
+      return trimmed;
     },
     applyDefaultEmbedding() {
       if (!this.dialogVisible || this.form.id || this.embeddingTouched) {
         return;
       }
-      const next = this.configuredEmbedding() || "text-embedding-v4";
+      const next = this.configuredEmbedding() || "text-embedding-v4@Tongyi-Qianwen";
       if (this.form.embeddingModel === next) {
         return;
       }
@@ -204,11 +234,15 @@ export default {
         this.applyingDefaultEmbedding = false;
       });
     },
-    onEmbeddingChange() {
+    onEmbeddingChange(value) {
       if (this.applyingDefaultEmbedding) {
         return;
       }
       this.embeddingTouched = true;
+      const qualified = this.qualifyEmbedding(value);
+      if (qualified && qualified !== value) {
+        this.$set(this.form, "embeddingModel", qualified);
+      }
     },
     loadRAGModels() {
       if (this.ragModels.length > 0) {

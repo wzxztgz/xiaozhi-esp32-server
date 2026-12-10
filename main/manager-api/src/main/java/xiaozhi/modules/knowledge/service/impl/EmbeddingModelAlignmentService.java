@@ -178,7 +178,7 @@ public class EmbeddingModelAlignmentService {
                 configured = modelConfig.getConfigJson().get("embeddingModel");
             }
             if (configured != null && StringUtils.isNotBlank(configured.toString())) {
-                return configured.toString().trim();
+                return EmbeddingModelIds.qualify(configured.toString().trim());
             }
         }
         return RAGFlowAdapter.DEFAULT_EMBEDDING_MODEL;

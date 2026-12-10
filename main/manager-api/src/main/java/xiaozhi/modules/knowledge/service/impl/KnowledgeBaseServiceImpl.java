@@ -24,6 +24,7 @@ import xiaozhi.modules.knowledge.entity.DocumentEntity;
 import xiaozhi.modules.knowledge.dto.KnowledgeBaseDTO;
 import xiaozhi.modules.knowledge.dto.dataset.DatasetDTO;
 import xiaozhi.modules.knowledge.entity.KnowledgeBaseEntity;
+import xiaozhi.modules.knowledge.rag.EmbeddingModelIds;
 import xiaozhi.modules.knowledge.rag.KnowledgeBaseAdapter;
 import xiaozhi.modules.knowledge.rag.KnowledgeBaseAdapterFactory;
 import xiaozhi.modules.knowledge.service.KnowledgeBaseService;
@@ -367,9 +368,13 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
         }
 
         // 未改嵌入模型时不要提交。RAGFlow 0.22 会把请求里的 embedding_model（含 null）当成修改模型。
+        // 只差 @厂商 的写法视为同一个模型，避免把 text-embedding-v4 再提交一次。
         String keptEmbedding = entity.getEmbeddingModel();
+        if (StringUtils.isNotBlank(dto.getEmbeddingModel())) {
+            dto.setEmbeddingModel(EmbeddingModelIds.qualify(dto.getEmbeddingModel()));
+        }
         boolean changeEmbedding = StringUtils.isNotBlank(dto.getEmbeddingModel())
-                && !StringUtils.equals(dto.getEmbeddingModel(), keptEmbedding);
+                && !EmbeddingModelIds.sameModel(dto.getEmbeddingModel(), keptEmbedding);
         if (!changeEmbedding) {
             dto.setEmbeddingModel(null);
         }

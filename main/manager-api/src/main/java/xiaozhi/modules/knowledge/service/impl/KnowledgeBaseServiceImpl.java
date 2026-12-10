@@ -366,6 +366,14 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
             }
         }
 
+        // 未改嵌入模型时不要提交。RAGFlow 0.22 会把请求里的 embedding_model（含 null）当成修改模型。
+        String keptEmbedding = entity.getEmbeddingModel();
+        boolean changeEmbedding = StringUtils.isNotBlank(dto.getEmbeddingModel())
+                && !StringUtils.equals(dto.getEmbeddingModel(), keptEmbedding);
+        if (!changeEmbedding) {
+            dto.setEmbeddingModel(null);
+        }
+
         // RAG Update if needed
         if (StringUtils.isNotBlank(entity.getDatasetId()) && StringUtils.isNotBlank(dto.getRagModelId())) {
             try {
@@ -374,17 +382,12 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
                     dto.setRagModelId(entity.getRagModelId());
                 }
 
-                // 权限和分块方法沿用已有值。嵌入模型不要补空值：
-                // RAGFlow 0.22 会把请求里的 embedding_model（含 null）当成修改模型，
-                // 并报 Unsupported model。编辑描述时前端不传该字段。
+                // 权限和分块方法沿用已有值。
                 if (StringUtils.isBlank(dto.getPermission())) {
                     dto.setPermission(entity.getPermission());
                 }
                 if (StringUtils.isBlank(dto.getChunkMethod())) {
                     dto.setChunkMethod(entity.getChunkMethod());
-                }
-                if (StringUtils.isBlank(dto.getEmbeddingModel())) {
-                    dto.setEmbeddingModel(null);
                 }
 
                 KnowledgeBaseAdapter adapter = getAdapterByModelId(dto.getRagModelId());
@@ -439,6 +442,9 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
         Integer publishedFlag = entity.getPublished();
         BeanUtils.copyProperties(dto, entity);
         entity.setPublished(publishedFlag);
+        if (!changeEmbedding) {
+            entity.setEmbeddingModel(keptEmbedding);
+        }
         knowledgeBaseDao.updateById(entity);
 
         // Clean cache

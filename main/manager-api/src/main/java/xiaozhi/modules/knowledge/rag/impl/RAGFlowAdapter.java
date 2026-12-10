@@ -43,6 +43,9 @@ import xiaozhi.modules.knowledge.rag.RAGFlowClient;
 @Slf4j
 public class RAGFlowAdapter extends KnowledgeBaseAdapter {
 
+    /** 模型配置未填写嵌入模型时，新建知识库使用的默认值。可在智控台改成其他已接入模型。 */
+    public static final String DEFAULT_EMBEDDING_MODEL = "text-embedding-v4";
+
     private static final String ADAPTER_TYPE = "ragflow";
 
     private Map<String, Object> config;
@@ -311,6 +314,38 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
         }
     }
 
+    /**
+     * 只重新解析，不改文档上已有的切分配置。
+     */
+    public void reparseDocuments(String datasetId, List<String> documentIds) {
+        if (documentIds == null || documentIds.isEmpty()) {
+            return;
+        }
+        try {
+            Map<String, Object> body = new HashMap<>();
+            body.put("document_ids", documentIds);
+            getClient().post("/api/v1/datasets/" + datasetId + "/chunks", body);
+        } catch (Exception e) {
+            log.error("重新解析文档失败: datasetId={}", datasetId, e);
+            throw convertToRenException(e);
+        }
+    }
+
+    /**
+     * 删除一篇文档的全部切片，不删除原文件。
+     * RAGFlow 0.22 在请求体不带 chunk_ids 时按文档清空切片；清空后接口可能仍返回异常。
+     */
+    public void deleteAllChunks(String datasetId, String documentId) {
+        try {
+            getClient().delete(
+                    "/api/v1/datasets/" + datasetId + "/documents/" + documentId + "/chunks",
+                    new HashMap<String, Object>());
+        } catch (Exception e) {
+            log.warn("清空文档切片返回异常，将以知识库切片数复核: datasetId={}, documentId={}, error={}",
+                    datasetId, documentId, e.getMessage());
+        }
+    }
+
     @Override
     public ChunkDTO.ListVO listChunks(String datasetId, String documentId, ChunkDTO.ListReq req) {
         try {
@@ -454,14 +489,14 @@ public class RAGFlowAdapter extends KnowledgeBaseAdapter {
             }
             applyDefaultParserConfig(req);
 
-            // 🤖 自动补全嵌入模型：优先使用请求传参，其次使用配置中的默认模型
+            // 嵌入模型：知识库单独指定优先，否则用模型配置里的 embedding_model，再否则 text-embedding-v4
             if (StringUtils.isBlank(req.getEmbeddingModel())) {
                 String defaultModel = (String) getConfigValue(config, "embedding_model", "embeddingModel");
-                if (StringUtils.isNotBlank(defaultModel)) {
-                    log.info("RAGFlow: 使用配置中的默认嵌入模型: {}", defaultModel);
-                    req.setEmbeddingModel(defaultModel);
+                if (StringUtils.isBlank(defaultModel)) {
+                    defaultModel = DEFAULT_EMBEDDING_MODEL;
                 }
-                // 若配置中也无默认值，则留空由 RAGFlow 服务端自行兜底（或抛出业务异常）
+                log.info("RAGFlow: 使用默认嵌入模型: {}", defaultModel);
+                req.setEmbeddingModel(defaultModel);
             }
 
             // 🖼️ 自动补全头像：若为空则提供一个 1x1 透明像素，防止 RAGFlow 校验 MIME Prefix 失败

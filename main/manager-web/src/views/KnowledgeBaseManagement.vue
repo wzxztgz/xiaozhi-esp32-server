@@ -77,6 +77,9 @@
                   <div class="kb-card-retrieval" :title="retrievalSummary(kb)">
                     {{ retrievalSummary(kb) }}
                   </div>
+                  <div class="kb-card-retrieval" :title="kb.embeddingModel || $t('knowledgeBaseDialog.embeddingModelUnset')">
+                    {{ $t('knowledgeBaseDialog.embeddingModel') }}：{{ kb.embeddingModel || $t('knowledgeBaseDialog.embeddingModelUnset') }}
+                  </div>
                   <div v-if="isSuperAdmin" class="kb-publish-row" @click.stop>
                     <span v-if="kb.published === 1" class="kb-published-tag">{{ $t('knowledgeBaseManagement.published') }}</span>
                     <button type="button" class="kb-publish-btn" @click.stop="togglePublish(kb)">
@@ -440,6 +443,8 @@ export default {
         description: kb.description || '',
         status: kb.status,
         ragModelId: kb.ragModelId,
+        embeddingModel: kb.embeddingModel || "",
+        originalEmbeddingModel: kb.embeddingModel || "",
         similarityThreshold: this.retrievalValue(kb.similarityThreshold, 0.2),
         vectorSimilarityWeight: this.retrievalValue(kb.vectorSimilarityWeight, 0.3),
         topK: this.retrievalValue(kb.topK, 1024)
@@ -535,7 +540,12 @@ export default {
 
     handleSubmit(form) {
       if (form.id) {
-        Api.knowledgeBase.updateKnowledgeBase(form.datasetId, form, (res) => {
+        const payload = { ...form };
+        if (!payload.embeddingModel || payload.embeddingModel === payload.originalEmbeddingModel) {
+          delete payload.embeddingModel;
+        }
+        delete payload.originalEmbeddingModel;
+        Api.knowledgeBase.updateKnowledgeBase(form.datasetId, payload, (res) => {
           if (res.data && res.data.code === 0) {
             this.dialogVisible = false;
             this.fetchKnowledgeBases();
@@ -552,6 +562,7 @@ export default {
           description: form.description,
           status: form.status,
           ragModelId: form.ragModelId,
+          embeddingModel: form.embeddingModel || "text-embedding-v4",
           similarityThreshold: form.similarityThreshold,
           vectorSimilarityWeight: form.vectorSimilarityWeight,
           topK: form.topK

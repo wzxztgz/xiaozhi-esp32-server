@@ -15,6 +15,15 @@
           </el-option>
         </el-select>
       </el-form-item>
+      <el-form-item :label="$t('knowledgeBaseDialog.embeddingModel')">
+        <el-select v-model="form.embeddingModel" filterable allow-create default-first-option clearable
+          :placeholder="$t('knowledgeBaseDialog.embeddingModelPlaceholder')" style="width: 100%"
+          @change="onEmbeddingChange">
+          <el-option v-for="item in embeddingChoices" :key="item" :label="item" :value="item">
+          </el-option>
+        </el-select>
+        <div class="form-tip">{{ $t('knowledgeBaseDialog.embeddingModelHint') }}</div>
+      </el-form-item>
       <el-form-item :label="$t('knowledgeBaseDialog.similarityThreshold')">
         <el-input-number v-model="form.similarityThreshold" :min="0" :max="1" :step="0.01" :precision="2"
           controls-position="right" style="width: 100%"></el-input-number>
@@ -65,6 +74,8 @@ export default {
     return {
       dialogVisible: this.visible,
       ragModels: [],
+      embeddingTouched: false,
+      applyingDefaultEmbedding: false,
       rules: {
         name: [
           {
@@ -109,10 +120,17 @@ export default {
   components: {
     CustomDialog
   },
+  computed: {
+    embeddingChoices() {
+      const values = ["text-embedding-v4", this.configuredEmbedding(), this.form && this.form.embeddingModel];
+      return values.filter((item, index) => item && values.indexOf(item) === index);
+    }
+  },
   watch: {
     visible(val) {
       this.dialogVisible = val;
       if (val) {
+        this.embeddingTouched = false;
         // 对话框显示时加载RAG模型列表
         this.loadRAGModels();
 
@@ -120,6 +138,7 @@ export default {
         if (!this.form.id && !this.form.ragModelId && this.ragModels.length > 0) {
           this.$set(this.form, 'ragModelId', this.ragModels[0].id);
         }
+        this.applyDefaultEmbedding();
 
         if (this.$refs.knowledgeBaseForm) {
           this.$refs.knowledgeBaseForm.clearValidate();
@@ -133,7 +152,11 @@ export default {
         if (!this.form.id && !this.form.ragModelId) {
           this.$set(this.form, 'ragModelId', newModels[0].id);
         }
+        this.applyDefaultEmbedding();
       }
+    },
+    "form.ragModelId"() {
+      this.applyDefaultEmbedding();
     }
   },
   methods: {
@@ -158,6 +181,35 @@ export default {
         }
       });
     },
+    configuredEmbedding() {
+      const model = this.ragModels.find((item) => item.id === this.form.ragModelId);
+      const config = model && model.configJson;
+      if (!config) {
+        return "";
+      }
+      const value = config.embedding_model || config.embeddingModel;
+      return value ? String(value).trim() : "";
+    },
+    applyDefaultEmbedding() {
+      if (!this.dialogVisible || this.form.id || this.embeddingTouched) {
+        return;
+      }
+      const next = this.configuredEmbedding() || "text-embedding-v4";
+      if (this.form.embeddingModel === next) {
+        return;
+      }
+      this.applyingDefaultEmbedding = true;
+      this.$set(this.form, "embeddingModel", next);
+      this.$nextTick(() => {
+        this.applyingDefaultEmbedding = false;
+      });
+    },
+    onEmbeddingChange() {
+      if (this.applyingDefaultEmbedding) {
+        return;
+      }
+      this.embeddingTouched = true;
+    },
     loadRAGModels() {
       if (this.ragModels.length > 0) {
         return; // 已经加载过，避免重复加载
@@ -175,6 +227,7 @@ export default {
             this.$set(this.form, 'ragModelId', this.ragModels[0].id);
             console.log('已设置默认RAG模型:', this.ragModels[0].id);
           }
+          this.applyDefaultEmbedding();
         } else {
           console.error('获取RAG模型列表失败:', res.data?.msg);
           this.$message.error(this.$t('knowledgeBaseDialog.loadRAGModelsFailed'));

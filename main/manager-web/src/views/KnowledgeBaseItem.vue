@@ -153,13 +153,16 @@ export default {
     };
   },
   computed: {
+    isMarkdownParseTarget() {
+      return /\.(md|markdown)$/i.test(this.parseTarget?.name || '');
+    },
     parseStrategies() {
       return [
         { id: 'sentence', name: this.$t('knowledgeFileUpload.strategySentence'), desc: this.$t('knowledgeFileUpload.strategySentenceDesc'), token: true, defaultToken: 512 },
-        { id: 'paragraph', name: this.$t('knowledgeFileUpload.strategyParagraph'), desc: this.$t('knowledgeFileUpload.strategyParagraphDesc'), token: true, defaultToken: 512 },
+        { id: 'paragraph', name: this.$t('knowledgeFileUpload.strategyParagraph'), desc: this.$t(this.isMarkdownParseTarget ? 'knowledgeFileUpload.strategyMarkdownParagraphDesc' : 'knowledgeFileUpload.strategyParagraphDesc'), token: !this.isMarkdownParseTarget, defaultToken: 512 },
         { id: 'fine', name: this.$t('knowledgeFileUpload.strategyFine'), desc: this.$t('knowledgeFileUpload.strategyFineDesc'), token: true, defaultToken: 128 },
         { id: 'one', name: this.$t('knowledgeFileUpload.strategyOne'), desc: this.$t('knowledgeFileUpload.strategyOneDesc'), token: false },
-        { id: 'qa', name: this.$t('knowledgeFileUpload.strategyQa'), desc: this.$t('knowledgeFileUpload.strategyQaDesc'), token: false },
+        { id: 'qa', name: this.$t('knowledgeFileUpload.strategyQa'), desc: this.$t(this.isMarkdownParseTarget ? 'knowledgeFileUpload.strategyMarkdownQaDesc' : 'knowledgeFileUpload.strategyQaDesc'), token: false },
         { id: 'table', name: this.$t('knowledgeFileUpload.strategyTable'), desc: this.$t('knowledgeFileUpload.strategyTableDesc'), token: false },
         { id: 'book', name: this.$t('knowledgeFileUpload.strategyBook'), desc: this.$t('knowledgeFileUpload.strategyBookDesc'), token: false },
         { id: 'laws', name: this.$t('knowledgeFileUpload.strategyLaws'), desc: this.$t('knowledgeFileUpload.strategyLawsDesc'), token: false },

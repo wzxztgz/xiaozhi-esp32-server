@@ -583,7 +583,7 @@ public class KnowledgeFilesServiceImpl extends BaseServiceImpl<DocumentDao, Docu
                 String extension = fileName.substring(lastDotIndex + 1).toLowerCase();
 
                 // 文档格式类型
-                String[] documentTypes = { "pdf", "doc", "docx", "txt", "md", "mdx" };
+                String[] documentTypes = { "pdf", "doc", "docx", "txt", "md", "markdown", "mdx" };
                 String[] spreadsheetTypes = { "csv", "xls", "xlsx" };
                 String[] presentationTypes = { "ppt", "pptx" };
 

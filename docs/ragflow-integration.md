@@ -14,7 +14,7 @@
 mysql -h 127.0.0.1 -P 3306 -u root -p < main/xiaozhi-server/ragflow/init-mysql.sql
 
 cd main/xiaozhi-server
-docker compose -f docker-compose.local.yml --profile ragflow up -d
+docker compose -f docker-compose.local.yml --profile ragflow up -d --build
 ```
 
 对象存储使用 `pgsty/silo`，不再使用 `quay.io/minio/minio`。后者匿名拉取会返回 `401 Unauthorized`。Silo 继续提供 RAGFlow 需要的 S3 接口。
@@ -282,6 +282,13 @@ docker-compose -f docker-compose.yml up -d
 上传后，你可以在知识库详情页面中，看到上传的文档。此时可以点击文档的`解析`按钮，解析文档。
 
 解析完成后，你可以查看解析后的切片信息。你可以在知识库详情页面中，点击`召回测试`按钮，可以测试知识库的召回/检索功能。
+
+### Markdown 切片
+
+- **按段落**保留 Markdown 块的边界。换行续写属于同一个段落，列表、表格和围栏代码块各自保持完整。每个切片带上所在章节的标题。
+- **问答**每组问题和回答生成一个切片。可以用以 `？` 或 `?` 结尾的标题提问，也可以用 `Q:` / `A:` 或 `问：` / `答：` 标记。一个回答可包含多个段落、列表和代码块。问题没有回答时，解析会报出对应问题。
+
+本仓库的本地 Compose 会构建带这两种 Markdown 策略的 RAGFlow 0.22 镜像。现有部署更新时，在 `main/xiaozhi-server` 目录执行 `docker compose -f docker-compose.local.yml --profile ragflow up -d --build --no-deps ragflow`。独立部署可在仓库根目录运行 `./docker-build-ragflow.sh`，并将处理解析任务的 RAGFlow 容器切换到生成的 `xiaozhi-ragflow:markdown-v0.22.0` 镜像。脚本支持用 `RAGFLOW_IMAGE` 指定基础镜像，用 `RAGFLOW_OUTPUT_IMAGE` 指定输出标签。更新后，在智控台对已有 Markdown 文档选择「重新解析」。
 
 # 第三步 让小智使用ragflow知识库
 登录到智控台。在顶部导航栏中，点击`智能体`，找到你要配置的智能体，点击`配置角色`按钮。

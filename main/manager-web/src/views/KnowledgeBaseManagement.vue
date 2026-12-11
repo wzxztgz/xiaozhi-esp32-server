@@ -195,7 +195,7 @@
         :show-file-list="false"
         :on-change="handleFileChange"
         multiple
-        accept=".doc,.docx,.pdf,.txt,.md,.mdx,.csv,.xls,.xlsx,.ppt,.pptx"
+        accept=".doc,.docx,.pdf,.txt,.md,.markdown,.mdx,.csv,.xls,.xlsx,.ppt,.pptx"
         drag
       >
         <i class="el-icon-upload"></i>

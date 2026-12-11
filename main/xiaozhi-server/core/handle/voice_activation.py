@@ -33,6 +33,19 @@ AUTH_POLL_WAIT_SECONDS = 90
 AUTH_OAUTH_WAIT_SECONDS = 300
 # 轮询间隔（秒）。等结果期间一直按这个间隔查状态接口。
 AUTH_POLL_INTERVAL_SECONDS = 1.5
+
+
+# 仅关闭语音配置中的滴滴授权，保留后台绑定记录和日常工具调用。
+def _disabled_auth_services():
+    # 以点名入口列表为准，恢复入口后同步解除旧任务过滤。
+    enabled = {service for service, _ in VoiceActivationSession.DIRECT_AUTH}
+    return {
+        service: label
+        for service, label in {"didi": "滴滴出行"}.items()
+        if service not in enabled
+    }
+
+
 _CN_COUNT = ["零", "一", "两", "三", "四", "五", "六", "七", "八", "九", "十"]
 
 CN_DIGITS = {
@@ -435,14 +448,20 @@ async def resolve_skills_request(conn, text):
     raw = unwrap_user_text(text).strip()
     if not compact_text(raw):
         return None
+    keyword = match_skill_command(conn, raw)
+    if keyword and keyword[0] == "blocked":
+        return keyword
     data = await _ask_llm_json(conn, _skill_request_prompt(), raw, "技能指令")
     intent = _intent_of(data, {"bind", "rebind", "none"})
     requested = _requested_auth_services(data)
     services = _named_auth_services(data)
     _log_guide(conn, "info", f"技能指令: {raw} -> {intent or ''} {services}")
     if intent in ("bind", "rebind"):
+        mentioned = _mentioned_auth_services(compact_text(raw))
+        if mentioned and all(s in _disabled_auth_services() for s in mentioned):
+            return "blocked", mentioned
         if requested and not services:
-            return "blocked", []
+            return "blocked", [s for s in requested if s in _disabled_auth_services()]
         return intent, services
     return None
 
@@ -466,7 +485,7 @@ def match_skill_command(conn, text):
     services = _named_auth_services({"services": requested})
     _log_guide(conn, "info", f"技能指令: {raw} -> {intent} {services}")
     if requested and not services:
-        return "blocked", []
+        return "blocked", [s for s in requested if s in _disabled_auth_services()]
     return intent, services
 
 
@@ -474,9 +493,9 @@ def _skill_request_prompt():
     pairs = VoiceActivationSession.DIRECT_AUTH
     allowed = "、".join(service for service, _ in pairs)
     mapping = "，".join(f"{label}是 {service}" for service, label in pairs)
-    blocked = ""
+    blocked = "".join(f"{label}暂时不能开通，不要放进 services。\n" for label in _disabled_auth_services().values())
     if not any(service == "tesla" for service, _ in pairs):
-        blocked = "特斯拉暂时不能开通，不要放进 services。用户只说绑定特斯拉时，intent 用 none。\n"
+        blocked += "特斯拉暂时不能开通，不要放进 services。用户只说绑定特斯拉时，intent 用 none。\n"
     return (
         _SKILL_REQUEST_PROMPT
         + f"当前可点名的只有 {allowed}。{mapping}。\n"
@@ -1076,7 +1095,7 @@ async def dispatch_skill_keyword(conn, command):
         await start_unbind(conn)
         return True
     if intent == "blocked":
-        await say_blocked_skill(conn)
+        await say_blocked_skill(conn, services)
         return True
     if intent == "rebind_nickname":
         await start_nickname_rebind(conn)
@@ -1155,13 +1174,19 @@ async def start_unbind(conn):
     await session.ask_unbind_confirm()
 
 
-async def say_blocked_skill(conn):
-    """点名了当前关闭的技能，例如特斯拉。不进入授权。"""
+def _blocked_skill_prompt(services=None):
+    labels = [_disabled_auth_services()[s] for s in services or [] if s in _disabled_auth_services()]
+    return "、".join(labels or ["特斯拉"]) + "暂时不能开通。"
+
+
+async def say_blocked_skill(conn, services=None):
+    """点名了当前关闭的技能，不进入授权。"""
+    prompt = _blocked_skill_prompt(services)
     handler = getattr(conn, "voice_activation_handler", None)
     if handler is not None and hasattr(handler, "_say"):
-        await handler._say("特斯拉暂时不能开通。")
+        await handler._say(prompt)
         return
-    await VoiceActivationSession(conn, stage="skills")._say("特斯拉暂时不能开通。")
+    await VoiceActivationSession(conn, stage="skills")._say(prompt)
 
 
 async def start_skills_onboarding(conn, announce=None, rebind=False, services=None):
@@ -1173,7 +1198,7 @@ async def start_skills_onboarding(conn, announce=None, rebind=False, services=No
     requested = _requested_auth_services({"services": list(services or [])})
     named = VoiceActivationSession.named_auth_pairs(requested)
     if requested and not named:
-        await say_blocked_skill(conn)
+        await say_blocked_skill(conn, requested)
         return
     if named:
         rebind = True
@@ -1270,17 +1295,17 @@ class VoiceActivationSession:
     CONFIRM_UNBIND = "confirm_unbind"
     REBOOTING = "rebooting"
 
-    # 方案 B：默认依次开通；瑞幸先于滴滴（滴滴常需实名/免密支付），再特斯拉网页授权。
+    # 当前仅开放瑞幸，滴滴和特斯拉暂不提供语音开通入口。
     # 首次引导和用户主动说「绑定技能」都先征求授权同意，可选择、可跳过。
     # 点名某项时走 DIRECT_AUTH，不限于下面的依次开通队列。
     DIRECT_AUTH = (
         ("luckin", "瑞幸咖啡"),
-        ("didi", "滴滴出行"),
+        # ("didi", "滴滴出行"),  # 暂时屏蔽点名开通入口，恢复时取消注释并同步恢复授权提示。
         # ("tesla", "特斯拉"),  # 暂时屏蔽点名开通入口，恢复时取消注释。
     )
     AUTH_QUEUE = (
         ("luckin", "瑞幸咖啡"),
-        ("didi", "滴滴出行"),
+        # ("didi", "滴滴出行"),  # 暂时屏蔽依次开通入口，恢复时取消注释并同步恢复授权提示。
         # ("tesla", "特斯拉"),  # 暂时屏蔽依次开通入口，恢复时取消注释。
     )
 
@@ -1359,7 +1384,7 @@ class VoiceActivationSession:
         self._announce_skill_failure = False
         self._auth_polling = False
         self._oauth_poll_task = None
-        # 只有第一次技能引导，或用户主动说「绑定技能」，才自动跑瑞幸/滴滴/特斯拉。
+        # 只有第一次技能引导，或用户主动说「绑定技能」，才自动跑当前开放的授权技能。
         self.include_auth = include_auth
         self.ask_auth_consent = ask_auth_consent
         # 用户说「重新绑定」时，已开通的授权技能也再走一遍。
@@ -1408,7 +1433,31 @@ class VoiceActivationSession:
             return
         await self._prompt_and_listen("请说出您的手机号码，一共十一位。")
 
+    def _prune_disabled_auth(self):
+        self.auth_queue = [pair for pair in self.auth_queue if pair[0] not in _disabled_auth_services()]
+        for field in ("auth_done", "auth_succeeded", "auth_failed", "auth_skipped"):
+            setattr(self, field, [label for label in getattr(self, field) if label not in _disabled_auth_services().values()])
+        if self._named_services is not None:
+            self._named_services = [service for service in self._named_services if service not in _disabled_auth_services()]
+
+    async def _skip_disabled_auth(self):
+        self._prune_disabled_auth()
+        # 解绑确认优先，取消解绑后再按恢复的授权状态跳过关闭的服务。
+        if self.state == self.CONFIRM_UNBIND:
+            return False
+        if self.auth_service not in _disabled_auth_services():
+            return False
+        # 旧任务只取消，不继续查结果、提交验证码或播报旧提示。
+        await self._cancel_auth_task()
+        self.auth_service = None
+        self.auth_label = None
+        self._auth_status_after_code = None
+        await self._run_next_auth()
+        return True
+
     async def _resume_auth(self, after_code=False):
+        if await self._skip_disabled_auth():
+            return
         if self.auth_task_id or self.auth_service == "tesla":
             try:
                 payload = {"macAddress": self._mac()}
@@ -1493,6 +1542,8 @@ class VoiceActivationSession:
             self._busy = False
 
     async def _help_current_step(self):
+        if await self._skip_disabled_auth():
+            return
         if self._auth_status_after_code is not None or self._sms_retry_action in {"resend", "verify"}:
             await self._repeat_prompt()
         elif self.state == self.ASK_CODE:
@@ -2154,7 +2205,7 @@ class VoiceActivationSession:
             return False
         intent, services = request
         if intent == "blocked":
-            await self._say("特斯拉暂时不能开通。")
+            await self._say(_blocked_skill_prompt(services))
             return True
         named = self.named_auth_pairs(services)
         self.include_auth = True
@@ -2186,7 +2237,7 @@ class VoiceActivationSession:
         requested = _requested_auth_services({"services": self._named_services or []})
         if requested and not self.named_auth_pairs(requested):
             self._named_services = None
-            await self._say("特斯拉暂时不能开通。")
+            await self._say(_blocked_skill_prompt(requested))
             return
         self._skill_bind_inflight = True
         try:
@@ -2234,6 +2285,7 @@ class VoiceActivationSession:
         await self._advance_after_skill_prompt("通用技能已绑定。", self._run_next_auth)
 
     async def _on_auth_consent(self, text):
+        mentioned = _mentioned_auth_services(compact_text(unwrap_user_text(text)))
         queue_ids = "、".join(service for service, _ in self.AUTH_QUEUE)
         queue_labels = self._join_skill_names(self._queued_skill_names(), "和")
         data = await _ask_turn_json(
@@ -2257,6 +2309,13 @@ class VoiceActivationSession:
             _log_guide(self.conn, "info", f"首次授权确认: {unwrap_user_text(text)} 不是明确放弃 {queue_labels}")
             intent = "other"
         if intent == "accept":
+            if mentioned and all(s in _disabled_auth_services() for s in mentioned):
+                await self._say(_blocked_skill_prompt(mentioned))
+                return
+            requested = _requested_auth_services(data)
+            if requested and all(s in _disabled_auth_services() for s in requested):
+                await self._say(_blocked_skill_prompt(requested))
+                return
             services = _named_auth_services(data)
             if not services:
                 await self._repeat_prompt()
@@ -2278,6 +2337,8 @@ class VoiceActivationSession:
                 await self._finish_skills_and_reboot(prefix)
             else:
                 await self._finish_skills_without_reboot(prefix)
+        elif mentioned and all(service in _disabled_auth_services() for service in mentioned):
+            await self._say(_blocked_skill_prompt(mentioned))
         else:
             await self._repeat_prompt()
 
@@ -2345,6 +2406,7 @@ class VoiceActivationSession:
 
     def _auth_finish_prefix(self):
         """汇总开通结果，失败项必须口头提示。"""
+        self._prune_disabled_auth()
         parts = []
         if self.auth_done:
             parts.append("、".join(self.auth_done) + "已开通")
@@ -2359,6 +2421,7 @@ class VoiceActivationSession:
         return "。".join(parts) + "。"
 
     async def _run_next_auth(self):
+        self._prune_disabled_auth()
         if not self.auth_queue:
             await self._finish_auth_queue()
             return
@@ -2370,8 +2433,11 @@ class VoiceActivationSession:
             prompt = "接下来开通瑞幸咖啡。请准备接收短信验证码，在瑞幸App下过单的账号可以尝试开通。"
         elif service == "tesla":
             prompt = "接下来开通特斯拉。授权链接会发到您手机，完成后跟我说一声。"
+        # elif service == "didi":  # 暂时屏蔽滴滴授权播报，保留以便恢复。
+        #     prompt = "接下来开通滴滴出行。请准备接收短信验证码，并确认账号已实名、已开通免密支付。"
         else:
-            prompt = "接下来开通滴滴出行。请准备接收短信验证码，并确认账号已实名、已开通免密支付。"
+            await self._run_next_auth()
+            return
         await self._say(prompt)
         await self._wait_spoken()
         try:
@@ -2399,6 +2465,8 @@ class VoiceActivationSession:
 
     async def _poll_auth(self, after_code=False):
         """登录往往还停在 waiting_code。提交验证码后要继续查，直到成功、失败或验证码被拒。"""
+        if await self._skip_disabled_auth():
+            return
         label = self.auth_label or "技能"
         oauth = self.auth_service == "tesla"
         self._auth_polling = True
@@ -2444,7 +2512,7 @@ class VoiceActivationSession:
             if self._oauth_poll_task is asyncio.current_task():
                 self._oauth_poll_task = None
 
-        # 超时：先把失败播报完，再切下一项，否则「正在开通滴滴出行」会盖掉这句。
+        # 超时：先把失败播报完，再切下一项，避免下一项开通提示盖掉这句。
         await self._cancel_auth_task()
         await self._report_auth_failure(label, "没有收到授权结果")
 
@@ -2480,6 +2548,8 @@ class VoiceActivationSession:
                 self.conn.clearSpeakStatus()
 
     async def _handle_auth_result(self, result, after_code=False):
+        if await self._skip_disabled_auth():
+            return
         status = str((result or {}).get("status") or "")
         task_id = (result or {}).get("taskId")
         label = self.auth_label or "技能"
@@ -2543,7 +2613,7 @@ class VoiceActivationSession:
                 used_default_reason = reason is None
                 if used_default_reason:
                     reason = {
-                        "didi": "请确认账号是否实名并开通了免密支付",
+                        # "didi": "请确认账号是否实名并开通了免密支付",  # 随滴滴入口一起恢复。
                         "luckin": "请确认这个账号是否在瑞幸小程序下过单",
                         "tesla": "请重新打开短信里的授权链接完成登录",
                     }.get(self.auth_service, "请稍后再试")
@@ -2583,6 +2653,8 @@ class VoiceActivationSession:
         self.auth_task_id = None
 
     async def _on_auth_code(self, text):
+        if await self._skip_disabled_auth():
+            return
         label = self.auth_label or "技能"
         action, code = await resolve_auth_reply(self.conn, text)
         if action == "repeat":
@@ -2649,6 +2721,8 @@ class VoiceActivationSession:
         )
 
     async def _on_auth_oauth(self, text):
+        if await self._skip_disabled_auth():
+            return
         label = self.auth_label or "特斯拉"
         action = await resolve_oauth_reply(self.conn, text)
         if action == "repeat":
@@ -2690,12 +2764,17 @@ class VoiceActivationSession:
         await self._handle_auth_result(result or {})
 
     async def _on_auth_summary(self, text):
+        had_disabled = any(label in _disabled_auth_services().values() for label in self.auth_failed)
+        self._prune_disabled_auth()
+        if had_disabled and not self.auth_failed:
+            await self._finish_auth_outcome()
+            return
         failed = [pair for pair in self.AUTH_QUEUE if pair[1] in self.auth_failed]
         options = "、".join(f"{service}={label}" for service, label in failed)
         data = await _ask_turn_json(
             self.conn,
             f"用户正在决定是否重试未开通的技能。可选项：{options}。"
-            '只输出 JSON。明确重试用 {"intent":"retry","services":["didi"]}，'
+            '只输出 JSON。明确重试用 {"intent":"retry","services":["luckin"]}，'
             "services 只列最终明确要重试的技能。否定或只提及的品牌不选。"
             "只有一个失败项且明确同意重试时，选这一项。全部重试时列出所有失败项。"
             '明确表示不重试、结束或以后再说，例如「不试了」「不用了」「算了」，'
@@ -2982,6 +3061,11 @@ class VoiceActivationSession:
         return last_empty > 0 and time.monotonic() - last_empty < 0.6
 
     async def _repeat_prompt(self):
+        if await self._skip_disabled_auth():
+            return
+        if self.state == self.RETRY_AUTH_SUMMARY and not self.auth_failed:
+            await self._finish_auth_outcome()
+            return
         if self._auth_status_after_code is not None:
             await self._say("刚才没能查询技能开通状态，要我再查一次吗？")
             return

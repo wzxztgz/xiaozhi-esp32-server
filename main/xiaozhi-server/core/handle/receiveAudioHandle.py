@@ -157,7 +157,7 @@ async def startToChat(conn: "ConnectionHandler", text):
         conn.voice_onboarding = "skills"
         intent, services = skill_request
         if intent == "blocked":
-            await say_blocked_skill(conn)
+            await say_blocked_skill(conn, services)
             return
         await start_skills_onboarding(
             conn,

@@ -31,8 +31,7 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         session._post.side_effect = [
             None, None, None, ["可爱女生", "霸道总裁"], None, None,
             {"status": "waiting_code", "taskId": "luckin-test"},
-            {"status": "done"}, {"status": "waiting_code", "taskId": "didi-test"},
-            None, None,
+            {"status": "done"}, None, None,
         ]
         turns = [
             ("叫我老周", {"intent": "answer", "title": "老周"}, session.CONFIRM_GREET),
@@ -46,9 +45,8 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
             ("就这个", {"intent": "accept"}, session.ASK_SUPPLEMENT),
             ("说话温柔一点", {"action": "content", "text": "说话温柔一点"}, session.ASK_SUPPLEMENT),
             ("就这样吧", {"action": "end"}, session.ASK_AUTH_CONSENT),
-            ("两项都开", {"intent": "accept", "services": ["luckin", "didi"]}, session.ASK_AUTH_CODE),
-            ("123456", {"intent": "code", "slot": 1}, session.ASK_AUTH_CODE),
-            ("滴滴先不用", {"intent": "skip"}, session.REBOOTING),
+            ("都开", {"intent": "accept", "services": ["luckin"]}, session.ASK_AUTH_CODE),
+            ("123456", {"intent": "code", "slot": 1}, session.REBOOTING),
         ]
         model = AsyncMock(side_effect=[reply for _, reply, _ in turns])
         await session.start()
@@ -57,7 +55,7 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
                 await session.handle_text(utterance)
                 self.assertEqual(session.state, expected_state, utterance)
         self.assertEqual(session.auth_done, ["瑞幸咖啡"])
-        self.assertEqual(session.auth_skipped, ["滴滴出行"])
+        self.assertEqual(session.auth_skipped, [])
         role_call = session._post.await_args_list[4]
         self.assertEqual(role_call.args[1]["ownerTitle"], "老周")
         self.assertEqual(role_call.args[1]["templateName"], "霸道总裁")
@@ -140,21 +138,20 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         session._reboot_device.assert_not_awaited()
         self.assertIn("现在可以开始聊天了", session._say.await_args.args[0])
 
-    async def test_first_authorization_can_choose_only_one_service(self):
+    async def test_first_authorization_cannot_choose_disabled_didi(self):
         session = self.make_session("skills")
+        session.conn.voice_activation_handler = session
         session.include_auth = True
         session.ask_auth_consent = True
-        session._post.side_effect = [None, {"status": "waiting_code", "taskId": "didi"}]
         await session._bind_skills()
-        with patch.object(voice, "_ask_llm_json", AsyncMock(
-            return_value={"intent": "accept", "services": ["didi"]}
-        )):
+        session._post.reset_mock()
+        with patch.object(voice, "_ask_llm_json", AsyncMock(return_value={"intent": "accept", "services": ["didi"]})):
             await session._dispatch("瑞幸先不用，只开滴滴")
-        self.assertEqual(session.auth_skipped, ["瑞幸咖啡"])
-        self.assertEqual(session.state, session.ASK_AUTH_CODE)
-        self.assertEqual(session._post.await_count, 2)
-        self.assertEqual(session._post.await_args.args[1]["service"], "didi")
-        self.assertIs(session._post.await_args.args[1]["rebind"], True)
+        session._say.assert_awaited_with("滴滴出行暂时不能开通。")
+        self.assertEqual(session.state, session.ASK_AUTH_CONSENT)
+        session._post.assert_not_awaited()
+        self.assertEqual(session.auth_queue, [("luckin", "瑞幸咖啡")])
+
 
     async def test_active_authorization_asks_consent_like_first_onboarding(self):
         session = self.make_session("skills")
@@ -197,11 +194,11 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
     async def test_code_stage_help_answers_without_submitting_or_resending(self):
         for stage, utterance, expected in (
             ("bind", "你好，犀牛，继续吧。", "我在。收到短信后，把验证码念给我就好。"),
-            ("skills", "还在吗？在吗？", "我在。收到滴滴出行的短信后，把验证码念给我就好。"),
+            ("skills", "还在吗？在吗？", "我在。收到瑞幸咖啡的短信后，把验证码念给我就好。"),
         ):
             session = self.make_session(stage)
             session.state = session.ASK_CODE if stage == "bind" else session.ASK_AUTH_CODE
-            session.auth_label = "滴滴出行"
+            session.auth_label = "瑞幸咖啡"
             session._send_recognized_text = AsyncMock()
             model = AsyncMock(side_effect=[{"intent": "help"}, {"intent": "background"}])
             with patch.object(voice, "_ask_llm_json", model):
@@ -487,7 +484,7 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
             })
             session._say.assert_awaited_once_with(expected)
 
-    async def test_didi_unknown_failure_prompts_account_requirements(self):
+    async def test_didi_late_failure_is_discarded(self):
         session = self.make_session("skills")
         session.auth_service = "didi"
         session.auth_label = "滴滴出行"
@@ -495,9 +492,8 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         await session._handle_auth_result({
             "status": "failed", "errorCode": "PROVIDER_UNKNOWN",
         })
-        session._say.assert_awaited_once_with(
-            "滴滴出行暂时没能开通，请确认账号是否实名并开通了免密支付。"
-        )
+        session._say.assert_not_awaited()
+        self.assertIsNone(session.auth_service)
         session._run_next_auth.assert_awaited_once()
 
     async def test_tesla_oauth_prompts_for_sms_link(self):
@@ -572,19 +568,15 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         session._reboot_device.assert_awaited_once()
         self.assertIn("瑞幸咖啡已开通", session._say.await_args.args[0])
 
-    async def test_failed_skill_waits_for_choice_and_retries_only_failed_skill(self):
+    async def test_failed_skill_retries_only_enabled_service(self):
         session = self.make_session("skills")
-        session.auth_done = ["瑞幸咖啡"]
-        session.auth_failed = ["滴滴出行"]
-        session._finish_skills_and_reboot = AsyncMock()
-        await session._run_next_auth()
-        self.assertEqual(session.state, session.RETRY_AUTH_SUMMARY)
-        session._finish_skills_and_reboot.assert_not_awaited()
+        session.auth_failed = ["瑞幸咖啡", "滴滴出行"]
         session._run_next_auth = AsyncMock()
-        with patch.object(voice, "_ask_llm_json", AsyncMock(return_value={"intent": "retry", "services": ["didi", "unknown"]})):
-            await session._on_auth_summary("再试一下滴滴")
-        self.assertEqual(session.auth_queue, [("didi", "滴滴出行")])
-        self.assertEqual(session.auth_done, ["瑞幸咖啡"])
+        with patch.object(voice, "_ask_llm_json", AsyncMock(return_value={"intent": "retry", "services": ["luckin", "didi", "unknown"]})):
+            await session._on_auth_summary("再试一下")
+        self.assertEqual(session.auth_queue, [("luckin", "瑞幸咖啡")])
+        self.assertEqual(session.auth_failed, [])
+
 
     async def test_declining_failed_skill_retry_finishes_onboarding(self):
         session = self.make_session("skills")
@@ -656,6 +648,151 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(voice.isolated_code("123456789"))
         self.assertIsNone(voice.extract_code("123456或者654321"))
         self.assertEqual(voice.extract_code("验证码是123456"), "123456")
+
+
+class DisabledDidiOnboardingTest(unittest.IsolatedAsyncioTestCase):
+    make_session = VoiceActivationFlowTest.make_session
+    async def test_restore_didi_cancels_task_then_continues_luckin(self):
+        session = self.make_session("skills")
+        session.auth_service = "didi"
+        session.auth_label = "滴滴出行"
+        session.auth_task_id = "old-didi"
+        session.auth_queue = [("didi", "滴滴出行"), ("luckin", "瑞幸咖啡")]
+        session.auth_failed = ["滴滴出行"]
+        session._post.side_effect = [{"status": "skipped"}, {"status": "waiting_code", "taskId": "luckin"}]
+        await session._resume_auth()
+        self.assertEqual(session.auth_service, "luckin")
+        self.assertEqual(session.auth_failed, [])
+        self.assertEqual([call.args[0] for call in session._post.await_args_list], [
+            "/device/voice-activation/skills/auth/cancel", "/device/voice-activation/skills/auth"])
+        self.assertFalse(any("滴滴" in call.args[0] for call in session._say.await_args_list))
+
+    async def test_stale_didi_code_is_not_submitted(self):
+        session = self.make_session("skills")
+        session.auth_service = "didi"
+        session.auth_label = "滴滴出行"
+        session.auth_task_id = "old-didi"
+        session._run_next_auth = AsyncMock()
+        await session._on_auth_code("123456")
+        self.assertEqual(session._post.await_count, 1)
+        self.assertTrue(session._post.await_args.args[0].endswith("/cancel"))
+        session._say.assert_not_awaited()
+
+    async def test_old_didi_summary_is_removed_without_reprompt(self):
+        session = self.make_session("skills")
+        session.auth_failed = ["滴滴出行"]
+        session._finish_auth_outcome = AsyncMock()
+        with patch.object(voice, "_ask_llm_json", AsyncMock()) as model:
+            await session._on_auth_summary("再试一下")
+        model.assert_not_awaited()
+        session._finish_auth_outcome.assert_awaited_once()
+
+    async def test_named_didi_is_blocked_without_starting_general_binding(self):
+        session = self.make_session("skills")
+        session._named_services = ["didi"]
+        await session._bind_skills()
+        session._post.assert_not_awaited()
+        session._say.assert_awaited_once_with("滴滴出行暂时不能开通。")
+
+    async def test_blocked_keyword_does_not_use_model(self):
+        with patch.object(voice, "_ask_llm_json", AsyncMock()) as model:
+            result = await voice.resolve_skills_request(self.make_session().conn, "重新绑定滴滴")
+        self.assertEqual(result, ("blocked", ["didi"]))
+        model.assert_not_awaited()
+
+    async def test_mixed_selection_only_starts_luckin(self):
+        session = self.make_session("skills")
+        session.auth_queue = list(session.AUTH_QUEUE)
+        session._post.return_value = {"status": "waiting_code", "taskId": "luckin"}
+        with patch.object(voice, "_ask_llm_json", AsyncMock(return_value={"intent": "accept", "services": ["luckin", "didi"]})):
+            await session._on_auth_consent("瑞幸和滴滴都开")
+        self.assertEqual(session._post.await_args.args[1]["service"], "luckin")
+        self.assertFalse(any("滴滴" in call.args[0] for call in session._say.await_args_list))
+
+    async def test_model_cannot_turn_didi_only_request_into_luckin(self):
+        with patch.object(voice, "_ask_llm_json", AsyncMock(return_value={"intent": "bind", "services": ["luckin"]})):
+            result = await voice.resolve_skills_request(self.make_session().conn, "帮我开通滴滴")
+        self.assertEqual(result, ("blocked", ["didi"]))
+
+    async def test_consent_cannot_turn_didi_only_request_into_luckin(self):
+        session = self.make_session("skills")
+        with patch.object(voice, "_ask_llm_json", AsyncMock(return_value={"intent": "accept", "services": ["luckin"]})):
+            await session._on_auth_consent("只开通滴滴")
+        session._post.assert_not_awaited()
+        session._say.assert_awaited_once_with("滴滴出行暂时不能开通。")
+
+    async def test_old_didi_repeat_cannot_ask_for_code(self):
+        session = self.make_session("skills")
+        session.auth_service = "didi"
+        session.auth_label = "滴滴出行"
+        session.state = session.ASK_AUTH_CODE
+        session._run_next_auth = AsyncMock()
+        await session._repeat_prompt()
+        session._say.assert_not_awaited()
+        session._run_next_auth.assert_awaited_once()
+
+    async def test_restored_didi_failure_summary_finishes_without_empty_prompt(self):
+        session = self.make_session("skills")
+        session.auth_failed = ["滴滴出行"]
+        session.state = session.RETRY_AUTH_SUMMARY
+        session._finish_auth_outcome = AsyncMock()
+        await session._repeat_prompt()
+        session._say.assert_not_awaited()
+        session._finish_auth_outcome.assert_awaited_once()
+
+
+    async def test_didi_mention_does_not_override_decline_all(self):
+        session = self.make_session("skills")
+        session.auth_queue = list(session.AUTH_QUEUE)
+        session._finish_skills_without_reboot = AsyncMock()
+        with patch.object(voice, "_ask_llm_json", AsyncMock(side_effect=[{"intent": "decline"}, {"refuse": True}])):
+            await session._on_auth_consent("滴滴不用了，全部都先不开")
+        session._finish_skills_without_reboot.assert_awaited_once()
+        session._say.assert_not_awaited()
+
+    async def test_unbind_confirmation_takes_priority_over_stale_didi(self):
+        session = self.make_session("skills")
+        session.auth_service = "didi"
+        session.auth_label = "滴滴出行"
+        session.auth_task_id = "old-didi"
+        session.state = session.CONFIRM_UNBIND
+        session._state_before_unbind = session.ASK_AUTH_CODE
+        session._unbind_code = "1234"
+        session._run_next_auth = AsyncMock()
+        await session._repeat_prompt()
+        self.assertEqual(session.state, session.CONFIRM_UNBIND)
+        self.assertIn("1234", session._unbind_code)
+        session._run_next_auth.assert_not_awaited()
+        session._post.assert_not_awaited()
+        await session._cancel_unbind()
+        self.assertEqual(session.state, session.ASK_AUTH_CODE)
+        await session._repeat_prompt()
+        session._run_next_auth.assert_awaited_once()
+        self.assertTrue(session._post.await_args.args[0].endswith("/cancel"))
+
+    async def test_saved_didi_draft_is_skipped_on_session_start(self):
+        server = SimpleNamespace(_voice_onboarding_drafts={})
+        session = self.make_session("skills", server=server)
+        server._voice_onboarding_drafts[("test-device", "skills")] = (voice.time.monotonic(), {
+            "state": session.ASK_AUTH_CODE, "auth_service": "didi", "auth_label": "滴滴出行",
+            "auth_task_id": "old-didi", "auth_queue": [("luckin", "瑞幸咖啡")],
+        })
+        session._start_idle_watch = Mock()
+        session._post.side_effect = [{"status": "skipped"}, {"status": "waiting_code", "taskId": "luckin"}]
+        await session.start()
+        self.assertEqual(session.auth_service, "luckin")
+        self.assertEqual(session.state, session.ASK_AUTH_CODE)
+        self.assertFalse(any("滴滴" in call.args[0] for call in session._say.await_args_list))
+
+    async def test_old_didi_poll_does_not_query_status(self):
+        session = self.make_session("skills")
+        session.auth_service = "didi"
+        session.auth_label = "滴滴出行"
+        session.auth_task_id = "old-didi"
+        session._run_next_auth = AsyncMock()
+        await session._poll_auth(after_code=True)
+        self.assertEqual(session._post.await_count, 1)
+        self.assertTrue(session._post.await_args.args[0].endswith("/cancel"))
 
 
 if __name__ == "__main__":

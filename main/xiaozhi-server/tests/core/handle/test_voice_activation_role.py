@@ -1037,8 +1037,8 @@ def test_skill_rebind_keywords_not_stolen_by_profile_rebind():
     assert match_skill_command(conn, "再绑一次") == ("rebind", [])
     assert match_skill_command(conn, "重绑") == ("rebind", [])
     assert match_skill_command(conn, "重新绑定瑞幸") == ("rebind", ["luckin"])
-    assert match_skill_command(conn, "重新绑定滴滴") == ("rebind", ["didi"])
-    assert match_skill_command(conn, "重新绑定瑞幸和滴滴") == ("rebind", ["luckin", "didi"])
+    assert match_skill_command(conn, "重新绑定滴滴") == ("blocked", ["didi"])
+    assert match_skill_command(conn, "重新绑定瑞幸和滴滴") == ("rebind", ["luckin"])
     assert match_skill_command(conn, "绑定技能") == ("bind", [])
     # 同时提到技能时，仍走技能重绑，不进换昵称/换性格。
     assert match_skill_command(conn, "重新绑定技能和昵称") == ("rebind", [])
@@ -1581,7 +1581,7 @@ def test_later_skill_bind_skips_authorization():
         "/device/voice-activation/skills",
         "/device/voice-activation/skills/complete",
     ]
-    assert said == ["通用技能已绑定。开通瑞幸或滴滴可以说绑定技能。"]
+    assert said == ["通用技能已绑定。开通瑞幸可以说绑定技能。"]
     assert conn.voice_activation_handler is None
     assert conn.voice_onboarding is None
 
@@ -1685,8 +1685,9 @@ def test_bound_auth_skill_is_skipped_unless_rebind():
     assert payloads[0]["rebind"] is False
     assert "瑞幸咖啡已经开通。" in said
     assert not any(text.startswith("正在开通瑞幸咖啡") for text in said)
-    assert any(text.startswith("接下来开通滴滴出行。") for text in said)
-    assert "handle:waiting_code" in said
+    assert not any("滴滴" in text for text in said)
+    assert "handle:waiting_code" not in said
+    assert len([p for p in payloads if "service" in p]) == 1
 
     said.clear()
     payloads.clear()

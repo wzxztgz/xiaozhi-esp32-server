@@ -13,3 +13,10 @@ docker build \
   "${ROOT_DIR}/main/xiaozhi-server/ragflow"
 
 printf '已构建镜像 %s\n' "${RAGFLOW_OUTPUT_IMAGE}"
+
+cat <<'EOF'
+
+使用本仓库的 Compose 时，可在仓库根目录执行以下命令启动或更新 RAGFlow：
+cd main/xiaozhi-server
+docker compose -f docker-compose.local.yml --profile ragflow up -d --build ragflow
+EOF

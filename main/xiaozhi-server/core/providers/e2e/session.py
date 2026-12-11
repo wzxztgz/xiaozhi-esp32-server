@@ -17,11 +17,13 @@ class JsonRealtimeSession:
 
     provider = ""
     paces_audio = False
+    supports_instruction_update = True
 
     def __init__(self, url, headers, instructions, on_event, silence_ms=600):
         self.url = url
         self.headers = headers or {}
         self.instructions = instructions or ""
+        self.common_prompt = ""
         self.on_event = on_event
         self.silence_ms = silence_ms
         self._ws = None
@@ -36,6 +38,17 @@ class JsonRealtimeSession:
 
     def start_messages(self) -> list:
         return []
+
+    def instruction_text(self, common_prompt=None) -> str:
+        if common_prompt is None:
+            common_prompt = self.common_prompt
+        return f"{self.instructions}\n\n{common_prompt}" if common_prompt else self.instructions
+
+    async def update_common_prompt(self, prompt: str):
+        await self._send_json(
+            {"type": "session.update", "session": {"instructions": self.instruction_text(prompt)}}
+        )
+        self.common_prompt = prompt
 
     def audio_messages(self, pcm: bytes) -> list:
         return [_audio_append(pcm)]

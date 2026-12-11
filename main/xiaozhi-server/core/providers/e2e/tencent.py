@@ -28,13 +28,13 @@ class TencentSession(JsonRealtimeSession):
                 now=int(now if now is not None else time.time()),
                 nonce=str(nonce if nonce is not None else int(time.time() * 1000) % 1_000_000_000),
             )
-        super().__init__(url, {}, instructions, on_event, silence_ms)
+        super().__init__(url, {}, ensure_chinese_instructions(instructions), on_event, silence_ms)
         self.model = model
         self.tools = tools
 
     def start_messages(self) -> list:
         session = {
-            "instructions": self._instructions(),
+            "instructions": self.instruction_text(),
             "audio": {
                 "input": {
                     "format": {"type": "audio/pcm", "rate": 16000},
@@ -75,10 +75,6 @@ class TencentSession(JsonRealtimeSession):
         while not self._closed and self._muted and generation == getattr(self, "_ka_gen", 0):
             await self._send_json(_audio_append(silent))
             await asyncio.sleep(0.06)
-
-    def _instructions(self) -> str:
-        return ensure_chinese_instructions(self.instructions)
-
 
 _SPOKEN_PROMPT_LIMIT = 480
 _SPEECH_SUFFIXES = (

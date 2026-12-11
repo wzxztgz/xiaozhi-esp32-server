@@ -257,6 +257,15 @@ async def get_server_config(instance) -> Optional[Dict]:
 
 
 @api_guard(raise_when_closed=True)
+async def get_common_prompt(instance, mac_address: str | None) -> str | dict:
+    # 对话链路只尝试一次，由调用方限制总等待时间。
+    async with instance._build_client() as client:
+        return await instance._async_request(
+            client, "POST", "/config/common-prompt", json={"macAddress": mac_address}
+        )
+
+
+@api_guard(raise_when_closed=True)
 async def get_agent_models(
     instance, mac_address: str, client_id: str, selected_module: Dict
 ) -> Optional[Dict]:

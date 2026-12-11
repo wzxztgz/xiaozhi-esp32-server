@@ -12,6 +12,7 @@ from core.providers.e2e.tencent import ensure_chinese_instructions
 class DoubaoSession(JsonRealtimeSession):
     provider = "doubao"
     paces_audio = True
+    supports_instruction_update = False
 
     def __init__(self, config, voice, instructions, tools, on_event):
         url = (
@@ -19,7 +20,10 @@ class DoubaoSession(JsonRealtimeSession):
             or "wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue"
         )
         headers = {"X-Api-Key": str(config.get("api_key") or "")}
-        super().__init__(url, headers, instructions, on_event, int(config.get("vad_silence_ms") or 300))
+        super().__init__(
+            url, headers, ensure_chinese_instructions(instructions),
+            on_event, int(config.get("vad_silence_ms") or 300),
+        )
         self.voice = voice
         self.model = str(config.get("model") or "1.2.6.1")
         self.tools = tools
@@ -27,7 +31,7 @@ class DoubaoSession(JsonRealtimeSession):
     def start_messages(self) -> list:
         session = {
             "model": self.model,
-            "instructions": ensure_chinese_instructions(self.instructions),
+            "instructions": self.instruction_text(),
             "audio": {
                 "input": {"format": {"type": "pcm", "rate": 16000}},
                 "output": {

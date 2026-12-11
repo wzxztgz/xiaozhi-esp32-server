@@ -64,8 +64,9 @@ class E2EBridge:
         self._pending_tool_reply = None
         self._drop_downlink = False
         self._barge = BargeGate()
+        self._refresh_prompt_before_speech = True
 
-    async def ensure_started(self):
+    async def ensure_started(self, common_prompt=None):
         if self.conn.ete_active or getattr(self.conn, "ete_failed", False):
             return
         if activation_in_progress(self.conn):
@@ -88,6 +89,8 @@ class E2EBridge:
             self.starting = True
         try:
             tools, _ = await asyncio.gather(self._wait_tools(), self._wait_location())
+            if common_prompt is None:
+                common_prompt = await self._read_common_prompt()
             city, source = resolve_device_city(self.conn)
             self.conn.logger.bind(tag=__name__).info(f"端到端定位: city={city}, source={source}")
             instructions = ensure_chinese_instructions(
@@ -105,6 +108,7 @@ class E2EBridge:
             if session is None:
                 self.conn.ete_failed = True
                 return
+            session.common_prompt = common_prompt
             session.on_disconnect = self._on_upstream_lost
             self._upstream_lost = False
             await session.start()
@@ -114,6 +118,7 @@ class E2EBridge:
             buffered = bytes(self._pcm_buffer)
             self._pcm_buffer.clear()
             if buffered:
+                self._refresh_prompt_before_speech = False
                 await session.send_pcm(buffered)
         except Exception as exc:
             self.conn.ete_failed = True
@@ -148,15 +153,27 @@ class E2EBridge:
             from core.handle.abortHandle import handleAbortMessage
 
             await handleAbortMessage(self.conn)
+            await self._refresh_common_prompt()
+            if self.session is None:
+                return
             for frame in frames:
                 await self.session.send_pcm(frame)
             return
         self.conn.note_uplink_audio_start(source="e2e")
         self._barge.reset_utterance()
-        await self.session.send_pcm(pcm)
+        if self._refresh_prompt_before_speech and getattr(self.conn, "read_config_from_api", False):
+            # 持续上行时跳过静音，尽可能在首个语音包送往上游之前读取。
+            samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+            if samples.size and np.mean(samples ** 2) >= 300 ** 2:
+                await self._refresh_common_prompt()
+        if self.session is not None:
+            await self.session.send_pcm(pcm)
 
     async def on_listen_start(self):
         self.conn._audio_rx_turn_logged = False
+        if not self._playing():
+            await self._refresh_common_prompt()
+        self._refresh_prompt_before_speech = True
         if self.session is not None:
             await self.session.listen_start()
 
@@ -168,6 +185,7 @@ class E2EBridge:
         """停掉正在播的这一轮，并重新打开麦克风。后面迟到的音频帧不再下发。"""
         self._drop_downlink = True
         self._turn_open = False
+        self._refresh_prompt_before_speech = True
         self._barge.reset_utterance()
         self.conn.client_is_speaking = False
         if self._encoder is not None:
@@ -206,7 +224,7 @@ class E2EBridge:
         if self._turn_open:
             await self._finish_turn()
 
-    async def _reconnect(self):
+    async def _reconnect(self, common_prompt=None):
         async with self._lock:
             self._reconnect_requested = False
             if not self.conn.ete_active:
@@ -217,7 +235,26 @@ class E2EBridge:
             if old is not None:
                 await old.close()
         self.conn.ete_failed = False
-        await self.ensure_started()
+        await self.ensure_started(common_prompt)
+
+    async def _read_common_prompt(self):
+        if getattr(self.conn, "read_config_from_api", False):
+            return await self.conn.read_common_prompt()
+        return ""
+
+    async def _refresh_common_prompt(self):
+        if self.session is None or not getattr(self.conn, "read_config_from_api", False):
+            return
+        self._refresh_prompt_before_speech = False
+        session = self.session
+        prompt = await self._read_common_prompt()
+        if session is not self.session or prompt == session.common_prompt:
+            return
+        if session.supports_instruction_update:
+            await session.update_common_prompt(prompt)
+        else:
+            # 豆包只在创建上游会话时接收提示词，设备连接继续复用。
+            await self._reconnect(prompt)
 
     async def _wait_location(self):
         """等提示词把城市定下来。基站城市已经在建连时拿到，不必等 IP。"""
@@ -383,6 +420,7 @@ class E2EBridge:
 
     async def _finish_turn(self):
         self._stall_gen = getattr(self, "_stall_gen", 0) + 1
+        self._refresh_prompt_before_speech = True
         if self._drop_downlink:
             # 丢掉标记留到下一轮 response.created 或超时，避免结束事件之后的残帧又播出来。
             self._turn_open = False

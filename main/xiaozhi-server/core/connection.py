@@ -46,6 +46,7 @@ from config.manage_api_client import (
     DeviceBindException,
     generate_and_save_chat_title,
     get_agent_models,
+    get_common_prompt,
     get_voice_activation_session,
 )
 from core.utils.prompt_manager import PromptManager
@@ -126,6 +127,7 @@ class ConnectionHandler:
         # 提示词里的城市（基站、IP 或默认城市）已经决定。端到端开场前会等它。
         self.location_ready = False
         self.prompt = None
+        self._common_prompt = ""
         self.welcome_msg = None
         self.max_output_size = 0
         self.chat_history_conf = 0
@@ -1354,7 +1356,22 @@ class ConnectionHandler:
         # 更新系统prompt至上下文
         self.dialogue.update_system_message(self.prompt)
 
-    def chat(self, query, depth=0):
+    async def read_common_prompt(self):
+        if not self.read_config_from_api:
+            return ""
+        try:
+            data = await asyncio.wait_for(get_common_prompt(self.device_id), timeout=1)
+            if isinstance(data, dict):
+                self._common_prompt = data["prompt"].replace(
+                    "{{assistant_name}}", data.get("assistantName") or "小智"
+                )
+            elif isinstance(data, str):
+                self._common_prompt = data
+        except Exception as exc:
+            self.logger.bind(tag=TAG).warning(f"读取角色通用提示词失败: {type(exc).__name__}")
+        return self._common_prompt
+
+    def chat(self, query, depth=0, *, common_prompt=""):
         # 保存当前任务的sentence_id到局部变量，避免被新任务覆盖
         current_sentence_id = None
         llm_first_output_logged = False
@@ -1364,6 +1381,10 @@ class ConnectionHandler:
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
+            if self.read_config_from_api:
+                common_prompt = asyncio.run_coroutine_threadsafe(
+                    self.read_common_prompt(), self.loop
+                ).result()
             self._perf_tts_text_enqueued = False
             current_sentence_id = str(uuid.uuid4().hex)
             self.sentence_id = current_sentence_id  # 更新共享属性
@@ -1414,6 +1435,17 @@ class ConnectionHandler:
         memory_str = None
         speaker_for_system = None
 
+        def _start_llm_stream():
+            history = self.dialogue.get_llm_dialogue_with_memory(
+                memory_str, self.config.get("voiceprint", {}), speaker_for_system,
+                common_prompt=common_prompt,
+            )
+            if self.intent_type == "function_call" and functions is not None:
+                return self.llm.response_with_functions(
+                    self.session_id, history, functions=functions
+                )
+            return self.llm.response(self.session_id, history)
+
         try:
             # 使用带记忆的对话
             memory_str = None
@@ -1437,22 +1469,7 @@ class ConnectionHandler:
                 "main_llm_request_start" if depth == 0 else "answer_llm_start",
                 depth=depth,
             )
-            if self.intent_type == "function_call" and functions is not None:
-                # 使用支持functions的streaming接口
-                llm_responses = self.llm.response_with_functions(
-                    self.session_id,
-                    self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                    ),
-                    functions=functions,
-                )
-            else:
-                llm_responses = self.llm.response(
-                    self.session_id,
-                    self.dialogue.get_llm_dialogue_with_memory(
-                        memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                    ),
-                )
+            llm_responses = _start_llm_stream()
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
             # 主用 LLM 不可用：标记失败并切换到已配置的备用 provider，重试一次。
@@ -1466,21 +1483,7 @@ class ConnectionHandler:
             if not swapped:
                 return None
             try:
-                if self.intent_type == "function_call" and functions is not None:
-                    llm_responses = self.llm.response_with_functions(
-                        self.session_id,
-                        self.dialogue.get_llm_dialogue_with_memory(
-                            memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                        ),
-                        functions=functions,
-                    )
-                else:
-                    llm_responses = self.llm.response(
-                        self.session_id,
-                        self.dialogue.get_llm_dialogue_with_memory(
-                            memory_str, self.config.get("voiceprint", {}), speaker_for_system
-                        ),
-                    )
+                llm_responses = _start_llm_stream()
             except Exception as e2:
                 self.logger.bind(tag=TAG).error(f"LLM 备用provider仍出错 {query}: {e2}")
                 return None
@@ -1491,17 +1494,6 @@ class ConnectionHandler:
         tool_calls_list = []  # 格式: [{"id": "", "name": "", "arguments": ""}]
         content_arguments = ""
         emotion_flag = True
-
-        def _start_llm_stream():
-            """按当前 conn.llm 起一段新的流式回复（切换 provider 后重试用）。"""
-            history = self.dialogue.get_llm_dialogue_with_memory(
-                memory_str, self.config.get("voiceprint", {}), speaker_for_system
-            )
-            if self.intent_type == "function_call" and functions is not None:
-                return self.llm.response_with_functions(
-                    self.session_id, history, functions=functions
-                )
-            return self.llm.response(self.session_id, history)
 
         # 首 token 前失败（如 401/404、建连被拒）时，切换 provider 后重放一次；
         # 已有内容播出则只切换不重放，避免重复朗读。
@@ -1787,7 +1779,10 @@ class ConnectionHandler:
 
                 # 统一处理工具调用结果
                 if tool_results:
-                    self._handle_function_result(tool_results, depth=depth, streamed_text=streamed_text)
+                    self._handle_function_result(
+                        tool_results, depth=depth, streamed_text=streamed_text,
+                        common_prompt=common_prompt,
+                    )
 
         # 存储对话内容
         if len(response_message) > 0:
@@ -1812,7 +1807,7 @@ class ConnectionHandler:
 
         return True
 
-    def _handle_function_result(self, tool_results, depth, streamed_text=""):
+    def _handle_function_result(self, tool_results, depth, streamed_text="", *, common_prompt=""):
         need_llm_tools = []
         record_tools = []
 
@@ -1919,7 +1914,7 @@ class ConnectionHandler:
                     )
 
             log_perf(self, "answer_llm_prepare", tool_count=len(need_llm_tools))
-            self.chat(None, depth=depth + 1)
+            self.chat(None, depth=depth + 1, common_prompt=common_prompt)
 
     def _report_worker(self):
         """聊天记录上报工作线程"""

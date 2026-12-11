@@ -782,6 +782,10 @@ export default {
 
   // Parameter management page text
   'paramManagement.pageTitle': 'Parameter Management',
+  'paramManagement.commonPrompt': 'Shared role prompt',
+  'paramManagement.commonPromptHelp': 'Applies to all existing and new roles from their next conversation turn. {assistantNameVariable} is replaced with the current assistant’s name. Clear the field and save to remove the shared prompt.',
+  'paramManagement.commonPromptLoadFailed': 'Could not load the shared role prompt',
+  'paramManagement.commonPromptSaved': 'Shared role prompt saved for the next conversation turn',
   'paramManagement.searchPlaceholder': 'Please enter parameter code or remark to search',
   'paramManagement.search': 'Search',
   'paramManagement.paramCode': 'Parameter Code',

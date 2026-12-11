@@ -150,6 +150,7 @@ public interface Constant {
      * 系统功能菜单配置
      */
     String SYSTEM_WEB_MENU = "system-web.menu";
+    String AGENT_COMMON_PROMPT = "agent.common_prompt";
 
     /**
      * 无记忆

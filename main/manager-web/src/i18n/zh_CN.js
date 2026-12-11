@@ -782,6 +782,10 @@ export default {
 
   // 参数管理页面文本
   'paramManagement.pageTitle': '参数管理',
+  'paramManagement.commonPrompt': '通用提示词',
+  'paramManagement.commonPromptHelp': '自动应用到所有已有和新建角色，保存后从下一轮对话起生效。{assistantNameVariable} 会替换为当前助手的昵称。清空并保存可移除此设置。',
+  'paramManagement.commonPromptLoadFailed': '读取通用提示词失败',
+  'paramManagement.commonPromptSaved': '通用提示词已保存，下一轮对话起生效',
   'paramManagement.searchPlaceholder': '请输入参数编码或备注查询',
   'paramManagement.search': '搜索',
   'paramManagement.paramCode': '参数编码',

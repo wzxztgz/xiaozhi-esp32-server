@@ -93,7 +93,7 @@ class Dialogue:
 
     def get_llm_dialogue_with_memory(
             self, memory_str: str = None, voiceprint_config: dict = None,
-            current_speaker: str = None,
+            current_speaker: str = None, common_prompt: str = "",
     ) -> List[Dict[str, str]]:
         # 构建对话
         dialogue = []
@@ -145,6 +145,12 @@ class Dialogue:
             except:
                 pass
 
+        else:
+            full_prompt = ""
+
+        if common_prompt:
+            full_prompt = "\n\n".join(filter(None, (full_prompt, common_prompt)))
+        if system_message or common_prompt:
             dialogue.append({"role": "system", "content": full_prompt})
 
         # 第二段：few-shot 示例（会话内不变）

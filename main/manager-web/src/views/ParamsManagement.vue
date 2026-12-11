@@ -11,6 +11,9 @@
                 <span class="total-hint">{{ $t('paramManagement.totalRecords', { total: filteredTotal }) }}</span>
               </div>
               <div class="right-operations">
+                <CustomButton v-if="$store.state.userInfo.superAdmin" icon="el-icon-edit" @click="openCommonPrompt">
+                  {{ $t('paramManagement.commonPrompt') }}
+                </CustomButton>
                 <el-input
                   :placeholder="$t('paramManagement.searchPlaceholder')"
                   v-model="searchCode"
@@ -201,6 +204,38 @@
       @submit="handleSubmit"
       @cancel="dialogVisible = false"
     />
+    <el-dialog
+      :title="$t('paramManagement.commonPrompt')"
+      :visible.sync="commonPromptVisible"
+      width="min(640px, 92vw)"
+      :close-on-click-modal="false"
+      :show-close="!commonPromptSaving"
+      :close-on-press-escape="!commonPromptSaving"
+    >
+      <p
+        id="common-prompt-help"
+        v-text="$t('paramManagement.commonPromptHelp', { assistantNameVariable: '{{assistant_name}}' })"
+      ></p>
+      <el-input
+        v-loading="commonPromptLoading"
+        v-model="commonPrompt"
+        type="textarea"
+        :rows="9"
+        :maxlength="2000"
+        :disabled="!commonPromptReady || commonPromptSaving"
+        :aria-label="$t('paramManagement.commonPrompt')"
+        aria-describedby="common-prompt-help"
+        show-word-limit
+      />
+      <template slot="footer">
+        <el-button :disabled="commonPromptSaving" @click="commonPromptVisible = false">
+          {{ $t('button.cancel') }}
+        </el-button>
+        <el-button type="primary" :loading="commonPromptSaving" :disabled="!commonPromptReady" @click="saveCommonPrompt">
+          {{ $t('button.save') }}
+        </el-button>
+      </template>
+    </el-dialog>
     <el-footer>
       <version-footer />
     </el-footer>
@@ -231,6 +266,11 @@ export default {
       loading: false,
       dialogVisible: false,
       dialogTitle: "",
+      commonPrompt: "",
+      commonPromptVisible: false,
+      commonPromptLoading: false,
+      commonPromptReady: false,
+      commonPromptSaving: false,
       isAllSelected: false,
       activeCategory: 'all',
       activeSubCategory: 'all',
@@ -401,6 +441,33 @@ export default {
     this.fetchParams();
   },
   methods: {
+    async openCommonPrompt() {
+      if (this.commonPromptLoading || this.commonPromptSaving) return;
+      this.commonPromptVisible = true;
+      this.commonPromptReady = false;
+      this.commonPromptLoading = true;
+      try {
+        this.commonPrompt = await Api.admin.getCommonPrompt();
+        this.commonPromptReady = true;
+      } catch (error) {
+        this.$message.error(error?.data?.msg || this.$t('paramManagement.commonPromptLoadFailed'));
+      } finally {
+        this.commonPromptLoading = false;
+      }
+    },
+    async saveCommonPrompt() {
+      if (!this.commonPromptReady || this.commonPromptSaving) return;
+      this.commonPromptSaving = true;
+      try {
+        await Api.admin.saveCommonPrompt(this.commonPrompt);
+        this.commonPromptVisible = false;
+        this.$message.success(this.$t('paramManagement.commonPromptSaved'));
+      } catch (error) {
+        this.$message.error(error?.data?.msg || this.$t('paramManagement.updateFailed'));
+      } finally {
+        this.commonPromptSaving = false;
+      }
+    },
     getTopGroup(paramCode = '') {
       if (paramCode.startsWith('server.')) return 'server';
       if (paramCode.startsWith('plugins.')) return 'plugins';
@@ -782,6 +849,7 @@ export default {
 
 .operation-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 0 0 12px 0;
@@ -807,12 +875,13 @@ export default {
 
 .right-operations {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-left: auto;
 }
 
 .search-input {
-  width: 280px;
+  width: min(280px, 100%);
 }
 
 .content-panel {

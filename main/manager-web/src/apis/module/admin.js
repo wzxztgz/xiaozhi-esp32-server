@@ -162,6 +162,26 @@ export default {
                 })
             }).send()
     },
+    getCommonPrompt() {
+        return this.requestCommonPrompt('GET')
+    },
+    saveCommonPrompt(prompt) {
+        return this.requestCommonPrompt('PUT', prompt)
+    },
+    requestCommonPrompt(method, prompt) {
+        return new Promise((resolve, reject) => {
+            const request = RequestService.sendRequest()
+                .url(`${getServiceUrl()}/admin/params/common-prompt`)
+                .method(method)
+                .success(res => resolve(res.data.data))
+                .fail(reject)
+                .networkFail(reject)
+            if (method === 'PUT') {
+                request.header({ 'content-type': 'text/plain; charset=utf-8' }).data(prompt)
+            }
+            request.send()
+        })
+    },
     // 获取参数列表
     getParamsList(params, callback) {
         const queryParams = new URLSearchParams({

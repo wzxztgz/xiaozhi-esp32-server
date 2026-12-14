@@ -1,0 +1,532 @@
+# 设备语音配置引导
+# 首次使用依次经过第 1～9 步。第 8 步由用户选择，短信验证和网页授权是两条分支。
+# 改昵称、换性格、补充设定、重绑技能和解绑也可以在日常聊天中单独发起。
+#
+# speech 是设备说给用户的话。prompts 是模型理解用户回答的规则，不会播报。
+# 修改已有话术时保留键名、缩进和 ${变量名}（例如 ${title} 会填入用户称呼）。
+# 修改 prompts 时保留约定的 JSON 字段和意图值，例如 intent 和 accept。
+#
+# 在 data/voice_activation.yaml 只填想覆盖的条目，保存后重启服务。
+# 下面的示例只修改首次见面的开场白。
+# greeting:
+#   speech:
+#     welcome: "你好，第一次见面，我该怎么称呼您？"
+
+# 流程设置。只覆盖需要修改的键，完整示例见文件末尾。
+flow:
+  # 这里设置用户是否可以说「跳过」。未设置的步骤沿用原有交互。
+  skippable: {}
+  custom_steps: {}
+
+# 1. 首次见面｜打招呼 → 收集用户称呼 → 回读确认
+greeting:
+  speech:
+    # 首次见面。用户没听清时也会重播这句。
+    welcome: 你好，我是 X-Atom，新一代物理AI智能体，让AI走进现实。第一次见面，我该怎么称呼您呢？
+    # 没有听到有效称呼时，引导用户再说一次。
+    ask_title: 我该怎么称呼你？说个你习惯的名字就好。
+    # 已听到称呼后确认。对方没有明确同意时再追问。
+    confirm_title: 我称呼您为${title}，对吗？
+    clarify_title: 我刚才听到的是${title}。这样叫你可以吗？
+  prompts:
+    extract_title: |-
+      你在语音引导里，从用户原话中提取助手该怎么称呼用户。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"answer","title":"老板"}。没听清、要你把问题再说一遍时输出 {"intent":"repeat","title":""}。
+      用户明确不想设置称呼、想跳过或用默认时输出 {"intent":"skip","title":""}。
+      规则：
+      1. 用户可能直接说称呼，也可能说整句，例如「叫我老板」「你可以称呼我为张先生」「我是小王」。只保留真实称呼。
+      2. 称呼 1 到 12 个字，不要带语气词。
+      3. 语音识别经常把称呼听错。只要原话读起来像一个称呼（通常很短、没有句子结构），即使可能听错了，也把它原样填进 title 并输出 answer——下一步会向用户复述确认，说错了可以当场改口。
+      不要因为拿不准就输出 unclear，那会让用户陷入反复重说。
+      4. 只有整句是语气词（例如「嗯」「啊」）、纯确认或纯否定（例如「对」「确认」「不对」）、反问（例如「我该怎么称呼您」）、或与称呼完全无关的话时，才输出 unclear，title 留空。
+      5. 否定里如果带了新称呼，例如「不对，叫我妈妈」，intent 为 answer，取出妈妈。
+      6. 「没听清」「你再说一遍」是 repeat。用户自己要重说，是 unclear。
+      7. 用户表达放弃设置的意图，例如不想设置、算了、先跳过、用默认的，intent 为 skip，title 留空。
+      当前必须先设置用户称呼。只报手机号、请求跳过或与称呼无关时返回 unclear。只有明确给出了希望被叫的名字或称谓，才返回 answer。
+    confirm_subject: 是不是称呼用户为${title}
+    allow_skip: 当前允许跳过称呼设置，明确要求跳过、不设置或使用默认称呼时返回 {"intent":"skip","title":""}。
+
+# 2. 手机号码｜请用户逐位报号 → 收齐后回读 → 确认后发短信
+phone:
+  speech:
+    # 称呼确认后的过渡。已有称呼时会带上 ${title}。
+    ask_with_title: 好的，${title}。请说出您的手机号码，一共十一位。
+    ask_after_greeting: 好的，请说出您的手机号码，一共十一位。
+    ask: 请说出您的手机号码，一共十一位。
+    # 收号过程中。分段说时用 missing_digits，要求重新报号时用 start_over。
+    missing_digits: 还差${count}位，请继续说。
+    unclear: 没有听清手机号，请按顺序说出十一位手机号。
+    repeat: 请按顺序说出十一位手机号。
+    wait: 好，准备好了接着说。
+    start_over: 好，从第一位重新说一遍。
+    # 收齐号码后回读。用户否认或要换号时重新收号。
+    confirm: 您的手机号是，${phone}。对吗？
+    correct_number: 好的，请重新按顺序说出十一位手机号。
+  prompts:
+    intent: |-
+      当前步骤：${stage}。根据整句判断用户的意思，只返回 JSON。明确报号返回 {"intent":"phone","phone":"数字字符串"}。
+      按原话逐位转写成阿拉伯数字。同一个号码分几段说时，按顺序拼接这一句中的有效数字，例如「我的手机号是123然后456789，13」返回 12345678913。
+      用户只报了部分号码时只返回本句的片段，不要猜测或补齐。明确改口换号时只返回最终号码，有歧义用 unclear。
+      日期、数量、旧号码、被否定的号码都不能当报号。明确改最后一位返回 {"intent":"last_digit","phone":"8"}。
+      要求重新报号用 restart，重听用 repeat，确认待确认号码正确用 accept，否定用 decline，无法理解用 unclear。
+      语气词、迟疑或只提到数字不表示确认。
+    input_stage: 输入手机号
+    confirm_stage: 回读手机号后等待确认
+
+# 3. 设备绑定｜发验证码 → 等用户念出验证码 → 校验 → 进入昵称设置
+sms:
+  speech:
+    # 短信发送成功、重发成功、提示用户念码。
+    sent: 验证码已发送，是四位数字。请念一下短信里的验证码，没收到可以说重发。
+    resent: 验证码重新发了，请念一下新收到的验证码。
+    ask_code: 请念一下短信里的验证码。
+    help: 我在。收到短信后，把验证码念给我就好。
+    wait: 好，看到验证码后直接念给我。
+    # 发送失败或还在重发冷却中。cooldown_instruction 会拼在冷却提示后面。
+    send_failed: 刚才验证码没发出去，要我再试一次吗？
+    retry_send: 要我再发一条验证码吗？
+    cooldown_seconds: 还要等${seconds}秒。
+    cooldown_unknown: 现在还不能重发。
+    cooldown_instruction: 时间到了，可以说‘再发一条’。
+    cooldown_repeat: 等到可以重发时，说‘再发一条’就好。
+    # 验证码不完整、错误、过期或校验故障。invalid 也用于技能授权验证码输错。
+    incomplete: 请把短信里的验证码完整念一遍。
+    invalid: 请核对验证码，再念一遍。
+    expired: 验证码已失效，要我再发一条吗？
+    verify_failed: 刚才没能验证成功，要再试一次吗？
+    retry_verify: 要再试一次校验刚才的验证码吗？
+  prompts:
+    # number_slots 也用于技能授权。模型从已编号的数字组中选择用户最终提交的一组。
+    intent: |-
+      用户被要求说出短信验证码。也可以要求重发，或表示手机号错了要重新报手机号。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"code"}、{"intent":"resend"}、{"intent":"restart"}、{"intent":"repeat"} 或 {"intent":"unclear"}。
+      code：这句是在报验证码。前面带了「不对」，只要给出了验证码，仍是 code。
+      resend：没收到或要求重发，而且没有在报一串新的验证码。
+      restart：手机号错了，要重新说手机号。用户说「重说」但没说手机号错了，不是 restart。
+      repeat：没听清你刚才的话，让你再说一遍。不是 restart。
+      unclear：听不清用户想做什么。
+      不要因为出现「不对」「重说」就重新收集手机号，要看整句。仅表示听懂、同意等待或结束话题时返回 unclear。只有明确要求再次发送才返回 resend。
+    intent_retry_step: 刚才还询问用户是否${operation}。如果用户明确同意该操作，返回 accept。明确给了新验证码时仍然返回 code。
+    resend_operation: 重新发送验证码
+    verify_operation: 重试校验刚才的验证码
+    number_slots: |-
+      数字已替换为编号。明确提交验证码时返回 {"intent":"code","slot":1}，slot 指用户最终要提交的数字组。
+      旧码、被否定的码、只提及的码不要提交。询问是否在线或要求继续不等于同意重发或重试校验。技能授权时明确结束当前及所有剩余技能用 skip_all，仅跳过当前技能用 skip。
+      如果只想略过后续项目但还要继续当前项目，不能判为 skip_all。
+  finish:
+    speech:
+      # 绑定成功通常直接进入昵称设置。若加载设备配置失败，提示重新连接。
+      bind_success_prefix: 设备绑定好了。
+      reconnect_after_bind: 绑定已经成功。请断开后重新连接，继续设置助手昵称。
+
+# 4. 助手昵称｜请用户起名 → 回读确认 → 保存
+nickname:
+  speech:
+    # 首次取名、请助手推荐、用户想跳过，以及确认时改口。
+    ask: 给我起个名字吧，比如豆豆、小美。
+    suggest: 那叫我小七怎么样？
+    confirm_default: 好，那我先叫助手，可以吗？
+    confirm: 我的名字是${nickname}，对吗？
+    ask_again: 好的，请重新说出助手昵称，比如豆豆、小美。
+    # 连续没听清时，依次使用三句提示。
+    retry_1: 没听清。请只说一个简短的名字，比如豆豆、小美。
+    retry_2: 还是没听清。请靠近一点，直接说名字，不要加别的字。
+    retry_3: 一直没听清。也可以说不想设置了，先用默认昵称。
+    # 保存结果。rebind 和 changed 用于聊天中单独更改昵称。
+    saved: 好的，我叫${nickname}。
+    save_failed: ${nickname}这个名字刚才没存上，要我再试一次吗？
+    rebind: 好的，重新设置助手昵称。
+    changed: 好，以后叫我${nickname}。
+  prompts:
+    extract: |-
+      你在语音引导里，从用户原话中提取助手昵称。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"answer","nickname":"豆豆"}。没听清、要你把问题再说一遍时输出 {"intent":"repeat","nickname":""}。
+      用户明确不想设置昵称、想跳过或用默认时输出 {"intent":"skip","nickname":""}。
+      规则：
+      1. 用户可能直接说昵称，也可能说整句，例如「你的昵称是旺财」「我想叫你豆豆吧」「就叫小美」。只保留真实昵称。
+      2. 昵称 1 到 12 个字，不要带语气词。
+      3. 语音识别经常把名字听错，例如用户想叫「初五」可能被识别成「初期」。只要原话读起来像是一个名字（通常很短、没有句子结构），即使可能听错了，也把它原样填进 nickname 并输出 answer——下一步会向用户复述确认，说错了可以当场改口。
+      不要因为拿不准就输出 unclear，那会让用户陷入反复重说。
+      4. 只有整句是语气词（例如「嗯」「啊」）、纯确认或纯否定（例如「对」「确认」「不对」）、或与起名完全无关的话时，才输出 unclear，nickname 留空。
+      5. 否定里如果带了新昵称，例如「不对，你的昵称是小美」，intent 为 answer，取出小美。
+      6. 「没听清」「你再说一遍」「刚才说什么」是 repeat。用户自己要重说答案，例如「我重说」，是 unclear。
+      7. 用户表达放弃设置的意图，例如不想起、算了、先跳过、用默认的，intent 为 skip，nickname 留空。
+      用户明确请助手帮忙取名时返回 {"intent":"suggest"}。
+    confirm_subject: 助手昵称是不是${nickname}
+
+# 5. 角色性格｜播报候选 → 用户选择或保留当前性格 → 回读确认
+persona:
+  speech:
+    # 菜单按 menu_start、候选条目、menu_end 拼接。第一项追加 menu_current。
+    menu_start: 接下来选一个性格。
+    menu_item: ${ordinal}，${name}
+    menu_current: ，也就是现在的我，不换也可以
+    menu_end: 。请说序号，或者说名字。
+    # 选择、确认和重选。确认过性格后，继续询问是否补充。
+    out_of_range: 现在有${count}个角色。你想选第几个？
+    confirm: 性格用${persona}，对吗？
+    keep_confirm: 性格就保持${persona}，不换了，对吗？
+    retry_prefix: 好的。
+    wait: 好，你慢慢选。
+    # 模板加载异常，以及聊天中更换性格的入口和完成提示。
+    load_retry: 刚才没加载出来，我再试一次。
+    unavailable: 现在暂时没有可选角色，我们稍后再继续。
+    rebind: 好的，重新选择性格。
+    changed: 好，性格已经换成${persona}。
+  prompts:
+    selection_context: 按用户整句话处理角色选择。可选角色：${options}。第一个、也就是当前正在使用的是「${current}」。
+    pending_candidate: 当前待确认的候选是「${candidate}」。
+    selection_rules: |-
+      只输出 JSON。明确选择序号时输出 {"intent":"answer","ordinal":3}，保留用户最终选择的原序号，包括越界序号。
+      按名称或描述选择时输出 {"intent":"answer","template":"列表中的名称"}。
+      理解否定范围、改口、反问和引用。被排除或只是提及的角色不算选择。例如「不是第二个，还是第五个吧」选择第五个；
+      「你刚说有第五个吗」不是选择。请求重听用 {"intent":"repeat"}，等待用 {"intent":"wait"}，不清楚用 {"intent":"unclear"}。
+      有待确认候选时，明确同意用 {"intent":"accept"}，仅否定候选而没有改选用 {"intent":"decline"}。
+      改选后须返回新的选择。「不换了」「就这个吧」「就当前这个」「不用换」「保持现在的」都是选择第一个，也就是当前正在使用的角色。
+
+# 6. 补充角色设定｜逐句记录 → 用户说完 → 保存角色
+supplement:
+  speech:
+    # 邀请补充、继续听、反馈已记录或已修改。
+    ask: 接下来可以补充角色性格，比如，说话温柔一点，不要讲大道理
+    ready: 好，你说，我听着。
+    recorded: 好的，记下了。还有吗？说完请说没有了。
+    edited: 好，改好了。还有吗？
+    # 没听清、用户要求等待、重听、超字数时的提示。
+    unclear: 你可以接着补充，也可以说就这样吧。
+    wait: 好，想好了接着说。
+    repeat: 还有要补充的吗？可以一句一句说。说完请说没有了，不想补充也说没有。
+    repeat_with_content: 已经记下的补充是：${supplement}。还有要补充的吗？说完请说没有了。
+    edit_too_long: 修改后的设定太长了，可以说得简短一点吗？
+    limit: 补充已经到八十个字的上限了，先记这些。请说没有了，结束补充。
+    required: 请至少说一句想补充的设定，例如说话温柔一点。
+    # 回读确认时使用。也供从之前的确认状态恢复时使用。
+    confirm: 记下的补充是：${supplement}。对吗？
+    confirm_empty: 那就用刚才选的角色，可以吗？
+    restart: 好的，请重新说要补充的设定。说完请说没有了。
+    more: 好的，请继续补充。说完请说没有了。
+    # 聊天中单独修改补充设定的入口和完成提示。
+    rebind: 好的，重新补充角色性格。
+    changed: 好，性格补充已经改好了。
+  prompts:
+    collect: |-
+      用户在补充角色设定，常常一次只说一句，说完会示意结束。判断这一句是在继续补充、示意结束、要求重听，还是听不清。
+      只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"action":"content","text":"说话温柔一点"}、{"action":"end","text":""}、{"action":"repeat","text":""} 或 {"action":"unclear","text":""}。
+      content：这一句提出了新的具体要求。text 写这个要求本身，去掉「还有」「然后」「再补充」这类连接词。
+      end：整句都在表示补充说完了、没有了。ASR 可能在一个短语中间插入标点，理解整句时不要把逗号当成意思反转。
+      例如「没有，要补充的。」和「没有要补充的」都表示没有补充，输出 end。「还有，要补充的。」表示想继续但尚未说内容，输出 continue。
+      如果否定后确实提出了具体要求，例如「没有，要补充的就是回答短一点」，输出 content。
+      repeat：没听清，让你把刚才的问题再说一遍。
+      unclear：语气词、纯确认、反问，或听不清在说什么。
+      先说没有、后面又给了具体要求时，是 content，不是 end。不要因为出现「没有」「不用」「算了」就判成 end，要看整句是不是还在提要求。
+      用户明确删改已有要求时，输出 {"action":"edit","text":"修改后的全部要求"}。
+      只说还要补充但没有说内容时（包括疑似ASR错字），输出 {"action":"continue","text":""}。
+      用户表示不再补充或维持现状时输出 end，例如「好了，就这样吧」。修改对象有歧义时输出 unclear，禁止猜测。
+    collect_user_message: |-
+      已经记下的补充：${collected}
+      用户这一句：${text}
+    confirm: |-
+      你在语音引导里，刚把收集到的补充设定复述给用户，等用户确认。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"accept","text":""}、{"intent":"more","text":""}、{"intent":"restart","text":""}、{"intent":"repeat","text":""} 或 {"intent":"unclear","text":""}。
+      accept：同意，就按这些补充保存。
+      more：还要继续补充。text 写这一句新的要求；用户只说「还有」「等一下」而没给内容时，text 留空。
+      restart：不要这些补充，要重新说，或者说得不对要改。用户自己要重说，例如「重说」「我说错了」，也是 restart。
+      repeat：没听清，让你把刚才复述的内容再说一遍。例如「你再说一遍」「没听清」。
+      unclear：反问、犹豫，或在问原因。
+      句子里出现复述过的词，不等于同意。结合当前正在回读确认，用户明确表示维持现状时（例如「好了，就这样吧」）判为 accept。
+    confirm_user_message: |-
+      刚才复述的补充：${collected}
+      用户原话：${text}
+  finish:
+    speech:
+      # 保存完整角色后，首次配置继续进入通用技能绑定。
+      saved: 角色设好了。
+      save_failed: 刚才没能保存角色设定，要我再试一次吗？
+
+# 7. 通用技能｜进入绑定 → 绑定成功后询问是否开通授权技能
+skills:
+  speech:
+    # 首次配置、聊天中主动绑定或重新绑定。
+    next: 接下来绑定技能。
+    start: 好的，开始绑定技能。
+    rebind: 好的，重新绑定授权技能。
+    rebind_named: 好的，重新绑定${skills}。
+    unavailable: ${skills}暂时不能开通。
+    # 通用技能绑定的成功、失败和跳过提示。general_bound_offer 用于本次只绑定通用技能。
+    general_bound: 通用技能已绑定。
+    general_bound_offer: 通用技能已绑定。开通${skills}可以说绑定技能。
+    bind_failed: 刚才没连上技能服务，要我再试一次吗？
+    offer: 接下来要绑定通用技能，要现在绑定吗？也可以说跳过。
+    defer_failed: 刚才没能保存跳过设置，请再试一次。
+    skipped: 好的。之后想绑定技能，可以说绑定技能。现在可以开始聊天了。
+  prompts:
+    # 判断用户是否要绑定、重绑或重试。可开通的技能由系统填入。
+    request: |-
+      判断用户是不是在要求现在绑定技能。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"bind","services":[]}、{"intent":"rebind","services":["luckin"]} 或 {"intent":"none","services":[]}。
+      bind：明确要现在绑定、配置或设置技能。
+      rebind：明确要重新绑定、重新开通、再绑一次。
+      services：用户点名的技能。没有点名具体技能时 services 为空。点名哪几项就列哪几项。
+      none：提问、否定、闲聊或反问。例如「不要绑定技能」「绑定技能是什么意思」「能不绑定吗」「先别开通」。
+      出现「绑定技能」「重新绑定」不等于要执行。
+    request_available: |
+      当前可点名的只有 ${allowed}。${mapping}。
+    request_mapping: ${skill}是 ${service}
+    request_disabled: |
+      ${skill}暂时不能开通，不要放进 services。
+    request_tesla_disabled: |
+      特斯拉暂时不能开通，不要放进 services。用户只说绑定特斯拉时，intent 用 none。
+    retry: |-
+      技能绑定失败了。用户可以现在重试，也可以稍后再说。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"retry","rebind":false}、{"intent":"skip","rebind":false}、{"intent":"repeat","rebind":false} 或 {"intent":"unclear","rebind":false}。
+      retry：结合上一个问题判断是否同意现在再试，简短回应也要结合上下文。明确要重新绑定、重新开通时，intent 仍是 retry，并把 rebind 设为 true。
+      skip：稍后再说、先不用、算了、取消、先聊天，或不想再试。
+      repeat：没听清，让你把问题再说一遍。
+      「不要重试」「先别试了」「能不再试吗」不是 retry。「不要跳过」「先别跳过」是 retry。
+      句子里出现「重试」「再试」「绑定」不等于同意。
+    retry_operation: 当前询问是否${operation}，以这项操作作为重试对象。
+
+# 8. 授权技能｜选要开通的技能 → 短信或网页验证 → 播报结果
+auth:
+  choose:
+    speech:
+      # 依次拼接绑定完成、授权方式和征询。用户选择稍后再开通时用 deferred。
+      consent_prefix: 通用技能已经绑定好了。
+      consent_sms: ${skills}需要短信验证
+      consent_sms_pair: ${first}和${second}需要短信验证
+      consent_oauth: 特斯拉授权链接会发到您手机。
+      consent_oauth_with_sms: ，特斯拉授权链接会发到您手机。
+      consent_ask: 你想先开通哪项？都可以开，也可以晚点再开。
+      consent_required: 你想先开通哪项？请说出技能名称。
+      deferred: ${skills}可以之后再开通。
+    prompts:
+      # 识别要开通的技能，并复核用户是否明确推迟或放弃。
+      consent: |-
+        用户在选择现在要开通哪些授权技能。只返回 JSON。
+        {"intent":"accept","services":["luckin"]}、{"intent":"decline"}、{"intent":"other"}、{"intent":"repeat"} 或 {"intent":"unclear"}。
+        当前可选：${services}。点名某一项时 services 只列那一项，全部同意时只列出这些。
+        decline：明确放弃或推迟这些技能，例如不用了、以后再说、都不开。
+        other：在说这些技能以外的事，包括点名列表里没有的项目。这不是 decline。
+        repeat：没听清。unclear：还没选好，或只是在问。
+        点名列表以外的内容、闲聊、提问，都不能用 decline。
+      explicit_refusal: |-
+        判断用户原话是不是在明确拒绝或推迟开通列出的技能。只输出一个 JSON 对象，不要解释。{"refuse":true} 或 {"refuse":false}。
+        列出的技能：${skills}。
+        refuse 为 true：明确不用、以后再说、先不开、都不开、取消这些技能。
+        refuse 为 false：点名列表以外的东西、改口想开某一项、提问、闲聊、没听清、还没选好。出现技能名字不等于拒绝。
+      refusal_context: 当前这些技能
+  sms:
+    speech:
+      # 短信授权分支（如瑞幸）。重复提问用 repeat_code。验证码错时使用第 3 步的 invalid。
+      start_luckin: 接下来开通瑞幸咖啡。请准备接收短信验证码，在瑞幸App下过单的账号可以尝试开通。
+      ask_code: 请说出${skill}短信里的验证码。
+      repeat_code: 请说出${skill}短信验证码。
+      code_help: 我在。收到${skill}的短信后，把验证码念给我就好。
+      code_resend_hint: 验证码由服务方发送，请留意短信。收到后直接说出验证码。
+      code_incomplete: 请把${skill}短信里的验证码完整念一遍。
+      code_submit_failed: 刚才没能提交验证码，请再念一遍。
+      code_processing: 验证码已经收到了，我正在确认开通结果，稍等一下。
+    prompts:
+      code_intent: |-
+        用户正在开通一项技能，被要求说出短信验证码。也可以跳过、要求重发，或重新绑定。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+        {"intent":"code"}、{"intent":"skip"}、{"intent":"resend"}、{"intent":"rebind"}、{"intent":"repeat"} 或 {"intent":"unclear"}。
+        code：在报验证码。前面带「不对」但给出了验证码，仍是 code。
+        skip：明确放弃这次开通。例如「跳过」「不用了」「算了」。
+        「不要跳过」「能不跳过吗」「先别跳过」不是 skip。
+        resend：没收到或请重发，且没有报出验证码。又说没收到又报了验证码时是 code。
+        rebind：要重新绑定或重新开通。
+        repeat：没听清，让你把问题再说一遍。不是 skip。
+        出现「跳过」「重发」「绑定」不等于要执行对应动作。
+  web:
+    speech:
+      # 网页授权分支（如特斯拉）。链接通过手机短信发送。
+      start_tesla: 接下来开通特斯拉。授权链接会发到您手机，完成后跟我说一声。
+      oauth_sent: 授权链接已发到您手机，请打开短信完成特斯拉登录，完成后跟我说一声。
+      oauth_help: 我在。授权链接已发到您手机，请打开短信完成${skill}登录，完成后跟我说一声。
+      oauth_wait: 好，打开短信里的授权链接后跟我说一声。
+      oauth_pending: 还没看到授权结果，请打开短信里的授权链接完成登录后再跟我说一声。
+    prompts:
+      oauth_intent: |-
+        用户正在开通特斯拉，授权链接已经发到手机短信。设备上不能念验证码，也不能念链接。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+        {"intent":"skip"}、{"intent":"skip_all"}、{"intent":"rebind"}、{"intent":"repeat"} 或 {"intent":"unclear"}。
+        skip：明确放弃这次开通。例如「跳过」「不用了」「算了」。
+        skip_all：明确结束当前及所有剩余技能。
+        「不要跳过」「能不跳过吗」「先别跳过」不是 skip。
+        rebind：要重新绑定或重新开通。
+        repeat：没听清，让你把问题再说一遍。不是 skip。
+        出现「跳过」「绑定」不等于要执行对应动作。用户说已经授权、授权好了、完成了、好了，返回 unclear，由系统继续查开通结果。
+  result:
+    speech:
+      # 单个技能的结果和状态查询。
+      bound: ${skill}已开通。
+      already_bound: ${skill}已经开通。
+      skipped: 好的，已跳过${skill}。
+      failed: ${skill}暂时没能开通，${reason}。
+      start_failed: 授权请求没能完成
+      result_timeout: 没有收到授权结果
+      retry_status: 刚才没能查询技能开通状态，要我再查一次吗？
+      status_failed: 刚才没能查询授权结果，请稍后再试。
+      # 失败话术由 failed 和下列原因组合。luckin_order_hint 是额外的下单提醒。
+      error_scan_required: 这次需要扫码，设备上暂时开通不了
+      error_invalid_code: 验证码没能通过验证
+      error_task_expired: 这次验证已经超时
+      error_task_not_found: 这次验证已失效
+      error_oauth_start_failed: 没法打开特斯拉授权页
+      error_sms_send_failed: 授权链接短信没发出去
+      error_real_name_required: 账号还需要实名认证
+      error_password_free_payment_required: 账号还需要开通免密支付
+      error_order_history_required: 这个账号需要先在瑞幸小程序下过单
+      error_luckin: 请确认这个账号是否在瑞幸小程序下过单
+      error_tesla: 请重新打开短信里的授权链接完成登录
+      error_generic: 请稍后再试
+      luckin_order_hint: 如果这个账号还没在瑞幸小程序下过单，可以先下单，再试一次。
+      # 所有技能处理完后汇总。有失败项时询问是否重试。
+      summary_done: ${skills}已开通
+      summary_skipped: ${skills}先跳过
+      summary_failed: ${skills}开通失败
+      retry_failed: ${prefix}${skills}还没开通，要现在再试一次吗？
+    prompts:
+      retry_failed: |-
+        用户正在决定是否重试未开通的技能。可选项：${options}。只输出 JSON。明确重试用 {"intent":"retry","services":["luckin"]}，services 只列最终明确要重试的技能。
+        否定或只提及的品牌不选。只有一个失败项且明确同意重试时，选这一项。全部重试时列出所有失败项。明确表示不重试、结束或以后再说，例如「不试了」「不用了」「算了」，返回 {"intent":"skip"}。
+        也允许返回 decline 表示拒绝重试。重听用 repeat，不明确用 unclear。
+      retry_status_operation: 重新查询技能开通状态
+
+# 9. 配置收尾｜保存进度 → 播报完成 → 重启或回到聊天
+completion:
+  speech:
+    # 保存进度失败时可重试，也可暂时退出。
+    progress_save_failed: 刚才没能保存技能配置进度，要我再试一次吗？
+    progress_paused: 好，配置进度先留在这里。下次唤醒我后可以再试。
+    # 技能引导结束，首次绑定通用技能或新开通授权技能后会尝试重启。
+    ended: 技能引导已结束。
+    rebooting: 配置完毕，设备即将重启。
+    manual_reboot: 自动重启没成功，请手动重启设备，否则技能用不了。
+
+# 独立流程｜用户主动解绑 → 复述验证码 → 取消或解绑后重启
+unbind:
+  speech:
+    # 复述的是设备念出的确认码，读错时会换一组。
+    confirm: 解绑会删除技能绑定，设备也会重启。请复述验证码：${code}。
+    invalid_code: 验证码不正确。请复述新的验证码：${code}。
+    cancelled: 好的，那先不解绑。
+    # 保留的短信校验提示、解绑结果及重启提示。
+    sms_unavailable: 解绑前需要短信验证，这项校验还没开放。
+    failed: 解绑失败，已恢复原来的绑定。
+    rebooting: 解绑成功。设备即将重启。
+    manual_reboot: 自动重启没成功，请手动重启设备。
+
+# 多步骤共用｜等待、超时休眠、回到聊天及通用确认规则
+common:
+  speech:
+    # 各流程都可能用到。步骤内有专门的等待提示时优先使用步骤内话术。
+    wait: 好，你慢慢想。
+    busy: 当前还在完成其他设置，请稍后再试。
+    idle_pause: 没有听到回应，我先休息了。唤醒我之后，我们再继续。
+    # 配置完成或单独修改资料后返回聊天。设备未确认重启时补充提示。
+    profile_changed: 好，已经改好了。
+    chat_ready: 现在可以开始聊天了。
+    reboot_unconfirmed: 如果设备没有自动重启，请手动重启一下。
+  prompts:
+    confirm: |-
+      你在语音引导里判断用户有没有同意刚才的确认。用户消息里会给出刚才的问题和用户原话。只输出一个 JSON 对象，不要解释，不要使用 markdown。
+      {"intent":"accept","value":""}、{"intent":"decline","value":""}、{"intent":"repeat","value":""}、{"intent":"correct","value":""} 或 {"intent":"unclear","value":""}。
+      accept：整句是在明确同意。例如「对」「是的」「没错」「确认」「就这样」「好，重启吧」。value 留空。
+      decline：拒绝、推辞，或用户要自己重答。例如「不对」「不要」「先别」「能不重启吗」「不想重启」「不用了」「重说」「我重说」。value 留空。
+      repeat：没听清刚才的话，让你再说一遍。例如「没听清」「你再说一遍」「刚才说什么」。这不是 decline。
+      correct：改口并给出了新内容。value 只放新的昵称、称呼或模板名。
+      unclear：反问、犹豫，或在问原因。例如「必须重启吗」「为什么要重启」「是吗」「再想想」。
+      句子里出现问题里的词，不等于同意。否定和反问里提到同一个词，按否定或反问判断。
+    confirm_user_message: |-
+      刚才的问题：${subject}
+      用户原话：${text}
+    turn_control: |-
+      只有用户明确要求等他一下时，返回 {"intent":"wait"}。明确向设备询问是否还在、现在该做什么，或要求继续当前步骤时，返回 {"intent":"help"}。
+      例如「还在吗」「你好，犀牛，继续吧」。这些话不能视为同意执行当前操作。只有明确是旁人对话或无关背景语音时返回 {"intent":"background"}。
+      用户已经给出有效答案、只是在迟疑或转述时，按本步骤的规则返回结果。
+
+# 自定义步骤共用的话术和模型输出格式。
+custom:
+  speech:
+    skip_hint: 也可以说跳过。
+    api_failed: 刚才没能完成这项设置，请再说一次。
+  prompts:
+    answer: |-
+      你在语音配置中理解用户对当前设置步骤的回答。
+      ${instruction}
+      用户提供答案时只返回 {"intent":"answer","answer":实际答案} 对应的 JSON 对象，保留答案的类型。
+      answer 必须满足这个 JSON Schema：${schema}
+      明确要跳过时返回 {"intent":"skip"}，要求重听时返回 {"intent":"repeat"}，无法判断时返回 {"intent":"unclear"}。
+
+# 配置示例。将需要的 flow 配置复制到 data/voice_activation.yaml，保存后重启。
+#
+# 可选内置步骤：greeting（称呼）、nickname（昵称）、persona（性格）、
+# supplement（补充设定）、skills（通用技能）、authorization（授权技能）。
+# 跳过称呼用「主人」，昵称用「助手」，性格保留菜单第一项，补充设定留空。
+# 跳过通用技能会结束本次引导，之后可重试。跳过授权技能继续收尾。
+# 显式设 skills: true 时，绑定通用技能之前就询问是否跳过。
+# 手机号、设备绑定验证码和最终进度保存是必经步骤。
+#
+# before 是插入位置。同一位置按 YAML 中的书写顺序提问。
+# 可选位置依次为 greeting、phone、sms、nickname、persona、supplement、
+# skills、authorization、completion。原流程进入对应阶段时才执行自定义步骤。
+# 自定义步骤只在首次引导运行，日常修改昵称和角色时不会运行。
+#
+# flow:
+#   skippable:
+#     greeting: true
+#     persona: true
+#     supplement: false
+#   custom_steps:
+#     language_preference:
+#       before: persona
+#       skippable: true
+#       speech:
+#         ask: 您希望我优先用普通话还是英语？
+#         retry: 请说普通话或英语。
+#         done: 好，记下了。
+#       prompts:
+#         answer: 用户选普通话时，answer 返回 zh-CN。选英语时返回 en-US。
+#       answer_schema:
+#         type: string
+#         enum: [zh-CN, en-US]
+#       # 下方 api 可省略。省略时答案只在本次引导中可用。
+#       # path 是已经部署在管理后台上的接口，此路径仅示例。
+#       api:
+#         method: POST
+#         path: /device/preferences/language
+#         request:
+#           query: {}
+#           body:
+#             macAddress: ${device_id}
+#             language: ${answer}
+#         request_schema:
+#           type: object
+#           additionalProperties: false
+#           required: [query, body]
+#           properties:
+#             query: {type: object, properties: {}, additionalProperties: false}
+#             body:
+#               type: object
+#               additionalProperties: false
+#               required: [macAddress, language]
+#               properties:
+#                 macAddress: {type: string, minLength: 1}
+#                 language: {type: string, enum: [zh-CN, en-US]}
+#         response_schema:
+#           type: object
+#           additionalProperties: false
+#           required: [saved]
+#           properties:
+#             saved: {const: true}
+#
+# API 使用管理后台的登录凭证和固定相对路径。支持 GET、POST、PUT、PATCH 和 DELETE。
+# request_schema 校验完整请求的 query 和 JSON body，无内容时分别用 {} 和 null。
+# 管理后台返回标准 {code, msg, data} 包装，response_schema 描述整个 data，允许用 type: "null" 表示无返回值。
+# 对象 schema 须声明 properties 和 additionalProperties。必填字段放在 required 中。
+# request 中可用 ${device_id}、${answer}，也可用 ${steps.language_preference.answer}
+# 或 ${steps.language_preference.response.saved} 引用前面已完成步骤的结果。
+# 变量必须占整个字段值，替换时保留原类型。跳过的步骤只提供 skipped: true。
+# 接口失败或响应不符合 schema 时停在当前步骤，等待用户重新回答。每轮只发一次请求。
+# 已完成的自定义步骤随引导草稿保存在当前服务进程的内存中，草稿有效期为 30 分钟。

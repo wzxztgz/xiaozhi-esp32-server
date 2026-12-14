@@ -32,6 +32,9 @@ async def load_config():
     if cached_config is not None:
         return cached_config
 
+    from config.voice_activation_flow import load_flow
+
+    load_flow()
     default_config_path = get_project_dir() + "config.yaml"
     custom_config_path = get_project_dir() + "data/.config.yaml"
 

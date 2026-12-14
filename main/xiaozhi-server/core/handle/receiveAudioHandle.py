@@ -3,6 +3,8 @@ import json
 import asyncio
 from typing import TYPE_CHECKING
 
+from config.voice_activation import speech as _voice_speech
+
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from core.utils.util import audio_to_data
@@ -161,7 +163,7 @@ async def startToChat(conn: "ConnectionHandler", text):
             return
         await start_skills_onboarding(
             conn,
-            announce="好的，重新绑定授权技能。" if intent == "rebind" else "好的，开始绑定技能。",
+            announce=_voice_speech("skills.rebind" if intent == "rebind" else "skills.start"),
             rebind=intent == "rebind",
             services=services,
         )

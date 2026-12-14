@@ -1,7 +1,10 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from config import voice_activation as voice_texts
 from core.handle import voice_activation as voice
 
 
@@ -19,6 +22,50 @@ class VoiceActivationFlowTest(unittest.IsolatedAsyncioTestCase):
         session._wait_spoken = AsyncMock()
         session._schedule_phone_wait = Mock()
         return session
+
+    async def test_local_text_overrides_reach_speech_and_llm(self):
+        session = self.make_session()
+        session._start_idle_watch = Mock()
+        session._schedule_asr_ready = Mock()
+        session._send_recognized_text = AsyncMock()
+        model = AsyncMock(return_value={"intent": "answer", "title": "老周"})
+        with TemporaryDirectory() as directory:
+            override_path = Path(directory) / "voice_activation.yaml"
+            override_path.write_text(
+                "greeting:\n"
+                "  speech:\n"
+                "    welcome: 欢迎，请告诉我你的称呼。\n"
+                "    confirm_title: 确认叫你${title}？\n"
+                "  prompts:\n"
+                "    extract_title: '只返回 {\"intent\":\"answer\",\"title\":\"称呼\"}'\n"
+                "phone:\n"
+                "  speech:\n"
+                "    ask: 请说${unknown}。\n"
+                "auth:\n"
+                "  web:\n"
+                "    speech:\n"
+                "      oauth_sent: 请查看手机短信里的授权链接。\n"
+                "speech:\n"
+                "  greeting.welcome: 旧版开场白。\n"
+                "  phone.reconnect_after_bind: 绑定后请重新连接。\n",
+                encoding="utf-8",
+            )
+            voice_texts._load_texts.cache_clear()
+            self.addCleanup(voice_texts._load_texts.cache_clear)
+            with patch.object(voice_texts, "_OVERRIDE_PATH", override_path):
+                with patch.object(voice, "_ask_llm_json", model):
+                    await session.start()
+                    session._say.assert_awaited_with("欢迎，请告诉我你的称呼。")
+                    await session.handle_text("叫我老周")
+                    session._say.assert_awaited_with("确认叫你老周？")
+                    await session._repeat_prompt()
+                    session._say.assert_awaited_with("确认叫你老周？")
+                self.assertTrue(model.await_args.args[1].startswith(
+                    '只返回 {"intent":"answer","title":"称呼"}',
+                ))
+                self.assertEqual(voice_texts.speech("phone.ask"), "请说出您的手机号码，一共十一位。")
+                self.assertEqual(voice_texts.speech("auth.web.oauth_sent"), "请查看手机短信里的授权链接。")
+                self.assertEqual(voice_texts.speech("sms.finish.reconnect_after_bind"), "绑定后请重新连接。")
 
     async def test_onboarding_progresses_from_greeting_to_reboot(self):
         session = self.make_session()

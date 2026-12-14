@@ -1088,6 +1088,13 @@ class ConnectionHandler:
                 f"{time.time() - begin_time} 秒，异步获取差异化配置成功: {json.dumps(filter_sensitive_info(private_config), ensure_ascii=False)}"
             )
             self.voice_onboarding = private_config.get("voice_onboarding")
+            if self.voice_onboarding is None:
+                from core.handle.voice_activation import VoiceActivationSession
+
+                if VoiceActivationSession.has_pending_custom_completion(
+                    self.server, self.headers.get("device-id")
+                ):
+                    self.voice_onboarding = "skills"
             self.need_bind = False
             self.bind_completed_event.set()
         except DeviceNotFoundException as e:
@@ -1957,6 +1964,13 @@ class ConnectionHandler:
     async def close(self, ws=None):
         """资源清理方法"""
         try:
+            save_progress = getattr(
+                getattr(self, "voice_activation_handler", None),
+                "persist_configuration_progress",
+                None,
+            )
+            if save_progress:
+                save_progress()
             # 清理 VAD 连接资源
             if (
                     hasattr(self, "vad")

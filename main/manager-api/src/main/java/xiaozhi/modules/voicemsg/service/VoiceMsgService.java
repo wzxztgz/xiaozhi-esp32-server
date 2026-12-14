@@ -1,5 +1,6 @@
 package xiaozhi.modules.voicemsg.service;
 
+import xiaozhi.modules.voicecall.dto.VoiceCallPrepareDTO;
 import xiaozhi.modules.voicemsg.dto.VoiceMsgAddFriendsDTO;
 import xiaozhi.modules.voicemsg.dto.VoiceMsgPrepareSendDTO;
 import xiaozhi.modules.voicemsg.vo.VoiceMsgAddFriendsVO;
@@ -19,6 +20,8 @@ public interface VoiceMsgService {
      * 场景 2：根据口述目标昵称列表查询好友、同音匹配、汇总最新设备并申请留言发送批次。
      */
     VoiceMsgPrepareSendVO prepareSendMessage(VoiceMsgPrepareSendDTO dto);
+
+    VoiceMsgPrepareSendVO prepareCall(VoiceCallPrepareDTO dto);
 
     VoiceMsgPrepareSendVO removeFriend(VoiceMsgPrepareSendDTO dto);
 

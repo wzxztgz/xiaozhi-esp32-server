@@ -28,6 +28,9 @@ import xiaozhi.modules.device.entity.DeviceEntity;
 import xiaozhi.modules.device.service.DeviceService;
 import xiaozhi.modules.sys.dao.SysUserDao;
 import xiaozhi.modules.sys.entity.SysUserEntity;
+import xiaozhi.modules.voicecall.client.VoiceCallClient;
+import xiaozhi.modules.voicecall.client.VoiceCallClient.CallResponse;
+import xiaozhi.modules.voicecall.dto.VoiceCallPrepareDTO;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient.VoiceMsgApiResponse;
 import xiaozhi.modules.voicemsg.dto.VoiceMsgAddFriendsDTO;
@@ -58,6 +61,11 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
     private final AgentService agentService;
     private final ObjectMapper objectMapper;
     private final SysUserDao sysUserDao;
+    private final VoiceCallClient voiceCallClient;
+
+    private enum FriendOperation {
+        MESSAGE, REMOVE, CALL
+    }
 
     @Override
     public VoiceMsgAddFriendsVO addFriends(VoiceMsgAddFriendsDTO dto) {
@@ -222,16 +230,27 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
 
     @Override
     public VoiceMsgPrepareSendVO prepareSendMessage(VoiceMsgPrepareSendDTO dto) {
-        return resolveFriends(dto, false);
+        return resolveFriends(dto, FriendOperation.MESSAGE, null);
+    }
+
+    @Override
+    public VoiceMsgPrepareSendVO prepareCall(VoiceCallPrepareDTO dto) {
+        if (!voiceCallClient.isEnabled()) {
+            return buildPrepareVO("SERVICE_DISABLED", "语聊功能暂未开启。", true, null);
+        }
+        return resolveFriends(dto, FriendOperation.CALL, dto.getRequestId());
     }
 
     @Override
     public VoiceMsgPrepareSendVO removeFriend(VoiceMsgPrepareSendDTO dto) {
-        return resolveFriends(dto, true);
+        return resolveFriends(dto, FriendOperation.REMOVE, null);
     }
 
-    private VoiceMsgPrepareSendVO resolveFriends(VoiceMsgPrepareSendDTO dto, boolean remove) {
-        if (!voiceMsgClient.isEnabledAndConfigured()) {
+    private VoiceMsgPrepareSendVO resolveFriends(VoiceMsgPrepareSendDTO dto, FriendOperation operation,
+            String callRequestId) {
+        boolean remove = operation == FriendOperation.REMOVE;
+        boolean call = operation == FriendOperation.CALL;
+        if (!call && !voiceMsgClient.isEnabledAndConfigured()) {
             return buildPrepareVO("SERVICE_DISABLED", "留言功能暂未开启。", true, null);
         }
 
@@ -243,7 +262,11 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         DeviceEntity senderDevice = findDeviceByMac(senderMac);
         if (senderDevice == null || senderDevice.getUserId() == null) {
             return buildPrepareVO("SENDER_UNBOUND",
-                    remove ? "本机尚未绑定账号，暂时不能删除好友。" : "本机尚未绑定账号，暂时不能发留言。", true, null);
+                    switch (operation) {
+                        case CALL -> "本机尚未绑定账号，暂时不能呼叫好友。";
+                        case REMOVE -> "本机尚未绑定账号，暂时不能删除好友。";
+                        case MESSAGE -> "本机尚未绑定账号，暂时不能发留言。";
+                    }, true, null);
         }
         String senderAccountId = String.valueOf(senderDevice.getUserId());
 
@@ -252,7 +275,8 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
             return buildPrepareVO("BAD_REQUEST", "请告诉我一位要删除的好友。", true, null);
         }
         if (queryNicknames.isEmpty()) {
-            return buildPrepareVO("BAD_REQUEST", "请告诉我要给哪位好友发留言。", true, null);
+            return buildPrepareVO("BAD_REQUEST",
+                    call ? "请告诉我要呼叫哪位好友。" : "请告诉我要给哪位好友发留言。", true, null);
         }
         Map<String, String> selectedAccounts = dto.getSelectedAccounts();
         if (selectedAccounts != null && (!senderAccountId.equals(dto.getConfirmedSenderAccountId())
@@ -261,24 +285,29 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         }
 
         VoiceMsgApiResponse listResp;
+        String unavailableMessage = call ? "暂时无法查询好友，请稍后再试。" : "留言服务暂不可用，请稍后再试。";
+        String noFriendsMessage = switch (operation) {
+            case CALL -> "你还没有添加好友，暂时不能呼叫。";
+            case REMOVE -> "你还没有添加好友。";
+            case MESSAGE -> "你还没有添加好友，暂时不能发留言。";
+        };
         try {
             listResp = voiceMsgClient.listFriendships(null, senderAccountId);
         } catch (RenException e) {
             log.warn("listFriendships config error: {}", e.getMessage());
-            return buildPrepareVO("CONFIG_ERROR", "留言服务暂不可用，请稍后再试。", true, null);
+            return buildPrepareVO("CONFIG_ERROR", unavailableMessage, true, null);
         }
 
         if (!listResp.isOk()) {
             if (listResp.uncertain()) {
                 return buildPrepareVO("COMMIT_UNCERTAIN", "现在还确认不了结果。", true, null);
             }
-            return buildPrepareVO(listResp.code(), "留言服务暂不可用，请稍后再试。", true, null);
+            return buildPrepareVO(listResp.code(), unavailableMessage, true, null);
         }
 
         JsonNode friendsNode = listResp.data() != null ? listResp.data().path("friends") : null;
         if (friendsNode == null || !friendsNode.isArray() || friendsNode.isEmpty()) {
-            return buildPrepareVO("NO_FRIENDS",
-                    remove ? "你还没有添加好友。" : "你还没有添加好友，暂时不能发留言。", true, null);
+            return buildPrepareVO("NO_FRIENDS", noFriendsMessage, true, null);
         }
 
         List<FriendEntry> friendEntries = new ArrayList<>();
@@ -300,8 +329,7 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         }
 
         if (friendEntries.isEmpty()) {
-            return buildPrepareVO("NO_FRIENDS",
-                    remove ? "你还没有添加好友。" : "你还没有添加好友，暂时不能发留言。", true, null);
+            return buildPrepareVO("NO_FRIENDS", noFriendsMessage, true, null);
         }
 
         // 批量查出所有好友名下当前绑定的全部最新设备及智能体最新 owner_title
@@ -414,9 +442,14 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         if (matchedFriends.isEmpty()) {
             return buildPrepareVO(
                     "NO_MATCHED_TARGETS",
-                    composeLocalNoTargetMessage(unmatchedNames, noDeviceNames),
+                    composeLocalNoTargetMessage(unmatchedNames, noDeviceNames, call),
                     true,
                     null);
+        }
+
+        if (call) {
+            return submitCall(callRequestId, senderAccountId, senderMac, senderDevice,
+                    matchedFriends, validMacsByAccount);
         }
 
         List<Map<String, String>> targets = new ArrayList<>();
@@ -440,14 +473,7 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
                     null);
         }
 
-        String senderOwnerTitle = null;
-        if (StringUtils.isNotBlank(senderDevice.getAgentId())) {
-            List<AgentEntity> senderAgents = agentService.listByIds(List.of(senderDevice.getAgentId()));
-            if (!senderAgents.isEmpty()) {
-                senderOwnerTitle = AgentServiceImpl.resolveOwnerTitle(senderAgents.get(0));
-            }
-        }
-        String senderNickname = VoiceMsgClient.normalizeNicknameOrFallback(senderOwnerTitle, senderMac);
+        String senderNickname = VoiceMsgClient.normalizeNicknameOrFallback(ownerTitle(senderDevice), senderMac);
         VoiceMsgApiResponse batchResp = voiceMsgClient.createMessageBatch(
                 null, senderAccountId, senderMac, senderNickname, targets);
 
@@ -469,6 +495,74 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         }
 
         return buildPrepareVO(batchResp.code(), "留言服务暂不可用，请稍后再试。", true, null);
+    }
+
+    private VoiceMsgPrepareSendVO submitCall(String requestId, String senderAccountId, String senderMac,
+            DeviceEntity senderDevice, Map<String, String> matchedFriends, Map<String, List<String>> macsByAccount) {
+        List<Map<String, String>> targets = new ArrayList<>();
+        Map<String, String> accountsByMac = new HashMap<>();
+        accountsByMac.put(senderMac, senderAccountId);
+        for (Map.Entry<String, String> friend : matchedFriends.entrySet()) {
+            String accountId = friend.getKey();
+            List<String> macs = macsByAccount.get(accountId).stream().sorted().toList();
+            String nickname = normalizeCallNickname(friend.getValue(), macs.get(0));
+            for (String mac : macs) {
+                String existingAccount = accountsByMac.putIfAbsent(mac, accountId);
+                if (existingAccount != null && !existingAccount.equals(accountId)) {
+                    return buildPrepareVO("BAD_REQUEST", "好友的设备归属有冲突，暂时无法呼叫。", true, null);
+                }
+                targets.add(Map.of("account_id", accountId, "mac", mac, "nickname", nickname));
+            }
+        }
+        if (targets.size() > MAX_BATCH_TARGETS) {
+            return buildPrepareVO("TOO_MANY_TARGETS", "一次最多呼叫50台设备，请减少呼叫人数后再试。", true, null);
+        }
+
+        String mode = matchedFriends.size() == 1 ? "direct" : "group";
+        String nickname = normalizeCallNickname(ownerTitle(senderDevice), senderMac);
+        CallResponse response = voiceCallClient.createCall(requestId, mode, senderAccountId, senderMac, nickname, targets);
+        if ("OK".equals(response.code())) {
+            JsonNode data = response.data();
+            return buildPrepareVO("OK", StringUtils.defaultIfBlank(response.message(), "正在等待对方接听。"),
+                    true, Map.of("call_id", data.path("call_id").asText(),
+                            "expires_at", data.path("expires_at").asText()));
+        }
+        if ("NO_REACHABLE_TARGETS".equals(response.code())) {
+            List<Map<String, String>> results = new ArrayList<>();
+            if (response.data() != null && response.data().path("results").isArray()) {
+                for (JsonNode item : response.data().path("results")) {
+                    results.add(Map.of("account_id", item.path("account_id").asText(""),
+                            "mac", item.path("mac").asText(""), "code", item.path("code").asText(""),
+                            "message", item.path("message").asText("")));
+                }
+            }
+            return buildPrepareVO(response.code(),
+                    StringUtils.defaultIfBlank(response.message(), "当前没有可接听的设备。"),
+                    true, Map.of("results", results));
+        }
+        String message = switch (response.code()) {
+            case "CALLER_NOT_READY" -> "本机语聊连接尚未就绪，请稍后再试。";
+            case "CALLER_BUSY" -> "本机正在通话中。";
+            case "COMMIT_UNCERTAIN" -> "现在还确认不了呼叫结果。";
+            default -> "语聊服务暂不可用，请稍后再试。";
+        };
+        return buildPrepareVO(response.code(), message, true, null);
+    }
+
+    private String ownerTitle(DeviceEntity device) {
+        if (StringUtils.isBlank(device.getAgentId())) {
+            return null;
+        }
+        List<AgentEntity> agents = agentService.listByIds(List.of(device.getAgentId()));
+        return agents.isEmpty() ? null : AgentServiceImpl.resolveOwnerTitle(agents.get(0));
+    }
+
+    private static String normalizeCallNickname(String nickname, String mac) {
+        String cleaned = nickname == null ? null : nickname.replaceAll("\\p{Cc}", "");
+        String normalized = VoiceMsgClient.normalizeNicknameOrFallback(cleaned, mac);
+        return normalized.codePoints().allMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp))
+                ? VoiceMsgClient.formatMacFallbackNickname(mac)
+                : normalized;
     }
 
     private VoiceMsgPrepareSendVO requestConfirmation(
@@ -683,15 +777,17 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
         return sb.toString();
     }
 
-    private static String composeLocalNoTargetMessage(Set<String> unmatchedNames, Set<String> noDeviceNames) {
+    private static String composeLocalNoTargetMessage(Set<String> unmatchedNames, Set<String> noDeviceNames,
+            boolean call) {
         StringBuilder sb = new StringBuilder();
         if (!unmatchedNames.isEmpty()) {
             sb.append("没有在你的好友里找到").append(String.join("、", unmatchedNames)).append("。");
         }
         if (!noDeviceNames.isEmpty()) {
-            sb.append(String.join("、", noDeviceNames)).append("当前没有可用设备，暂时无法发送留言。");
+            sb.append(String.join("、", noDeviceNames))
+                    .append(call ? "当前没有可用设备，暂时无法呼叫。" : "当前没有可用设备，暂时无法发送留言。");
         }
-        return sb.length() > 0 ? sb.toString() : "你的留言暂时发不出去。";
+        return sb.length() > 0 ? sb.toString() : call ? "暂时无法呼叫。" : "你的留言暂时发不出去。";
     }
 
     private DeviceEntity findDeviceByMac(String normalizedMac) {

@@ -16,3 +16,22 @@ Vue 3.x
 # 接口文档
 启动后打开：http://localhost:8002/xiaozhi/doc.html
 
+## 语聊呼叫
+
+设备与语音服务的联调流程见[语聊呼叫设备对接 API](../../docs/voice-call-manager-device.md)。
+
+在智控台的参数管理中配置 `voice_call.base_url`（语聊服务 HTTPS 根地址）、`voice_call.token`（后台 Bearer 凭据）和 `voice_call.timeout_ms`（默认 5000 毫秒），再开启 `voice_call.enabled`。好友查询沿用 `voice_message.*` 配置。语聊服务的协议见[语聊服务后台接口](../../docs/voice-call-backend-api.md)。
+
+语音服务使用内部服务凭据调用 `POST /device/voice-call/calls/prepare`。请求格式沿用留言的 `senderMac` 和 `nicknames`，另加由调用方为本次呼叫生成的 `requestId`。
+
+```json
+{
+  "requestId": "call-001",
+  "senderMac": "02:00:00:00:00:01",
+  "nicknames": ["小蓝", "土豆"]
+}
+```
+
+业务结果位于 `Result.data`。收到 `CONFIRM_REQUIRED` 时，按[留言好友确认流程](../../docs/voice-msg-manager-device.md)发送 `confirmedSenderAccountId` 和 `selectedAccounts`，沿用原 `requestId`。manager-api 在单次申请中重试语聊服务时沿用同一编号和请求体。重新拨号时生成新编号。
+
+收到 `OK` 时，业务数据包含 `call_id` 和 `expires_at`，可交给主叫设备。语聊服务通过 MQTT 向设备下发媒体授权。

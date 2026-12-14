@@ -51,6 +51,7 @@ import xiaozhi.modules.sys.dto.SysParamsDTO;
 import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.timbre.service.TimbreService;
 import xiaozhi.modules.timbre.vo.TimbreDetailsVO;
+import xiaozhi.modules.voicecall.client.VoiceCallClient;
 import xiaozhi.modules.voiceclone.entity.VoiceCloneEntity;
 import xiaozhi.modules.voiceclone.service.VoiceCloneService;
 
@@ -442,7 +443,8 @@ public class ConfigServiceImpl implements ConfigService {
         List<SysParamsDTO> paramsList = sysParamsService.list(new HashMap<>());
 
         for (SysParamsDTO param : paramsList) {
-            if (VOICE_MSG_TOKEN_PARAM.equals(param.getParamCode())) {
+            if (VOICE_MSG_TOKEN_PARAM.equals(param.getParamCode())
+                    || param.getParamCode().startsWith(VoiceCallClient.PARAM_PREFIX)) {
                 continue;
             }
             String[] keys = param.getParamCode().split("\\.");

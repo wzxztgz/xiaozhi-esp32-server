@@ -54,6 +54,9 @@ import xiaozhi.modules.sys.service.SysParamsService;
 import xiaozhi.modules.sys.service.SysUserService;
 import xiaozhi.modules.sys.service.SysUserUtilService;
 import xiaozhi.modules.timbre.service.TimbreService;
+import xiaozhi.modules.voicecall.client.VoiceCallClient;
+import xiaozhi.modules.voicecall.client.VoiceCallClient.CallResponse;
+import xiaozhi.modules.voicecall.dto.VoiceCallPrepareDTO;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient.HttpExecutor;
 import xiaozhi.modules.voicemsg.client.VoiceMsgClient.RawHttpResponse;
@@ -125,7 +128,8 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper,
+                mock(SysUserDao.class), mock(VoiceCallClient.class));
 
         VoiceMsgAddFriendsDTO dto = new VoiceMsgAddFriendsDTO();
         dto.setCallerMac("02:00:00:00:00:01");
@@ -173,7 +177,8 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper,
+                mock(SysUserDao.class), mock(VoiceCallClient.class));
 
         VoiceMsgAddFriendsDTO dto = new VoiceMsgAddFriendsDTO();
         dto.setCallerMac("02:00:00:00:00:01");
@@ -263,7 +268,8 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper,
+                mock(SysUserDao.class), mock(VoiceCallClient.class));
 
         // 同时说：同音“小兰”(匹配20L小蓝的两台设备)、最新昵称“土豆”(匹配30L)、不存在的“阿强”
         VoiceMsgPrepareSendDTO dto = new VoiceMsgPrepareSendDTO();
@@ -321,7 +327,7 @@ class VoiceMsgServiceImplTest {
         user.setMobile("13800000123");
         when(users.selectList(any())).thenReturn(List.of(user));
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, users);
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, users, mock(VoiceCallClient.class));
 
         VoiceMsgPrepareSendDTO dto = new VoiceMsgPrepareSendDTO();
         dto.setSenderMac(senderMac);
@@ -391,7 +397,8 @@ class VoiceMsgServiceImplTest {
 
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
-                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper, mock(SysUserDao.class));
+                client, new NicknamePhoneticMatcher(), deviceService, agentService, objectMapper,
+                mock(SysUserDao.class), mock(VoiceCallClient.class));
 
         VoiceMsgPrepareSendDTO dto = new VoiceMsgPrepareSendDTO();
         dto.setSenderMac("02:00:00:00:00:01");
@@ -402,6 +409,56 @@ class VoiceMsgServiceImplTest {
         assertEquals("NO_VALID_TARGETS", vo.getCode());
         assertEquals("你的留言暂时发不出去。", vo.getMessage());
         assertNull(vo.getData());
+    }
+
+    @Test
+    void prepareCallGroupsByAccountAndReturnsOnlyCallMetadata() throws Exception {
+        DeviceService devices = mock(DeviceService.class);
+        AgentService agents = mock(AgentService.class);
+        VoiceMsgClient friends = mock(VoiceMsgClient.class);
+        VoiceCallClient calls = mock(VoiceCallClient.class);
+        String callerMac = "02:00:00:00:00:01";
+        String firstMac = "02:00:00:00:00:02";
+        String secondMac = "02:00:00:00:00:0A";
+        String thirdMac = "02:00:00:00:00:03";
+        when(devices.listByMacAddresses(List.of(callerMac)))
+                .thenReturn(List.of(device("caller", 10L, callerMac, null)));
+        when(devices.listByUserIds(anyCollection())).thenReturn(List.of(
+                device("b2", 20L, "02:00:00:00:00:0a", null),
+                device("b1", 20L, firstMac, null),
+                device("c1", 30L, thirdMac, null)));
+        when(friends.listFriendships(null, "10")).thenReturn(new VoiceMsgClient.VoiceMsgApiResponse(
+                200, "friends-1", "OK", "", objectMapper.readTree("""
+                        {"friends":[{"account_id":"20","nickname_at_friendship_creation":"小蓝"},
+                                    {"account_id":"30","nickname_at_friendship_creation":"土豆"}]}
+                        """), false, false));
+        when(calls.isEnabled()).thenReturn(true);
+        when(calls.createCall(any(), any(), any(), any(), any(), any())).thenReturn(new CallResponse(
+                "OK", "正在呼叫。", objectMapper.readTree("""
+                        {"call_id":"call_001","expires_at":"2026-12-14T11:00:30+08:00",
+                         "state":"ringing","mqtt":"unexpected","media_key":"unexpected"}
+                        """)));
+
+        VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
+                friends, new NicknamePhoneticMatcher(), devices, agents, objectMapper, mock(SysUserDao.class), calls);
+        VoiceCallPrepareDTO dto = new VoiceCallPrepareDTO();
+        dto.setRequestId("call-001");
+        dto.setSenderMac(callerMac);
+        dto.setNicknames(List.of("小兰"));
+        service.prepareCall(dto);
+        List<Map<String, String>> directTargets = List.of(
+                Map.of("account_id", "20", "mac", firstMac, "nickname", "小蓝"),
+                Map.of("account_id", "20", "mac", secondMac, "nickname", "小蓝"));
+        verify(calls).createCall("call-001", "direct", "10", callerMac, "尾号为01的设备", directTargets);
+
+        dto.setRequestId("call-002");
+        dto.setNicknames(List.of("小兰", "土豆"));
+        VoiceMsgPrepareSendVO result = service.prepareCall(dto);
+        List<Map<String, String>> groupTargets = new ArrayList<>(directTargets);
+        groupTargets.add(Map.of("account_id", "30", "mac", thirdMac, "nickname", "土豆"));
+        verify(calls).createCall("call-002", "group", "10", callerMac, "尾号为01的设备", groupTargets);
+        assertEquals("OK", result.getCode());
+        assertEquals(Map.of("call_id", "call_001", "expires_at", "2026-12-14T11:00:30+08:00"), result.getData());
     }
 
     @Test
@@ -421,7 +478,8 @@ class VoiceMsgServiceImplTest {
         VoiceMsgClient client = new VoiceMsgClient(configuredParams(), objectMapper, executor, ms -> {});
         VoiceMsgServiceImpl service = new VoiceMsgServiceImpl(
                 client, new NicknamePhoneticMatcher(), mock(DeviceService.class), mock(AgentService.class),
-                objectMapper, mock(SysUserDao.class));
+                objectMapper,
+                mock(SysUserDao.class), mock(VoiceCallClient.class));
 
         service.cleanupOnUnbind(10L, "02:00:00:00:00:01");
 

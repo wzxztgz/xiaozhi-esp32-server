@@ -327,6 +327,22 @@ class ConfigServiceImplTest {
         assertFalse(plugins.containsKey("remove_voice_message_friend"));
     }
 
+    @Test
+    void voiceCallParametersStayInManagerApi() {
+        SysParamsService params = mock(SysParamsService.class);
+        when(params.list(anyMap())).thenReturn(List.of(
+                parameter("voice_call.enabled", "true", "boolean"),
+                parameter("voice_call.base_url", "https://call.example.com", "string"),
+                parameter("voice_call.token", "test-token", "string"),
+                parameter("voice_call.timeout_ms", "5000", "number")));
+
+        ConfigServiceImpl service = newService(params, mock(RedisUtils.class));
+        Map<String, Object> built = new HashMap<>();
+        ReflectionTestUtils.invokeMethod(service, "buildConfig", built);
+
+        assertFalse(built.containsKey("voice_call"));
+    }
+
     private static SysParamsDTO parameter(String code, String value, String type) {
         SysParamsDTO parameter = new SysParamsDTO();
         parameter.setParamCode(code);

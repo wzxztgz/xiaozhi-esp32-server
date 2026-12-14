@@ -368,6 +368,9 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
                 .like(StringUtils.isNotBlank(dto.getMobile()), "mobile", dto.getMobile())
                 .eq(dto.getAccountType() != null, "account_type", dto.getAccountType())
                 .eq(dto.getAllowLogin() != null, "allow_login", dto.getAllowLogin());
+        if (dto.getUserIds() != null && !dto.getUserIds().isEmpty()) {
+            queryWrapper.in("id", dto.getUserIds());
+        }
         IPage<SysUserEntity> page = baseDao.selectPage(
                 getPage(params, "id", true),
                 queryWrapper);

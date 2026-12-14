@@ -1,5 +1,7 @@
 package xiaozhi.modules.sys.dto;
 
+import java.util.List;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Min;
 import lombok.Data;
@@ -19,6 +21,9 @@ public class AdminPageUserDTO {
 
     @Schema(description = "手机号码")
     private String mobile;
+
+    @Schema(description = "用户 ID")
+    private List<Long> userIds;
 
     @Schema(description = "账号类型 0普通账号 1语音绑定账号")
     private Integer accountType;

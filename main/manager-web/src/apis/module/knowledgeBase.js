@@ -47,11 +47,13 @@ function makeApiRequest(config) {
         errorCallback(err);
       }
     })
-    .networkFail(() => {
+    .networkFail((err) => {
       if (retryFunction) {
         RequestService.reAjaxFun(() => {
           retryFunction();
         });
+      } else if (errorCallback) {
+        errorCallback(err);
       }
     }).send();
 }
@@ -124,11 +126,11 @@ export default {
    * @param {Function} callback - 回调函数
    * @param {Function} errorCallback - 错误回调
    */
-  publishKnowledgeBase(datasetId, published, callback, errorCallback) {
+  publishKnowledgeBase(datasetId, data, callback, errorCallback) {
     makeApiRequest({
       url: `${getServiceUrl()}/datasets/${datasetId}/publish`,
       method: 'PUT',
-      data: { published },
+      data,
       headers: { 'Content-Type': 'application/json' },
       callback: callback,
       errorCallback: errorCallback,

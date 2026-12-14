@@ -73,10 +73,11 @@ public interface KnowledgeBaseService extends BaseService<KnowledgeBaseEntity> {
      * 超级管理员发布或取消发布自己的知识库。
      *
      * @param datasetId 知识库 ID
-     * @param published true 发布给全部用户
+     * @param published true 发布，false 取消发布，null 仅更新名单
+     * @param excludedUserIds 排除的账号 ID，null 保留已有名单
      * @return 更新后的知识库
      */
-    KnowledgeBaseDTO publish(String datasetId, boolean published);
+    KnowledgeBaseDTO publish(String datasetId, Boolean published, String excludedUserIds);
 
     /**
      * 根据知识库ID集合查询知识库

@@ -17,6 +17,7 @@ import com.baomidou.mybatisplus.spring.repository.CrudRepository;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import xiaozhi.common.utils.ExcludedAccounts;
 import xiaozhi.common.utils.JsonUtils;
 import xiaozhi.modules.agent.dao.AgentPluginMappingMapper;
 import xiaozhi.modules.agent.entity.AgentPluginMapping;
@@ -40,7 +41,7 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
     private final ModelConfigService modelConfigService;
 
     @Override
-    public List<AgentPluginMapping> agentPluginParamsByAgentId(String agentId) {
+    public List<AgentPluginMapping> agentPluginParamsByAgentId(String agentId, Long accountId) {
         List<AgentPluginMapping> list = agentPluginMappingMapper.selectPluginsByAgentId(agentId);
         if (list == null) {
             list = new ArrayList<>();
@@ -54,7 +55,9 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
                 // 知识库跟智能体绑定，不看创建人。超管配上的库也要下发给用户设备。
                 KnowledgeBaseEntity knowledgeBaseEntity = knowledgeBaseService
                         .findByIdOrDatasetId(mapping.getPluginId());
-                if (knowledgeBaseEntity == null) {
+                if (knowledgeBaseEntity == null
+                        || (Integer.valueOf(1).equals(knowledgeBaseEntity.getPublished())
+                                && ExcludedAccounts.contains(knowledgeBaseEntity.getExcludedUserIds(), accountId))) {
                     list.remove(i);
                     continue;
                 }
@@ -74,7 +77,7 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
                 list.remove(i);
             }
         }
-        appendPublishedKnowledgeBases(knowledgeBaseMap, modelConfigMap);
+        appendPublishedKnowledgeBases(knowledgeBaseMap, modelConfigMap, accountId);
         if (knowledgeBaseMap.size() > 0) {
             for (String pluginCode : knowledgeBaseMap.keySet()) {
                 List<KnowledgeBaseEntity> knowledgeBaseList = knowledgeBaseMap.get(pluginCode);
@@ -123,7 +126,7 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
     }
 
     private void appendPublishedKnowledgeBases(Map<String, List<KnowledgeBaseEntity>> knowledgeBaseMap,
-            Map<String, ModelConfigEntity> modelConfigMap) {
+            Map<String, ModelConfigEntity> modelConfigMap, Long accountId) {
         List<KnowledgeBaseEntity> publishedList = knowledgeBaseService.listPublished();
         if (publishedList == null || publishedList.isEmpty()) {
             return;
@@ -147,7 +150,8 @@ public class AgentPluginMappingServiceImpl extends CrudRepository<AgentPluginMap
         }
         for (KnowledgeBaseEntity knowledgeBase : publishedList) {
             if (knowledgeBase == null
-                    || (knowledgeBase.getStatus() != null && knowledgeBase.getStatus() != 1)) {
+                    || (knowledgeBase.getStatus() != null && knowledgeBase.getStatus() != 1)
+                    || ExcludedAccounts.contains(knowledgeBase.getExcludedUserIds(), accountId)) {
                 continue;
             }
             if ((StringUtils.isNotBlank(knowledgeBase.getId()) && boundIds.contains(knowledgeBase.getId()))

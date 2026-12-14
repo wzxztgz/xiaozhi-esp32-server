@@ -319,7 +319,8 @@ public class ConfigServiceImpl implements ConfigService {
         // 添加函数调用参数信息
         if (!Objects.equals(agent.getIntentModelId(), "Intent_nointent")) {
             String agentId = agent.getId();
-            List<AgentPluginMapping> pluginMappings = agentPluginMappingService.agentPluginParamsByAgentId(agentId);
+            List<AgentPluginMapping> pluginMappings = agentPluginMappingService.agentPluginParamsByAgentId(agentId,
+                    device.getUserId());
             Map<String, Object> pluginParams = new HashMap<>();
             if (pluginMappings != null) {
                 for (AgentPluginMapping pluginMapping : pluginMappings) {

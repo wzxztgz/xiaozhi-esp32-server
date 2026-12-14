@@ -151,6 +151,7 @@ public interface Constant {
      */
     String SYSTEM_WEB_MENU = "system-web.menu";
     String AGENT_COMMON_PROMPT = "agent.common_prompt";
+    String AGENT_COMMON_PROMPT_EXCLUDED_USER_IDS = "agent.common_prompt.excluded_user_ids";
 
     /**
      * 无记忆

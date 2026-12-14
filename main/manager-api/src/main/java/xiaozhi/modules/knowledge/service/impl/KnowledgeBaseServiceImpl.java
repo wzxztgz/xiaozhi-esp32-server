@@ -1,6 +1,7 @@
 package xiaozhi.modules.knowledge.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.AllArgsConstructor;
@@ -17,6 +18,7 @@ import xiaozhi.common.redis.RedisKeys;
 import xiaozhi.common.redis.RedisUtils;
 import xiaozhi.common.service.impl.BaseServiceImpl;
 import xiaozhi.common.utils.ConvertUtils;
+import xiaozhi.common.utils.ExcludedAccounts;
 import xiaozhi.common.utils.JsonUtils;
 import xiaozhi.modules.knowledge.dao.KnowledgeBaseDao;
 import xiaozhi.modules.knowledge.dao.DocumentDao;
@@ -208,7 +210,7 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public KnowledgeBaseDTO publish(String datasetId, boolean published) {
+    public KnowledgeBaseDTO publish(String datasetId, Boolean published, String excludedUserIds) {
         if (!isCurrentUserSuperAdmin()) {
             throw new RenException(ErrorCode.NO_PERMISSION);
         }
@@ -220,13 +222,21 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
         if (entity.getCreator() == null || currentUserId == null || !currentUserId.equals(entity.getCreator())) {
             throw new RenException(ErrorCode.NO_PERMISSION);
         }
-        if (published && (entity.getStatus() == null || entity.getStatus() != 1)) {
-            throw new RenException("请先启用知识库，再发布给全部用户");
+        boolean publishing = Boolean.TRUE.equals(published);
+        if (publishing && !Integer.valueOf(1).equals(entity.getStatus())) {
+            throw new RenException("请先启用知识库，再发布");
         }
-        entity.setPublished(published ? 1 : 0);
-        knowledgeBaseDao.updateById(entity);
+        String exclusions = excludedUserIds == null ? null : ExcludedAccounts.normalize(excludedUserIds);
+        int updated = knowledgeBaseDao.update(new KnowledgeBaseEntity(), new LambdaUpdateWrapper<KnowledgeBaseEntity>()
+                .eq(KnowledgeBaseEntity::getId, entity.getId())
+                .eq(publishing, KnowledgeBaseEntity::getStatus, 1)
+                .set(published != null, KnowledgeBaseEntity::getPublished, publishing ? 1 : 0)
+                .set(exclusions != null, KnowledgeBaseEntity::getExcludedUserIds, exclusions));
+        if (updated == 0 && publishing) {
+            throw new RenException("请先启用知识库，再发布");
+        }
         redisUtils.delete(RedisKeys.getKnowledgeBaseCacheKey(entity.getId()));
-        return ConvertUtils.sourceToTarget(entity, KnowledgeBaseDTO.class);
+        return ConvertUtils.sourceToTarget(knowledgeBaseDao.selectById(entity.getId()), KnowledgeBaseDTO.class);
     }
 
     private boolean isCurrentUserSuperAdmin() {
@@ -295,6 +305,7 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
             entity.setDatasetId(datasetId);
             entity.setStatus(1); // Default Enabled
             entity.setPublished(0);
+            entity.setExcludedUserIds(null);
 
             // ✅ FULL PERSISTENCE: 严格全量回写 (User Requirement)
             // 使用强类型 DTO 属性获取，不再从 Map 中手动解析 Key
@@ -445,8 +456,10 @@ public class KnowledgeBaseServiceImpl extends BaseServiceImpl<KnowledgeBaseDao, 
         }
 
         Integer publishedFlag = entity.getPublished();
+        String excludedUserIds = entity.getExcludedUserIds();
         BeanUtils.copyProperties(dto, entity);
         entity.setPublished(publishedFlag);
+        entity.setExcludedUserIds(excludedUserIds);
         if (!changeEmbedding) {
             entity.setEmbeddingModel(keptEmbedding);
         }

@@ -106,12 +106,16 @@ public class KnowledgeBaseController {
     }
 
     @PutMapping("/{dataset_id}/publish")
-    @Operation(summary = "发布或取消发布知识库。发布后全部用户的智能体自动生效，无需挂载")
+    @Operation(summary = "发布或取消发布知识库，可指定发布时排除的账号")
     @RequiresPermissions("sys:role:superAdmin")
     public Result<KnowledgeBaseDTO> publish(@PathVariable("dataset_id") String datasetId,
             @RequestBody KnowledgeBaseDTO knowledgeBaseDTO) {
-        boolean published = knowledgeBaseDTO != null && Integer.valueOf(1).equals(knowledgeBaseDTO.getPublished());
-        KnowledgeBaseDTO resp = knowledgeBaseService.publish(datasetId, published);
+        String excludedUserIds = knowledgeBaseDTO.getExcludedUserIds();
+        Boolean published = null;
+        if (knowledgeBaseDTO.getPublished() != null || excludedUserIds == null) {
+            published = Integer.valueOf(1).equals(knowledgeBaseDTO.getPublished());
+        }
+        KnowledgeBaseDTO resp = knowledgeBaseService.publish(datasetId, published, excludedUserIds);
         return new Result<KnowledgeBaseDTO>().ok(resp);
     }
 

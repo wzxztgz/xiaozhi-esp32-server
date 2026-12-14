@@ -33,6 +33,8 @@ public interface SysParamsService extends BaseService<SysParamsEntity> {
      */
     String getValue(String paramCode, Boolean fromCache);
 
+    Map<String, String> getValues(String... paramCodes);
+
     /**
      * 根据参数编码，获取value的Object对象
      *

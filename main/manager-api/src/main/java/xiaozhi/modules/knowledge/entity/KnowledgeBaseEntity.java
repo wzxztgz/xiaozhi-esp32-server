@@ -3,6 +3,7 @@ package xiaozhi.modules.knowledge.entity;
 import java.util.Date;
 
 import com.baomidou.mybatisplus.annotation.FieldFill;
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -72,8 +73,12 @@ public class KnowledgeBaseEntity {
     @Schema(description = "状态(0:禁用 1:启用)")
     private Integer status;
 
-    @Schema(description = "是否发布给全部用户(0否 1是)，发布后无需逐个智能体挂载")
+    @Schema(description = "是否发布(0否 1是)，发布后无需逐个智能体挂载")
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer published;
+
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private String excludedUserIds;
 
     @Schema(description = "创建者")
     @TableField(fill = FieldFill.INSERT)

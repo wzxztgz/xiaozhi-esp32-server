@@ -4,7 +4,7 @@ import RequestService from '../httpRequest';
 
 export default {
     // 用户列表
-    getUserList(params, callback) {
+    getUserList(params, callback, errorCallback) {
         const query = new URLSearchParams({
             page: params.page,
             limit: params.limit
@@ -14,6 +14,9 @@ export default {
         }
         if (params.mobile) {
             query.set('mobile', params.mobile);
+        }
+        if (params.userIds) {
+            query.set('userIds', params.userIds);
         }
         if (params.accountType !== undefined && params.accountType !== null && params.accountType !== '') {
             query.set('accountType', params.accountType);
@@ -29,7 +32,12 @@ export default {
                 RequestService.clearRequestTime()
                 callback(res)
             })
+            .fail(errorCallback)
             .networkFail((err) => {
+                if (errorCallback) {
+                    errorCallback(err)
+                    return
+                }
                 console.error('请求失败:', err)
                 RequestService.reAjaxFun(() => {
                     this.getUserList(params, callback)
@@ -165,19 +173,19 @@ export default {
     getCommonPrompt() {
         return this.requestCommonPrompt('GET')
     },
-    saveCommonPrompt(prompt) {
-        return this.requestCommonPrompt('PUT', prompt)
+    saveCommonPrompt(settings) {
+        return this.requestCommonPrompt('PUT', settings)
     },
-    requestCommonPrompt(method, prompt) {
+    requestCommonPrompt(method, settings) {
         return new Promise((resolve, reject) => {
             const request = RequestService.sendRequest()
-                .url(`${getServiceUrl()}/admin/params/common-prompt`)
+                .url(`${getServiceUrl()}/admin/params/common-prompt/settings`)
                 .method(method)
                 .success(res => resolve(res.data.data))
                 .fail(reject)
                 .networkFail(reject)
             if (method === 'PUT') {
-                request.header({ 'content-type': 'text/plain; charset=utf-8' }).data(prompt)
+                request.data(settings)
             }
             request.send()
         })

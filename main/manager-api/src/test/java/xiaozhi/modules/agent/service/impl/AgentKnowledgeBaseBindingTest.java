@@ -82,7 +82,7 @@ class AgentKnowledgeBaseBindingTest {
         modelConfig.setConfigJson(configJson);
         when(modelConfigService.getModelByIdFromCache("RAG_RAGFlow")).thenReturn(modelConfig);
 
-        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200");
+        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200", 200L);
 
         assertEquals(1, params.size());
         assertEquals("search_from_ragflow", params.get(0).getProviderCode());
@@ -122,7 +122,7 @@ class AgentKnowledgeBaseBindingTest {
         modelConfig.setConfigJson(configJson);
         when(modelConfigService.getModelByIdFromCache("RAG_RAGFlow")).thenReturn(modelConfig);
 
-        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200");
+        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200", 200L);
 
         assertTrue(params.get(0).getParamInfo().contains("similarity_threshold"));
         assertTrue(params.get(0).getParamInfo().contains("128"));
@@ -171,7 +171,7 @@ class AgentKnowledgeBaseBindingTest {
         modelConfig.setConfigJson(configJson);
         when(modelConfigService.getModelByIdFromCache("RAG_RAGFlow")).thenReturn(modelConfig);
 
-        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200");
+        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-200", 200L);
 
         assertEquals(1, params.size());
         assertFalse(params.get(0).getParamInfo().contains("similarity_threshold"));
@@ -187,7 +187,7 @@ class AgentKnowledgeBaseBindingTest {
         AgentPluginMappingServiceImpl service = new AgentPluginMappingServiceImpl(
                 mapper, knowledgeBaseService, modelConfigService);
 
-        when(mapper.selectPluginsByAgentId("agent-any")).thenReturn(new ArrayList<>());
+        when(mapper.selectPluginsByAgentId("agent-any")).thenAnswer(call -> new ArrayList<>());
 
         KnowledgeBaseEntity published = new KnowledgeBaseEntity();
         published.setId("kb-published");
@@ -196,6 +196,7 @@ class AgentKnowledgeBaseBindingTest {
         published.setDescription("全员资料");
         published.setCreator(1L);
         published.setStatus(1);
+        published.setPublished(1);
         published.setRagModelId("RAG_RAGFlow");
         when(knowledgeBaseService.listPublished()).thenReturn(List.of(published));
 
@@ -207,11 +208,27 @@ class AgentKnowledgeBaseBindingTest {
         modelConfig.setConfigJson(configJson);
         when(modelConfigService.getModelByIdFromCache("RAG_RAGFlow")).thenReturn(modelConfig);
 
-        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-any");
+        List<AgentPluginMapping> params = service.agentPluginParamsByAgentId("agent-any", 42L);
 
         assertEquals(1, params.size());
         assertEquals("search_from_ragflow", params.get(0).getProviderCode());
         assertTrue(params.get(0).getParamInfo().contains("dataset-published"));
+
+        published.setExcludedUserIds("42,9007199254740993");
+        assertTrue(service.agentPluginParamsByAgentId("agent-any", 42L).isEmpty());
+        assertEquals(1, service.agentPluginParamsByAgentId("agent-any", 2L).size());
+
+        AgentPluginMapping binding = new AgentPluginMapping();
+        binding.setPluginId("kb-published");
+        when(mapper.selectPluginsByAgentId("agent-any"))
+                .thenAnswer(call -> new ArrayList<>(List.of(binding)));
+        when(knowledgeBaseService.findByIdOrDatasetId("kb-published")).thenReturn(published);
+        assertTrue(service.agentPluginParamsByAgentId("agent-any", 42L).isEmpty());
+        assertEquals(1, service.agentPluginParamsByAgentId("agent-any", 2L).size());
+
+        published.setPublished(0);
+        when(knowledgeBaseService.listPublished()).thenReturn(List.of());
+        assertEquals(1, service.agentPluginParamsByAgentId("agent-any", 42L).size());
     }
 
     @Test

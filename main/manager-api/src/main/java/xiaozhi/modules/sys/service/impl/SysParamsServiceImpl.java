@@ -2,6 +2,7 @@ package xiaozhi.modules.sys.service.impl;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -188,6 +189,14 @@ public class SysParamsServiceImpl extends BaseServiceImpl<SysParamsDao, SysParam
             paramValue = baseDao.getValueByCode(paramCode);
         }
         return paramValue;
+    }
+
+    @Override
+    public Map<String, String> getValues(String... paramCodes) {
+        Map<String, String> values = new HashMap<>();
+        baseDao.selectList(new QueryWrapper<SysParamsEntity>().in("param_code", List.of(paramCodes)))
+                .forEach(param -> values.put(param.getParamCode(), param.getParamValue()));
+        return values;
     }
 
     @Override

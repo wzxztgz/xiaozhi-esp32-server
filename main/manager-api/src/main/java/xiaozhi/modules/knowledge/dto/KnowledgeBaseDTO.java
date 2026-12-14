@@ -62,8 +62,11 @@ public class KnowledgeBaseDTO implements Serializable {
     @Schema(description = "状态(0:禁用 1:启用)")
     private Integer status;
 
-    @Schema(description = "是否发布给全部用户(0否 1是)")
+    @Schema(description = "是否发布(0否 1是)")
     private Integer published;
+
+    @Schema(description = "发布时排除的账号 ID，以逗号分隔")
+    private String excludedUserIds;
 
     @Schema(description = "创建者")
     private Long creator;

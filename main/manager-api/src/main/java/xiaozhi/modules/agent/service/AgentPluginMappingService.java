@@ -20,7 +20,7 @@ public interface AgentPluginMappingService extends IRepository<AgentPluginMappin
      * @param agentId
      * @return
      */
-    List<AgentPluginMapping> agentPluginParamsByAgentId(String agentId);
+    List<AgentPluginMapping> agentPluginParamsByAgentId(String agentId, Long accountId);
 
     /**
      * 找出不属于当前用户、但已经绑在智能体上的知识库插件 ID。

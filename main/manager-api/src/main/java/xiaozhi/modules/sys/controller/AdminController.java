@@ -1,5 +1,6 @@
 package xiaozhi.modules.sys.controller;
 
+import java.util.Arrays;
 import java.util.Map;
 
 import org.apache.shiro.authz.annotation.RequiresPermissions;
@@ -20,6 +21,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.AllArgsConstructor;
 import xiaozhi.common.constant.Constant;
 import xiaozhi.common.page.PageData;
+import xiaozhi.common.utils.ExcludedAccounts;
 import xiaozhi.common.utils.Result;
 import xiaozhi.common.validator.ValidatorUtils;
 import xiaozhi.modules.device.dto.DevicePageUserDTO;
@@ -52,6 +54,7 @@ public class AdminController {
     @Parameters({
             @Parameter(name = "username", description = "用户名", required = false),
             @Parameter(name = "mobile", description = "用户手机号码", required = false),
+            @Parameter(name = "userIds", description = "逗号分隔的用户 ID", required = false),
             @Parameter(name = "accountType", description = "账号类型 0普通账号 1语音绑定账号", required = false),
             @Parameter(name = "allowLogin", description = "是否允许登录 0禁止 1允许", required = false),
             @Parameter(name = Constant.PAGE, description = "当前页码，从1开始", required = true),
@@ -62,6 +65,10 @@ public class AdminController {
         AdminPageUserDTO dto = new AdminPageUserDTO();
         dto.setUsername((String) params.get("username"));
         dto.setMobile((String) params.get("mobile"));
+        String userIds = ExcludedAccounts.normalize((String) params.get("userIds"));
+        if (!userIds.isEmpty()) {
+            dto.setUserIds(Arrays.stream(userIds.split(",")).map(Long::valueOf).toList());
+        }
         dto.setAccountType(parseOptionalInt(params.get("accountType")));
         dto.setAllowLogin(parseOptionalInt(params.get("allowLogin")));
         dto.setLimit((String) params.get(Constant.LIMIT));

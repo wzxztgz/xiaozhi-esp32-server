@@ -227,6 +227,12 @@
         aria-describedby="common-prompt-help"
         show-word-limit
       />
+      <excluded-accounts-select
+        v-if="commonPromptVisible && commonPromptReady"
+        v-model="commonPromptExcludedUserIds"
+        input-id="common-prompt-excluded-accounts"
+        :disabled="commonPromptSaving"
+      />
       <template slot="footer">
         <el-button :disabled="commonPromptSaving" @click="commonPromptVisible = false">
           {{ $t('button.cancel') }}
@@ -248,6 +254,7 @@ import HeaderBar from "@/components/HeaderBar.vue";
 import ParamDialog from "@/components/ParamDialog.vue";
 import VersionFooter from "@/components/VersionFooter.vue";
 import CustomButton from "@/components/CustomButton.vue";
+import ExcludedAccountsSelect from "@/components/ExcludedAccountsSelect.vue";
 
 const TOP_GROUP_ORDER = ['server', 'plugins', 'log', 'session_state', 'general'];
 const FETCH_LIMIT = 500;
@@ -257,7 +264,7 @@ const SERVER_SUB_ORDER = [
 ];
 
 export default {
-  components: { HeaderBar, ParamDialog, VersionFooter, CustomButton },
+  components: { HeaderBar, ParamDialog, VersionFooter, CustomButton, ExcludedAccountsSelect },
   data() {
     return {
       searchCode: "",
@@ -267,6 +274,7 @@ export default {
       dialogVisible: false,
       dialogTitle: "",
       commonPrompt: "",
+      commonPromptExcludedUserIds: "",
       commonPromptVisible: false,
       commonPromptLoading: false,
       commonPromptReady: false,
@@ -447,7 +455,9 @@ export default {
       this.commonPromptReady = false;
       this.commonPromptLoading = true;
       try {
-        this.commonPrompt = await Api.admin.getCommonPrompt();
+        const settings = await Api.admin.getCommonPrompt();
+        this.commonPrompt = settings.prompt;
+        this.commonPromptExcludedUserIds = settings.excludedUserIds || '';
         this.commonPromptReady = true;
       } catch (error) {
         this.$message.error(error?.data?.msg || this.$t('paramManagement.commonPromptLoadFailed'));
@@ -459,7 +469,10 @@ export default {
       if (!this.commonPromptReady || this.commonPromptSaving) return;
       this.commonPromptSaving = true;
       try {
-        await Api.admin.saveCommonPrompt(this.commonPrompt);
+        await Api.admin.saveCommonPrompt({
+          prompt: this.commonPrompt,
+          excludedUserIds: this.commonPromptExcludedUserIds
+        });
         this.commonPromptVisible = false;
         this.$message.success(this.$t('paramManagement.commonPromptSaved'));
       } catch (error) {

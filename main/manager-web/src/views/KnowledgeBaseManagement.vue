@@ -82,6 +82,9 @@
                   </div>
                   <div v-if="isSuperAdmin" class="kb-publish-row" @click.stop>
                     <span v-if="kb.published === 1" class="kb-published-tag">{{ $t('knowledgeBaseManagement.published') }}</span>
+                    <button v-if="kb.published === 1" type="button" class="kb-publish-btn" @click.stop="openPublishDialog(kb)">
+                      {{ $t('accountExclusions.label') }}
+                    </button>
                     <button type="button" class="kb-publish-btn" @click.stop="togglePublish(kb)">
                       {{ kb.published === 1 ? $t('knowledgeBaseManagement.unpublish') : $t('knowledgeBaseManagement.publish') }}
                     </button>
@@ -288,6 +291,30 @@
       </div>
     </CustomDialog>
 
+    <el-dialog
+      :title="$t(publishTarget && publishTarget.published === 1 ? 'accountExclusions.label' : 'knowledgeBaseManagement.publish')"
+      :visible.sync="publishDialogVisible"
+      width="min(540px, 92vw)"
+      :close-on-click-modal="false"
+      :show-close="!publishSaving"
+      :close-on-press-escape="!publishSaving"
+    >
+      <strong v-if="publishTarget">{{ publishTarget.name }}</strong>
+      <excluded-accounts-select
+        v-if="publishDialogVisible"
+        v-model="publishExcludedUserIds"
+        input-id="knowledge-base-excluded-accounts"
+        help-key="accountExclusions.knowledgeBaseHelp"
+        :disabled="publishSaving"
+      />
+      <template slot="footer">
+        <el-button :disabled="publishSaving" @click="publishDialogVisible = false">{{ $t('button.cancel') }}</el-button>
+        <el-button type="primary" :loading="publishSaving" @click="savePublishSettings">
+          {{ $t(publishTarget && publishTarget.published === 1 ? 'button.save' : 'knowledgeBaseManagement.publish') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-footer>
       <version-footer />
     </el-footer>
@@ -304,13 +331,18 @@ import ManualIcon from "@/components/ManualIcon.vue";
 import CustomDialog from "@/components/CustomDialog.vue";
 import CustomPagination from "@/components/CustomPagination.vue";
 import CustomButton from "@/components/CustomButton.vue";
+import ExcludedAccountsSelect from "@/components/ExcludedAccountsSelect.vue";
 import { mapState } from "vuex";
 
 export default {
-  components: { HeaderBar, VersionFooter, KnowledgeBaseDialog, KnowledgeBaseItem, ManualIcon, CustomDialog, CustomPagination, CustomButton },
+  components: { HeaderBar, VersionFooter, KnowledgeBaseDialog, KnowledgeBaseItem, ManualIcon, CustomDialog, CustomPagination, CustomButton, ExcludedAccountsSelect },
   data() {
     return {
       knowledgeBases: [],
+      publishDialogVisible: false,
+      publishTarget: null,
+      publishExcludedUserIds: '',
+      publishSaving: false,
       selectedKb: null,
       searchKbName: '',
       loading: false,
@@ -452,36 +484,69 @@ export default {
       this.dialogVisible = true;
     },
 
-    togglePublish(kb) {
-      const publishing = kb.published !== 1;
-      if (publishing && kb.status !== 1) {
+    openPublishDialog(kb) {
+      if (this.publishSaving) return;
+      if (kb.published !== 1 && kb.status !== 1) {
         this.$message.warning(this.$t('knowledgeBaseManagement.publishRequiresEnabled'));
         return;
       }
-      const message = publishing
-        ? this.$t('knowledgeBaseManagement.publishConfirm')
-        : this.$t('knowledgeBaseManagement.unpublishConfirm');
-      this.$confirm(message, this.$t('message.warning'), {
+      this.publishTarget = kb;
+      this.publishExcludedUserIds = kb.excludedUserIds || '';
+      this.publishDialogVisible = true;
+    },
+
+    savePublishSettings() {
+      if (!this.publishTarget || this.publishSaving) return;
+      const editing = this.publishTarget.published === 1;
+      const successKey = editing
+        ? 'accountExclusions.saved'
+        : 'knowledgeBaseManagement.publishSuccess';
+      const data = { excludedUserIds: this.publishExcludedUserIds };
+      if (!editing) data.published = 1;
+      this.updatePublication(this.publishTarget, data, successKey);
+    },
+
+    togglePublish(kb) {
+      if (this.publishSaving) return;
+      if (kb.published !== 1) {
+        this.openPublishDialog(kb);
+        return;
+      }
+      this.$confirm(this.$t('knowledgeBaseManagement.unpublishConfirm'), this.$t('message.warning'), {
         confirmButtonText: this.$t('knowledgeBaseDialog.confirm'),
         cancelButtonText: this.$t('knowledgeBaseDialog.cancel'),
         type: 'warning'
       }).then(() => {
-        Api.knowledgeBase.publishKnowledgeBase(kb.datasetId, publishing ? 1 : 0, (res) => {
-          if (res.data && res.data.code === 0) {
-            kb.published = publishing ? 1 : 0;
-            if (this.selectedKb && this.selectedKb.datasetId === kb.datasetId) {
-              this.selectedKb = { ...this.selectedKb, published: kb.published };
-            }
-            this.$message.success(publishing
-              ? this.$t('knowledgeBaseManagement.publishSuccess')
-              : this.$t('knowledgeBaseManagement.unpublishSuccess'));
-          } else {
-            this.$message.error(res.data?.msg || this.$t('knowledgeBaseManagement.publishFailed'));
-          }
-        }, (err) => {
-          this.$message.error(err?.data?.msg || this.$t('knowledgeBaseManagement.publishFailed'));
-        });
+        if (!this.publishSaving) {
+          this.updatePublication(kb, { published: 0 }, 'knowledgeBaseManagement.unpublishSuccess');
+        }
       }).catch(() => {});
+    },
+
+    updatePublication(kb, data, successKey) {
+      this.publishSaving = true;
+      const onError = err => {
+        this.publishSaving = false;
+        this.$message.error(err?.data?.msg || this.$t('knowledgeBaseManagement.publishFailed'));
+      };
+      Api.knowledgeBase.publishKnowledgeBase(kb.datasetId, data, res => {
+        if (res.data?.code !== 0) {
+          onError(res);
+          return;
+        }
+        const { published, excludedUserIds } = res.data.data;
+        const row = this.knowledgeBases.find(item => item.datasetId === kb.datasetId);
+        if (row) {
+          this.$set(row, 'published', published);
+          this.$set(row, 'excludedUserIds', excludedUserIds);
+        }
+        if (this.selectedKb?.datasetId === kb.datasetId) {
+          this.selectedKb = { ...this.selectedKb, published, excludedUserIds };
+        }
+        this.publishSaving = false;
+        this.publishDialogVisible = false;
+        this.$message.success(this.$t(successKey));
+      }, onError);
     },
 
     handleStatusChange(kb) {
@@ -1183,6 +1248,7 @@ export default {
 
 .kb-publish-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   margin-top: 10px;

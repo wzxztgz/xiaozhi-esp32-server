@@ -29,6 +29,7 @@ public class VoiceCallClient {
 
     public static final String PARAM_PREFIX = "voice_call.";
     private static final String VERSION = "1.0.0";
+    private static final String CALL_PATH = "/v1/voice-calls";
     private static final int DEFAULT_TIMEOUT_MS = 5000;
     private static final long RETRY_BUDGET_MS = 8000;
     private static final long[] BACKOFF_MS = { 1000, 2000 };
@@ -60,19 +61,28 @@ public class VoiceCallClient {
         String token = param("token");
         URI uri;
         HttpRequest.BodyPublisher body;
+        if (StringUtils.isBlank(token)) {
+            return configurationError(requestId, "missing_token");
+        }
         try {
             String baseUrl = param("base_url");
-            uri = URI.create((baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl)
-                    + "/v1/voice-calls");
-            if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null
-                    || uri.getRawQuery() != null || uri.getRawFragment() != null || StringUtils.isBlank(token)) {
-                return new CallResponse("CONFIG_ERROR", null, null);
+            String trimmedBaseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+            URI base = URI.create(trimmedBaseUrl);
+            if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null || base.getUserInfo() != null
+                    || base.getRawQuery() != null || base.getRawFragment() != null) {
+                return configurationError(requestId, "invalid_https_base_url");
             }
+            if (base.getPath().endsWith(CALL_PATH)) {
+                return configurationError(requestId, "base_url_contains_call_path");
+            }
+            uri = URI.create(trimmedBaseUrl + CALL_PATH);
             body = HttpRequest.BodyPublishers.ofByteArray(objectMapper.writeValueAsBytes(Map.of(
                     "version", VERSION, "request_id", requestId, "mode", mode, "account_id", accountId,
                     "mac", mac, "nickname", nickname, "targets", targets)));
-        } catch (IllegalArgumentException | JsonProcessingException e) {
-            return new CallResponse("CONFIG_ERROR", null, null);
+        } catch (IllegalArgumentException e) {
+            return configurationError(requestId, "invalid_base_url");
+        } catch (JsonProcessingException e) {
+            return configurationError(requestId, "request_serialization_failed");
         }
 
         int timeoutMs = timeoutMs();
@@ -93,6 +103,10 @@ public class VoiceCallClient {
                         .build();
                 HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
                 result = parse(response, requestId);
+                if (!"OK".equals(result.code())) {
+                    log.warn("voice_call upstream failure: requestId={} attempt={} status={} code={}",
+                            requestId, attempt + 1, response.statusCode(), result.code());
+                }
                 if (response.statusCode() != 429 && response.statusCode() != 503
                         && !"COMMIT_UNCERTAIN".equals(result.code())) {
                     return result;
@@ -100,12 +114,13 @@ public class VoiceCallClient {
                 retryAfterMs = retryAfterMs(response);
             } catch (IOException e) {
                 result = uncertain();
-                log.warn("voice_call transport failure: requestId={} attempt={}", requestId, attempt + 1);
+                log.warn("voice_call transport failure: requestId={} attempt={} cause={}",
+                        requestId, attempt + 1, e.getClass().getSimpleName());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return uncertain();
             } catch (IllegalArgumentException e) {
-                return new CallResponse("CONFIG_ERROR", null, null);
+                return configurationError(requestId, "invalid_http_request");
             }
 
             if (attempt == BACKOFF_MS.length) {
@@ -130,7 +145,7 @@ public class VoiceCallClient {
         try {
             JsonNode root = objectMapper.readTree(response.body());
             if (root != null && root.isObject() && VERSION.equals(root.path("version").asText())
-                    && root.path("code").isTextual() && !root.path("code").asText().isBlank()) {
+                    && root.path("code").isTextual() && root.path("code").asText().matches("[A-Z][A-Z0-9_]{0,79}")) {
                 String code = root.path("code").asText();
                 if (!"OK".equals(code) && status >= 400) {
                     return new CallResponse(code, root.path("message").asText(null), root.get("data"));
@@ -144,11 +159,18 @@ public class VoiceCallClient {
             log.warn("voice_call invalid response: requestId={} status={}", requestId, status);
         }
         return switch (status) {
+            case 401, 403 -> new CallResponse("UNAUTHORIZED", null, null);
+            case 404 -> new CallResponse("UPSTREAM_NOT_FOUND", null, null);
             case 429 -> new CallResponse("RATE_LIMITED", null, null);
             default -> status >= 400 && status < 500
                     ? new CallResponse("SERVICE_ERROR", null, null)
                     : uncertain();
         };
+    }
+
+    private static CallResponse configurationError(String requestId, String reason) {
+        log.warn("voice_call configuration failure: requestId={} reason={}", requestId, reason);
+        return new CallResponse("CONFIG_ERROR", null, null);
     }
 
     private static boolean validCallData(JsonNode data) {

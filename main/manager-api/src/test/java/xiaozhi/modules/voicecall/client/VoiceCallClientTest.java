@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.net.URI;
@@ -17,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +27,41 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import xiaozhi.modules.sys.service.SysParamsService;
 
 class VoiceCallClientTest {
+
+    @ParameterizedTest
+    @CsvSource({
+            "http://calls.example.com, backend-token",
+            "https://calls.example.com/v1/voice-calls, backend-token",
+            "https://calls.example.com, ''"
+    })
+    void rejectsInvalidConfigurationWithoutSendingTheRequest(String baseUrl, String token) {
+        SysParamsService params = mock(SysParamsService.class);
+        when(params.getValue("voice_call.base_url", true)).thenReturn(baseUrl);
+        when(params.getValue("voice_call.token", true)).thenReturn(token);
+        HttpClient transport = mock(HttpClient.class);
+
+        VoiceCallClient client = new VoiceCallClient(params, new ObjectMapper(), transport);
+        assertEquals("CONFIG_ERROR", createCall(client).code());
+        verifyNoInteractions(transport);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"401, UNAUTHORIZED", "403, UNAUTHORIZED", "404, UPSTREAM_NOT_FOUND"})
+    @SuppressWarnings("unchecked")
+    void classifiesGatewayRejectionsWithoutTheVoiceCallEnvelope(int status, String code) throws Exception {
+        SysParamsService params = mock(SysParamsService.class);
+        when(params.getValue("voice_call.base_url", true)).thenReturn("https://calls.example.com");
+        when(params.getValue("voice_call.token", true)).thenReturn("backend-token");
+        HttpClient transport = mock(HttpClient.class);
+        HttpResponse<String> error = mock(HttpResponse.class);
+        when(error.statusCode()).thenReturn(status);
+        when(error.body()).thenReturn("<html>gateway error</html>");
+        when(transport.<String>send(any(), any())).thenReturn(error);
+
+        VoiceCallClient client = new VoiceCallClient(params, new ObjectMapper(), transport);
+        assertEquals(code, createCall(client).code());
+        verify(transport).send(any(), any());
+    }
 
     @Test
     @SuppressWarnings("unchecked")
@@ -49,9 +87,7 @@ class VoiceCallClientTest {
         when(transport.<String>send(any(), any())).thenReturn(uncertain, accepted);
 
         VoiceCallClient client = new VoiceCallClient(params, new ObjectMapper(), transport);
-        VoiceCallClient.CallResponse result = client.createCall("call-a", "direct", "10",
-                "02:00:00:00:00:01", "小星", List.of(
-                        Map.of("account_id", "20", "mac", "02:00:00:00:00:02", "nickname", "小蓝")));
+        VoiceCallClient.CallResponse result = createCall(client);
         assertEquals("OK", result.code());
         assertEquals("accepted-a", result.data().path("call_id").asText());
 
@@ -63,5 +99,10 @@ class VoiceCallClientTest {
         assertEquals("POST", first.method());
         assertEquals("Bearer test-only-token", first.headers().firstValue("Authorization").orElseThrow());
         assertSame(first.bodyPublisher().orElseThrow(), retry.bodyPublisher().orElseThrow());
+    }
+
+    private static VoiceCallClient.CallResponse createCall(VoiceCallClient client) {
+        return client.createCall("call-a", "direct", "10", "02:00:00:00:00:01", "小星",
+                List.of(Map.of("account_id", "20", "mac", "02:00:00:00:00:02", "nickname", "小蓝")));
     }
 }

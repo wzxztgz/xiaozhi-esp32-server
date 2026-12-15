@@ -544,6 +544,11 @@ public class VoiceMsgServiceImpl implements VoiceMsgService {
             case "CALLER_NOT_READY" -> "本机语聊连接尚未就绪，请稍后再试。";
             case "CALLER_BUSY" -> "本机正在通话中。";
             case "COMMIT_UNCERTAIN" -> "现在还确认不了呼叫结果。";
+            case "CONFIG_ERROR" -> "语聊服务配置有误，请联系管理员。";
+            case "UNAUTHORIZED" -> "语聊服务鉴权失败，请联系管理员。";
+            case "UPSTREAM_NOT_FOUND" -> "语聊呼叫接口地址有误，请联系管理员。";
+            case "RATE_LIMITED" -> "呼叫太频繁了，请稍后再试。";
+            case "REQUEST_CONFLICT" -> "本次呼叫信息已变更，请重新发起呼叫。";
             default -> "语聊服务暂不可用，请稍后再试。";
         };
         return buildPrepareVO(response.code(), message, true, null);

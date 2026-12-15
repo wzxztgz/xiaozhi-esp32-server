@@ -67,6 +67,25 @@ async def send_voice_msg_event(conn: "ConnectionHandler", action: str, **fields:
         return False
 
 
+async def send_voice_call_result(conn: "ConnectionHandler", data: Dict[str, Any]) -> bool:
+    """向主叫下发受理回执，媒体授权由语聊服务通过 MQTT 下发。"""
+    ws = getattr(conn, "websocket", None)
+    if ws is None:
+        return False
+    metadata = {"call_id": data["call_id"]}
+    if isinstance(data.get("expires_at"), str):
+        metadata["expires_at"] = data["expires_at"]
+    payload = {"type": "voice_call", "action": "call_result", "code": "OK", "data": metadata}
+    if session_id := getattr(conn, "session_id", None):
+        payload["session_id"] = session_id
+    try:
+        await ws.send(json.dumps(payload, ensure_ascii=False))
+        return True
+    except Exception as exc:
+        logger.bind(tag=TAG).warning(f"发送语聊呼叫回执失败: {type(exc).__name__}")
+        return False
+
+
 def format_incoming_messages_context(data: Optional[Dict[str, Any]]) -> Optional[str]:
     """提取收到留言提醒时的非敏感标识（message_id / sender_account_id / sender_nickname），供后续用户口头确认收听时关联上下文"""
     if not isinstance(data, dict):
@@ -194,9 +213,12 @@ def _append_dialogue(
 
 
 def _format_http_request(request: httpx.Request) -> str:
-    """记录实际发出的方法、URL、全部 header 和 body。"""
+    """记录请求并隐藏鉴权头。"""
     body = request.content.decode("utf-8", errors="replace")
-    headers = {key: value for key, value in request.headers.items()}
+    headers = {
+        key: "[redacted]" if key.lower() == "authorization" else value
+        for key, value in request.headers.items()
+    }
     return (
         f"method={request.method} url={request.url} "
         f"headers={json.dumps(headers, ensure_ascii=False)} body={body}"
@@ -211,13 +233,16 @@ def _format_http_response(response: httpx.Response) -> str:
     )
 
 
-async def _post_json(client: httpx.AsyncClient, url: str, payload: Dict[str, Any], request_log: Dict[str, str], headers=None):
+async def _post_json(
+    client: httpx.AsyncClient, url: str, payload: Dict[str, Any], request_log: Dict[str, str],
+    headers=None, timeout_seconds: float = 10.0,
+):
     request = client.build_request(
         "POST",
         url,
         json=payload,
         headers=headers,
-        timeout=httpx.Timeout(10.0, connect=3.0),
+        timeout=httpx.Timeout(timeout_seconds, connect=3.0),
     )
     request_log["text"] = _format_http_request(request)
     logger.bind(tag=TAG).info(f"留言接口请求: {request_log['text']}")
@@ -225,7 +250,7 @@ async def _post_json(client: httpx.AsyncClient, url: str, payload: Dict[str, Any
 
 
 async def post_manager_voice_msg_api(
-    conn: "ConnectionHandler", endpoint: str, payload: Dict[str, Any]
+    conn: "ConnectionHandler", endpoint: str, payload: Dict[str, Any], *, timeout_seconds: float = 10.0
 ) -> Optional[Dict[str, Any]]:
     """优先复用 ManageApiClient 单例请求 manager-api；单测或未初始化单例时回退读取 conn.config['manager-api']"""
     from config.manage_api_client import DeviceBindException, DeviceNotFoundException, ManageApiClient, ManageApiError
@@ -235,7 +260,9 @@ async def post_manager_voice_msg_api(
         request_log = {"text": ""}
         try:
             async with ManageApiClient._instance._build_client() as client:
-                response = await _post_json(client, endpoint.lstrip("/"), payload, request_log)
+                response = await _post_json(
+                    client, endpoint.lstrip("/"), payload, request_log, timeout_seconds=timeout_seconds
+                )
                 logger.bind(tag=TAG).info(
                     f"留言接口响应: {request_log['text']} {_format_http_response(response)}"
                 )
@@ -277,7 +304,7 @@ async def post_manager_voice_msg_api(
     request_log = {"text": ""}
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), trust_env=False) as client:
-            response = await _post_json(client, url, payload, request_log, headers)
+            response = await _post_json(client, url, payload, request_log, headers, timeout_seconds)
             logger.bind(tag=TAG).info(
                 f"留言接口响应: {request_log['text']} {_format_http_response(response)}"
             )

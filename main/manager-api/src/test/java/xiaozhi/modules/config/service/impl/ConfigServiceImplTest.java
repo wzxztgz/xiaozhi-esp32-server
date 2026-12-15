@@ -343,6 +343,23 @@ class ConfigServiceImplTest {
         assertFalse(built.containsKey("voice_call"));
     }
 
+    @Test
+    void voiceCallEnablesTheCallToolWithoutRemovingTheLegacyToolWhenDisabled() {
+        SysParamsService params = mock(SysParamsService.class);
+        ConfigServiceImpl service = newService(params, mock(RedisUtils.class));
+        Map<String, Object> plugins = new HashMap<>();
+
+        ReflectionTestUtils.invokeMethod(service, "applyVoiceCallDefault", plugins);
+        assertFalse(plugins.containsKey("call_device"));
+        plugins.put("call_device", "{}");
+        ReflectionTestUtils.invokeMethod(service, "applyVoiceCallDefault", plugins);
+        assertEquals("{}", plugins.get("call_device"));
+
+        when(params.getValue("voice_call.enabled", true)).thenReturn("true");
+        ReflectionTestUtils.invokeMethod(service, "applyVoiceCallDefault", plugins);
+        assertEquals("{\"use_voice_call\":true}", plugins.get("call_device"));
+    }
+
     private static SysParamsDTO parameter(String code, String value, String type) {
         SysParamsDTO parameter = new SysParamsDTO();
         parameter.setParamCode(code);

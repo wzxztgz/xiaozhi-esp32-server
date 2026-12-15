@@ -2,6 +2,7 @@
 import httpx
 from config.logger import setup_logging
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
+from plugins_func.functions.send_voice_message import prepare_voice_call
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,18 +18,23 @@ call_device_function_desc = {
         "description": (
             "用于设备之间建立语音通话连接。"
             "当用户说出以下意图时调用此工具：\n"
-            "1. 主动呼叫：用户说”呼叫XX/打电话给XX/连线XX/打给XX/帮我呼叫XX”时调用，nickname取XX。"
-            "例如：”呼叫张三”→nickname=”张三”、”帮我连线小陈”→nickname=”小陈”；\n"
+            "1. 主动呼叫：用户说“呼叫XX/打电话给XX/连线XX/打给XX/帮我呼叫XX”时调用。"
+            "例如：“呼叫张三”→nicknames=[\"张三\"]，“呼叫小蓝和土豆”→nicknames=[\"小蓝\",\"土豆\"]。\n"
             "2. 接听来电：系统刚提示”您收到来自XX的来电，是否接听？”后，用户说”接听/接通/同意接听/同意连线/同意对话”时调用，"
-            "nickname取提示中的XX。\n"
+            "nicknames填提示中的来电人，answer=true。\n"
             "如果用户输入不是明确接听，也不是明确拒绝，不得调用call_device，必须先追问一次"
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "nickname": {"type": "string", "description": "目标设备的备注名，例如：小陈、小翁"},
+                "nicknames": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "要呼叫的好友称呼列表，例如 [\"小陈\"]",
+                },
+                "answer": {"type": "boolean", "description": "用户明确接听已有来电时为 true，主动呼叫时省略"},
             },
-            "required": ["nickname"],
+            "required": ["nicknames"],
         },
     },
 }
@@ -49,7 +55,21 @@ def _is_answering(conn: "ConnectionHandler") -> bool:
 
 
 @register_function("call_device", call_device_function_desc, ToolType.SYSTEM_CTL)
-async def call_device(conn: "ConnectionHandler", nickname: str):
+async def call_device(
+    conn: "ConnectionHandler", nickname: str = "", nicknames: list[str] | None = None, answer: bool | None = None
+):
+    call_config = conn.config.get("plugins", {}).get("call_device")
+    pending_legacy_call = _is_answering(conn)
+    names = nicknames if nicknames is not None else [nickname]
+    if isinstance(call_config, dict) and call_config.get("use_voice_call") is True:
+        if answer is not True:
+            return await prepare_voice_call(conn, names)
+        if not pending_legacy_call:
+            return _failed_reply("请通过设备的来电提示接听。")
+
+    if not isinstance(names, list) or len(names) != 1 or not isinstance(names[0], str) or not names[0].strip():
+        return _failed_reply("请告诉我要呼叫哪一位好友。")
+    nickname = names[0].strip()
     caller_mac = conn.headers.get("device-id")
     if not caller_mac:
         return _failed_reply("无法获取本机MAC地址")
@@ -64,8 +84,8 @@ async def call_device(conn: "ConnectionHandler", nickname: str):
     headers = {"Authorization": f"Bearer {api_secret}"}
 
     # 区分是主动呼叫还是接听来电
-    is_answer = _is_answering(conn)
-    params = {"callerMac": caller_mac, "nickname": nickname}   
+    is_answer = pending_legacy_call and answer is not False
+    params = {"callerMac": caller_mac, "nickname": nickname}
     if is_answer:
         params["answer"] = "true"
 

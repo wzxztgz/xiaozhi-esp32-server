@@ -1,7 +1,8 @@
-"""用 Function Call 发起好友留言和删除，确认回复由服务端处理。"""
+"""处理好友留言、呼叫和删除，并在服务端消费确认回复。"""
 import re
 import time
 import unicodedata
+import uuid
 from collections import Counter
 from dataclasses import dataclass
 from typing import List, TYPE_CHECKING
@@ -10,6 +11,7 @@ from config.logger import setup_logging
 from core.handle.voice_msg_helper import (
     get_device_mac,
     post_manager_voice_msg_api,
+    send_voice_call_result,
     send_voice_msg_event,
     speak_direct_text,
 )
@@ -23,6 +25,7 @@ logger = setup_logging()
 CONFIRM_TIMEOUT_SECONDS = 60
 PREPARE_ENDPOINT = "/device/voice-msg/messages/prepare"
 REMOVE_ENDPOINT = "/device/voice-msg/friends/remove"
+CALL_ENDPOINT = "/device/voice-call/calls/prepare"
 
 # 保持 Schema 极简且完全静态，确保大模型每轮对话 KV 前缀缓存稳定命中，不影响日常对话响应延迟
 SEND_VOICE_MESSAGE_FUNCTION_DESC = {
@@ -81,7 +84,7 @@ class FriendConfirmation:
         if len(labels) > 45:
             return f"有多位好友符合{query}，请直接说要选的好友手机号后四位，或说取消。"
         missing = "。还有好友的尾号无法区分" if len(suffixes) < len(candidates) else ""
-        action = "删除" if self.endpoint == REMOVE_ENDPOINT else "发留言给"
+        action = {REMOVE_ENDPOINT: "删除", CALL_ENDPOINT: "呼叫"}.get(self.endpoint, "发留言给")
         return f"{query}匹配到多位好友，可区分的手机号尾号有{labels}{missing}。请说要{action}的那位好友的手机号后四位，或说取消。"
 
 
@@ -131,6 +134,13 @@ async def remove_voice_message_friend(conn: "ConnectionHandler", nickname: str):
     return await _start_friend_operation(conn, REMOVE_ENDPOINT, [nickname.strip()])
 
 
+async def prepare_voice_call(conn: "ConnectionHandler", nicknames):
+    target_nicknames = _clean_nicknames(nicknames)
+    if not target_nicknames:
+        return ActionResponse(action=Action.RESPONSE, response="请告诉我要呼叫哪位好友。")
+    return await _start_friend_operation(conn, CALL_ENDPOINT, target_nicknames)
+
+
 async def _start_friend_operation(conn, endpoint, nicknames):
     sender_mac = get_device_mac(conn)
     if not sender_mac:
@@ -140,7 +150,10 @@ async def _start_friend_operation(conn, endpoint, nicknames):
     if pending and time.monotonic() < pending.expires_at:
         return ActionResponse(action=Action.RESPONSE, response=pending.prompt())
     conn.voice_msg_confirmation = None
-    response = await _request_friend_operation(conn, endpoint, {"senderMac": sender_mac, "nicknames": nicknames})
+    payload = {"senderMac": sender_mac, "nicknames": nicknames}
+    if endpoint == CALL_ENDPOINT:
+        payload["requestId"] = f"call-{uuid.uuid4().hex}"
+    response = await _request_friend_operation(conn, endpoint, payload)
     return ActionResponse(action=Action.RESPONSE, response=response)
 
 
@@ -151,44 +164,57 @@ async def _request_friend_operation(conn, endpoint, payload):
     try:
         return await _perform_friend_operation(conn, endpoint, payload)
     except Exception as exc:
-        logger.bind(tag=TAG).error(f"处理留言好友操作失败: {exc}")
+        logger.bind(tag=TAG).error(f"处理好友操作失败: endpoint={endpoint} err={exc}")
         return "现在还确认不了结果。"
     finally:
         conn.voice_msg_request_in_flight = False
 
 
 async def _perform_friend_operation(conn, endpoint, payload):
-    resp_data = await post_manager_voice_msg_api(conn, endpoint, payload)
+    if endpoint == CALL_ENDPOINT:
+        resp_data = await post_manager_voice_msg_api(conn, endpoint, payload, timeout_seconds=30.0)
+    else:
+        resp_data = await post_manager_voice_msg_api(conn, endpoint, payload)
     if not isinstance(resp_data, dict):
-        return "留言服务暂不可用，请稍后再试。"
+        return "语聊服务暂不可用，请稍后再试。" if endpoint == CALL_ENDPOINT else "留言服务暂不可用，请稍后再试。"
 
     code = resp_data.get("code") or "INTERNAL"
     message = resp_data.get("message") or ""
-    batch_data = resp_data.get("data")
+    data = resp_data.get("data")
 
     if code == "CONFIRM_REQUIRED":
-        for query, candidates in batch_data["choices"].items():
+        for query, candidates in data["choices"].items():
             if len(candidates) > 1 and not unique_suffixes(candidates):
                 return f"有多位好友符合{query}，手机号尾号无法区分。这次操作已取消。"
         pending = FriendConfirmation(
             endpoint,
-            {**payload, "confirmedSenderAccountId": batch_data["senderAccountId"]},
-            batch_data["choices"].copy(),
-            batch_data["resolved"].copy(),
+            {**payload, "confirmedSenderAccountId": data["senderAccountId"]},
+            data["choices"].copy(),
+            data["resolved"].copy(),
             time.monotonic() + CONFIRM_TIMEOUT_SECONDS,
         )
         conn.voice_msg_confirmation = pending
         return pending.prompt()
 
+    if endpoint == CALL_ENDPOINT:
+        if code != "OK":
+            return message or "语聊服务暂不可用，请稍后再试。"
+        call_id = data.get("call_id") if isinstance(data, dict) else None
+        if not isinstance(call_id, str) or not call_id.strip():
+            return "现在还确认不了呼叫结果。"
+        if not await send_voice_call_result(conn, data):
+            return "呼叫已提交，但本机暂未收到呼叫信息。"
+        return message or "呼叫已发起，请等待对方接听。"
+
     # 申请到合法上传授权时，先将返回接口数据（含 batch_id 与单次 upload 授权）通过 WebSocket 原样转发给设备端
     if (endpoint == PREPARE_ENDPOINT and code == "OK"
-            and isinstance(batch_data, dict) and isinstance(batch_data.get("upload"), dict)):
+            and isinstance(data, dict) and isinstance(data.get("upload"), dict)):
         await send_voice_msg_event(
             conn,
             "upload_auth",
             code="OK",
             message=message or "你可以发送这条留言了。",
-            data=batch_data,
+            data=data,
         )
         return message or "你可以发送这条留言了。"
 
@@ -203,7 +229,10 @@ async def handle_friend_confirmation(conn, text, stop_upstream=None):
     from core.handle.voice_activation import compact_text, digits_from_text, spoken_digits_only, unwrap_user_text
 
     reply = compact_text(unicodedata.normalize("NFKC", unwrap_user_text(text)))
-    cancel = reply in {"取消", "算了", "不要了", "取消发送", "不发了", "不要发了", "取消删除", "不删了", "别删了"}
+    cancel = reply in {
+        "取消", "算了", "不要了", "取消发送", "不发了", "不要发了", "取消删除", "不删了", "别删了",
+        "取消呼叫", "不打了", "不呼叫了",
+    }
     suffix_reply = re.fullmatch(
         r"(?:选)?(?:(?:手机(?:号|号码)?)?(?:尾号|后四位)(?:是|为)?)?(.+?)(?:的那位|的那个|的|那位|那个)?",
         reply,

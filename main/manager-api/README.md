@@ -22,6 +22,8 @@ Vue 3.x
 
 在智控台的参数管理中配置 `voice_call.base_url`（语聊服务 HTTPS 根地址）、`voice_call.token`（后台 Bearer 凭据）和 `voice_call.timeout_ms`（默认 5000 毫秒），再开启 `voice_call.enabled`。好友查询沿用 `voice_message.*` 配置。语聊服务的协议见[语聊服务后台接口](../../docs/voice-call-backend-api.md)。
 
+启用意图识别的角色会自动下发呼叫工具。部署更新后的 manager-api 和 xiaozhi-server 后，让设备重新连接以加载工具配置。
+
 语音服务使用内部服务凭据调用 `POST /device/voice-call/calls/prepare`。请求格式沿用留言的 `senderMac` 和 `nicknames`，另加由调用方为本次呼叫生成的 `requestId`。
 
 ```json

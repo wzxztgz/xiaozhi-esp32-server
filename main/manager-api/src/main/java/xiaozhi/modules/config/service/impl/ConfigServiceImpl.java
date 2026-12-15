@@ -90,6 +90,7 @@ public class ConfigServiceImpl implements ConfigService {
             "你的和风天气api密钥");
     private static final String VOICE_MSG_PLUGIN = "send_voice_message";
     private static final String VOICE_MSG_REMOVE_FRIEND_PLUGIN = "remove_voice_message_friend";
+    private static final String VOICE_CALL_PLUGIN = "call_device";
     private static final String VOICE_MSG_PARAM_PREFIX = "voice_message.";
     private static final String VOICE_MSG_TOKEN_PARAM = "voice_message.token";
 
@@ -333,6 +334,7 @@ public class ConfigServiceImpl implements ConfigService {
             applyWebSearchDefault(pluginParams);
             applyWeatherDefault(pluginParams);
             applyVoiceMessageDefault(pluginParams);
+            applyVoiceCallDefault(pluginParams);
             if (!pluginParams.isEmpty()) {
                 result.put("plugins", pluginParams);
             }
@@ -671,6 +673,13 @@ public class ConfigServiceImpl implements ConfigService {
             return true;
         }
         return Boolean.parseBoolean(enabled);
+    }
+
+    private void applyVoiceCallDefault(Map<String, Object> pluginParams) {
+        String enabled = sysParamsService.getValue(VoiceCallClient.PARAM_PREFIX + "enabled", true);
+        if (Boolean.parseBoolean(StringUtils.trimToEmpty(enabled))) {
+            pluginParams.put(VOICE_CALL_PLUGIN, "{\"use_voice_call\":true}");
+        }
     }
 
     private String voiceMessageParam(String suffix) {

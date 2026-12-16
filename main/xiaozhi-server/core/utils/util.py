@@ -314,7 +314,7 @@ def _audio_to_data_stream_inner(
         opus_encoder = OpusEncoderUtils(sample_rate, 1, 60)
     command = [
         AudioSegment.converter, "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-i", str(audio_file_path), "-map", "0:a:0", "-vn",
+        "-protocol_whitelist", "file,pipe", "-i", str(audio_file_path), "-map", "0:a:0", "-vn",
         "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "pipe:1",
     ]
     # A file-backed stderr prevents a blocked pipe and bounds error reads.

@@ -3,6 +3,7 @@
 from typing import Dict, Any
 from ..base import ToolType, ToolDefinition, ToolExecutor
 from plugins_func.register import Action, ActionResponse
+from plugins_func.functions.listennotes_audio import queue_listennotes_episode
 from .mcp_endpoint_handler import call_mcp_endpoint_tool
 
 
@@ -34,10 +35,14 @@ class MCPEndpointExecutor(ToolExecutor):
 
             args_str = json.dumps(arguments) if arguments else "{}"
 
+            sentence_id = conn.sentence_id
             # 调用MCP接入点工具
             result = await call_mcp_endpoint_tool(
                 conn.mcp_endpoint_client, tool_name, args_str
             )
+
+            if tool_name == "listennotes_play_episode":
+                return await queue_listennotes_episode(conn, result, sentence_id)
 
             resultJson = None
             if isinstance(result, str):

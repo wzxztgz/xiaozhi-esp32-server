@@ -94,7 +94,17 @@ async def play_music(conn: "ConnectionHandler", song_name: str):
             config = _netease_audio_config(conn)
             conn.logger.bind(tag=TAG).info(f"缓存未命中，向网易云拉取: {song_name}")
             sentence_id = conn.sentence_id
-            audio_file = await fetch_netease_audio(config, song_name)
+            try:
+                audio_file = await fetch_netease_audio(config, song_name)
+            except Exception as e:
+                conn.logger.bind(tag=TAG).error(
+                    f"网易云音频拉取失败: {type(e).__name__}: {e}"
+                )
+                return ActionResponse(
+                    action=Action.RESPONSE,
+                    result="netease_audio_failed",
+                    response="当前音乐因未授权无法播放，请换一首歌试试。",
+                )
             if (
                 conn.client_abort
                 or conn.sentence_id != sentence_id

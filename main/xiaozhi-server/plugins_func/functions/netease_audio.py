@@ -44,9 +44,8 @@ async def _http_error(response):
     except ValueError:
         payload = None
     raw = _error_text(payload)
-    detail = _ERROR_DETAILS.get(raw) if raw else None
-    if detail is None and raw:
-        detail = raw
+    explanation = _ERROR_DETAILS.get(raw)
+    detail = f"{raw}（{explanation}）" if explanation else raw
     if detail is None and response.status == 404:
         detail = "请检查 URL 是否为 /device/music，并确认 MCP 镜像已更新、设备播放已启用"
     if detail is None and raw_body:

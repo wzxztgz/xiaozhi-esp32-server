@@ -10,9 +10,9 @@
 
 时间均为 RFC 3339 带时区格式，示例地址、凭据和编号均为占位值。
 
-### 1.1 HTTPS 报文约定
+### 1.1 HTTP(S) 报文约定
 
-- 发起呼叫使用 HTTPS POST，请求头为 `Authorization: Bearer <后台凭据>` 和 `Content-Type: application/json`，正文为 UTF-8 JSON。后台凭据不转交设备。
+- 发起呼叫使用 POST，请求头为 `Authorization: Bearer <后台凭据>` 和 `Content-Type: application/json`，正文为 UTF-8 JSON。公网部署使用 HTTPS，内网部署支持 HTTP。后台凭据不转交设备。
 - `version` 可省略，默认且仅支持字符串 `"1.0.0"`。`request_id` 由设备后台生成，长 1～80 个字符，只允许 ASCII 字母、数字、`.`、`_`、`-`。
 - 账号 ID 为 1～80 个 UTF-8 字节、不含控制字符，不自动裁剪。MAC 为六组冒号分隔的十六进制字节，去首尾空白后转大写。昵称为 1～24 个 Unicode 码点，不全为空白、不含控制字符。必填字段不允许省略或传 `null`。
 - 发起接口响应必含 `version`、`request_id`、`code`、`message`、`data`，不含 `error`。`version` 返回实际处理版本，无法识别请求版本时用 `"1.0.0"`；能解析编号时原样回显，否则 `request_id` 为空字符串。成功为 HTTP `200`、`code=OK`。没有业务数据时 `data=null`；按 `code` 处理，`message` 只供展示。

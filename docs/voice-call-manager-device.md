@@ -58,7 +58,7 @@ sequenceDiagram
         M-->>X: 返回错误或 SELECTION_CHANGED
         X-->>C: 播报原因
     else 找到当前有效目标
-        M->>V: HTTPS POST /v1/voice-calls<br/>原 request_id、direct/group、主叫与目标设备
+        M->>V: POST /v1/voice-calls<br/>原 request_id、direct/group、主叫与目标设备
         Note over M,V: 可重试失败时在本次申请内复用原请求体
         V->>V: 按请求编号去重，检查主叫就绪、好友权限及目标可达性
         alt 至少一台设备进入响铃范围
@@ -215,8 +215,8 @@ Content-Type: application/json
 | `NO_REACHABLE_TARGETS` | 无可响铃设备。`data.data.results[]` 可供语音服务诊断，包含 `account_id`、`mac`、`code`、`message` |
 | `REQUEST_CONFLICT` | 原编号已用于不同的提交内容，停止自动重试 |
 | `COMMIT_UNCERTAIN` / `SERVICE_UNAVAILABLE` / `RATE_LIMITED` | 结果未确认、服务暂不可用或限流。重试同一申请时沿用原编号和请求 |
-| `SERVICE_DISABLED` / `CONFIG_ERROR` / `UNAUTHORIZED` | 由后台检查语聊开关、HTTPS 地址和服务凭据。这里的 `UNAUTHORIZED` 是内层字符串业务码 |
-| `UPSTREAM_NOT_FOUND` | 语聊服务入口返回 404，检查 HTTPS 根地址和反向代理的路由 |
+| `SERVICE_DISABLED` / `CONFIG_ERROR` / `UNAUTHORIZED` | 由后台检查语聊开关、服务地址和服务凭据。这里的 `UNAUTHORIZED` 是内层字符串业务码 |
+| `UPSTREAM_NOT_FOUND` | 语聊服务入口返回 404，检查服务根地址和反向代理的路由 |
 
 manager-api 在同一次调用中重试语聊服务时会复用同一请求体。语音服务跨 HTTP 请求重试时应保持相同参数，manager-api 会重新查询当前好友、设备和昵称。若提交内容发生变化，同一编号可能收到 `REQUEST_CONFLICT`。只有用户重新拨号时才生成新编号。
 
@@ -224,7 +224,7 @@ manager-api 在同一次调用中重试语聊服务时会复用同一请求体�
 
 在智控台参数管理配置 `voice_call.base_url` 和 `voice_call.token`，再开启 `voice_call.enabled`。单次 HTTP 请求的超时参数为 `voice_call.timeout_ms`，默认 5000 毫秒。好友查询沿用 `voice_message.*` 配置。
 
-排查设备播报的服务错误时，可用语音服务日志里的 `requestId` 查找 manager-api 日志中的 `voice_call` 记录。配置错误会记录原因，上游失败会记录 HTTP 状态和业务码，传输失败会记录异常类型。配置 `voice_call.base_url` 时填写类似 `https://call.example.com` 的服务根地址，manager-api 会拼接 `/v1/voice-calls`。
+排查设备播报的服务错误时，可用语音服务日志里的 `requestId` 查找 manager-api 日志中的 `voice_call` 记录。配置错误会记录原因，上游失败会记录 HTTP 状态和业务码，传输失败会记录异常类型。配置 `voice_call.base_url` 时填写服务根地址，例如 `https://call.example.com` 或内网的 `http://192.168.1.20:8080`，manager-api 会拼接 `/v1/voice-calls`。
 
 联调时核对主叫已完成 MQTT 下行订阅、重名确认前未创建呼叫、成功响应只提供呼叫关联字段，以及被叫接听后两端分别通过 MQTT 收到媒体授权。
 

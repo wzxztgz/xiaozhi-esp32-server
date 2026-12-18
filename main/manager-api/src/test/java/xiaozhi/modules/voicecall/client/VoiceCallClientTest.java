@@ -17,7 +17,6 @@ import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
@@ -30,7 +29,7 @@ class VoiceCallClientTest {
 
     @ParameterizedTest
     @CsvSource({
-            "http://calls.example.com, backend-token",
+            "ftp://calls.example.com, backend-token",
             "https://calls.example.com/v1/voice-calls, backend-token",
             "https://calls.example.com, ''"
     })
@@ -63,11 +62,16 @@ class VoiceCallClientTest {
         verify(transport).send(any(), any());
     }
 
-    @Test
+    @ParameterizedTest
+    @CsvSource({
+            "https://calls.example.com/, https://calls.example.com/v1/voice-calls",
+            "http://192.168.1.20:8080, http://192.168.1.20:8080/v1/voice-calls"
+    })
     @SuppressWarnings("unchecked")
-    void retriesUncertainSubmissionWithSameRequestAndBearerCredential() throws Exception {
+    void retriesUncertainSubmissionWithSameRequestAndBearerCredential(String baseUrl, String callUrl)
+            throws Exception {
         SysParamsService params = mock(SysParamsService.class);
-        when(params.getValue("voice_call.base_url", true)).thenReturn("https://calls.example.com/");
+        when(params.getValue("voice_call.base_url", true)).thenReturn(baseUrl);
         when(params.getValue("voice_call.token", true)).thenReturn("test-only-token");
 
         HttpClient transport = mock(HttpClient.class);
@@ -95,7 +99,7 @@ class VoiceCallClientTest {
         verify(transport, times(2)).send(requests.capture(), any());
         HttpRequest first = requests.getAllValues().get(0);
         HttpRequest retry = requests.getAllValues().get(1);
-        assertEquals(URI.create("https://calls.example.com/v1/voice-calls"), first.uri());
+        assertEquals(URI.create(callUrl), first.uri());
         assertEquals("POST", first.method());
         assertEquals("Bearer test-only-token", first.headers().firstValue("Authorization").orElseThrow());
         assertSame(first.bodyPublisher().orElseThrow(), retry.bodyPublisher().orElseThrow());

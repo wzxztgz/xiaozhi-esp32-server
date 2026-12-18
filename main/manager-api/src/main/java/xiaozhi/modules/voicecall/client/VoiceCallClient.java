@@ -68,9 +68,11 @@ public class VoiceCallClient {
             String baseUrl = param("base_url");
             String trimmedBaseUrl = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
             URI base = URI.create(trimmedBaseUrl);
-            if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null || base.getUserInfo() != null
+            String scheme = base.getScheme();
+            boolean supportedScheme = "http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme);
+            if (!supportedScheme || base.getHost() == null || base.getUserInfo() != null
                     || base.getRawQuery() != null || base.getRawFragment() != null) {
-                return configurationError(requestId, "invalid_https_base_url");
+                return configurationError(requestId, "invalid_base_url");
             }
             if (base.getPath().endsWith(CALL_PATH)) {
                 return configurationError(requestId, "base_url_contains_call_path");

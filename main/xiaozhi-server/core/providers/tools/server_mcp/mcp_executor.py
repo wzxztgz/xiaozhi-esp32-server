@@ -2,6 +2,7 @@
 
 from typing import Dict, Any, Optional
 from ..base import ToolType, ToolDefinition, ToolExecutor
+from ..sound_effect import TOOL as SFX_TOOL, play_effect
 from plugins_func.register import Action, ActionResponse
 from .mcp_manager import ServerMCPManager
 
@@ -36,6 +37,9 @@ class ServerMCPExecutor(ToolExecutor):
             actual_tool_name = tool_name
             if tool_name.startswith("mcp_"):
                 actual_tool_name = tool_name[4:]
+
+            if actual_tool_name == SFX_TOOL:
+                return await play_effect(conn, lambda english: self.mcp_manager.execute_tool(actual_tool_name, {**arguments, "prompt": english}), arguments.get("prompt", ""))
 
             result = await self.mcp_manager.execute_tool(actual_tool_name, arguments)
 

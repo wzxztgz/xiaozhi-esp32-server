@@ -1,6 +1,7 @@
 """MCP接入点工具执行器"""
 
 from typing import Dict, Any
+from ..sound_effect import TOOL as SFX_TOOL, play_effect
 from ..base import ToolType, ToolDefinition, ToolExecutor
 from plugins_func.register import Action, ActionResponse
 from plugins_func.functions.listennotes_audio import queue_listennotes_episode
@@ -35,6 +36,13 @@ class MCPEndpointExecutor(ToolExecutor):
 
             args_str = json.dumps(arguments) if arguments else "{}"
 
+            if tool_name == SFX_TOOL:
+                return await play_effect(
+                    conn, lambda english: call_mcp_endpoint_tool(
+                        conn.mcp_endpoint_client, tool_name,
+                        json.dumps({**arguments, "prompt": english}),
+                        timeout=int(conn.config.get("tool_call_timeout", 30))),
+                    arguments.get("prompt", ""))
             sentence_id = conn.sentence_id
             # 调用MCP接入点工具
             result = await call_mcp_endpoint_tool(

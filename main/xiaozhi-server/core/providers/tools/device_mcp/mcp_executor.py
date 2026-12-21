@@ -5,6 +5,7 @@ from typing import Dict, Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from ..base import ToolType, ToolDefinition, ToolExecutor
+from ..sound_effect import TOOL as SFX_TOOL, play_effect
 from plugins_func.register import Action, ActionResponse
 from .mcp_handler import call_mcp_tool
 
@@ -38,6 +39,9 @@ class DeviceMCPExecutor(ToolExecutor):
             args_str = json.dumps(arguments) if arguments else "{}"
 
             # 调用设备端MCP工具
+            if tool_name == SFX_TOOL:
+                return await play_effect(conn, lambda english: call_mcp_tool(conn, conn.mcp_client, tool_name, json.dumps({**arguments, "prompt": english}), timeout=int(conn.config.get("tool_call_timeout", 30))), arguments.get("prompt", ""))
+
             result = await call_mcp_tool(conn, conn.mcp_client, tool_name, args_str)
 
             resultJson = None

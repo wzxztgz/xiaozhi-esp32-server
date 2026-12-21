@@ -22,7 +22,7 @@ flow:
 greeting:
   speech:
     # 首次见面。用户没听清时也会重播这句。
-    welcome: 您好，我是 XAtom，您的个人 AI 助手。第一次见面，请问我该怎么称呼您？
+    welcome: 您好，我是 X-Atom，新一代物理AI智能体，让AI走进现实。第一次见面，请问我该怎么称呼您？
     # 没有听到有效称呼时，引导用户再说一次。
     ask_title: 我该怎么称呼你？说个你习惯的名字就好。
     # 已听到称呼后确认。对方没有明确同意时再追问。
@@ -50,7 +50,7 @@ greeting:
 phone:
   speech:
     # 称呼确认后的过渡。已有称呼时会带上 ${title}。
-    ask_with_title: 好的，${title}。绑定这台 XAtom 需要用手机接收验证码。请说出您的十一位手机号码。
+    ask_with_title: 好的，${title}。绑定这台 X-Atom 需要用手机接收验证码。请说出您的十一位手机号码。
     ask_after_greeting: 好的，请说出您的手机号码，一共十一位。
     ask: 请说出您的手机号码，一共十一位。
     # 收号过程中。分段说时用 missing_digits，要求重新报号时用 start_over。
@@ -116,7 +116,7 @@ sms:
   finish:
     speech:
       # 绑定成功通常直接进入昵称设置。若加载设备配置失败，提示重新连接。
-      bind_success_prefix: 您的手机号已成功绑定这台 XAtom。
+      bind_success_prefix: 您的手机号已成功绑定这台 X-Atom。
       reconnect_after_bind: 绑定已经成功。请断开后重新连接，继续设置助手昵称。
 
 # 4. 助手昵称｜请用户起名 → 回读确认 → 保存

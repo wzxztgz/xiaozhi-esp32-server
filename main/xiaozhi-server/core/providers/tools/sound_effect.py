@@ -23,7 +23,7 @@ class SoundEffectRateLimited(Exception):
 
 def _audio_url(result):
     if not isinstance(result, str):
-        if result.isError:
+        if getattr(result, "is_error", getattr(result, "isError", False)):
             raise ValueError("tool failed")
         result = result.content[0].text
     data = json.loads(result)

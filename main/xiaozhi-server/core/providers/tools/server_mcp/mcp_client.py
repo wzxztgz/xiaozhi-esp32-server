@@ -107,7 +107,7 @@ class ServerMCPClient:
                 "function": {
                     "name": name,
                     "description": tool.description,
-                    "parameters": tool.inputSchema,
+                    "parameters": getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", {}),
                 },
             }
             for name, tool in self.tools_dict.items()
@@ -134,6 +134,9 @@ class ServerMCPClient:
 
         real_name = self.name_mapping.get(name, name)
         loop = self._worker_task.get_loop()
+        from importlib.metadata import version
+        if int(version("mcp").split(".")[0]) >= 2 and isinstance(read_timeout_seconds, timedelta):
+            read_timeout_seconds = read_timeout_seconds.total_seconds()
         coro = self.session.call_tool(real_name, arguments=arguments, read_timeout_seconds=read_timeout_seconds, progress_callback=progress_callback, meta=meta)
 
         if loop is asyncio.get_running_loop():

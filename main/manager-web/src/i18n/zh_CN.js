@@ -1800,6 +1800,7 @@ export default {
   'roleManagement.superAdminDesc': '全系统只有一位。不能再指定第二个超级管理员，也不能修改自己的角色。',
   'roleManagement.adminDesc': '在普通用户能力之外，可以按日期和关键字查询服务端日志。',
   'roleManagement.otaAdmin': 'OTA管理员',
+  'roleManagement.multiRolePlaceholder': '可多选，权限叠加；不选即为普通用户',
   'roleManagement.otaAdminDesc': '在普通用户能力之外，可以上传、同步、发布、暂停和结束 OTA 固件发布单，并查看升级进度。',
   'roleManagement.userDesc': '管理自己的智能体、设备和对话，不能查看服务端日志或系统配置。',
   'roleManagement.role': '角色',

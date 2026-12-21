@@ -84,7 +84,7 @@ public class AdminController {
     @RequiresPermissions("sys:role:superAdmin")
     public Result<Void> create(@RequestBody AdminCreateUserDTO dto) {
         ValidatorUtils.validateEntity(dto);
-        sysUserService.createByAdmin(dto.getUsername(), dto.getPassword(), dto.getRoleType());
+        sysUserService.createByAdmin(dto.getUsername(), dto.getPassword(), dto.getRoleTypes());
         return new Result<>();
     }
 
@@ -102,7 +102,7 @@ public class AdminController {
     @RequiresPermissions("sys:role:superAdmin")
     public Result<Void> changeRole(@PathVariable Long id, @RequestBody AdminChangeRoleDTO dto) {
         ValidatorUtils.validateEntity(dto);
-        sysUserService.changeRole(id, dto.getRoleType());
+        sysUserService.changeRole(id, dto.getRoleTypes());
         return new Result<>();
     }
 

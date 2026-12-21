@@ -61,11 +61,8 @@
               <template slot="mobile" slot-scope="scope">
                 <span>{{ scope.row.mobile || '-' }}</span>
               </template>
-              <template slot="roleType" slot-scope="scope">
-                <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
-                <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
-                <el-tag v-else-if="scope.row.roleType === 3">{{ $t('roleManagement.otaAdmin') }}</el-tag>
-                <el-tag v-else type="info">{{ $t('roleManagement.user') }}</el-tag>
+              <template slot="roleTypes" slot-scope="scope">
+                <RoleTags :role-types="scope.row.roleTypes" />
               </template>
               <template slot="accountType" slot-scope="scope">
                 <el-tag v-if="scope.row.accountType === 1" type="warning">{{ $t('user.accountTypeVoiceBind') }}</el-tag>
@@ -84,7 +81,7 @@
                   }}</el-button>
                 <el-button size="mini" type="text" v-if="scope.row.allowLogin === 0"
                   @click="handleChangeAllowLogin(scope.row, 1)">{{ $t('user.enableLogin') }}</el-button>
-                <el-button size="mini" type="text" v-else-if="scope.row.roleType !== 1"
+                <el-button size="mini" type="text" v-else-if="!(scope.row.roleTypes || []).includes(1)"
                   @click="handleChangeAllowLogin(scope.row, 0)">{{ $t('user.forbidLogin') }}</el-button>
                 <el-button size="mini" type="text" @click="resetPassword(scope.row)">{{ $t('user.resetPassword')
                   }}</el-button>
@@ -132,10 +129,10 @@
           <el-input v-model="createForm.password" show-password :placeholder="$t('user.passwordPlaceholder')" />
         </el-form-item>
         <el-form-item :label="$t('roleManagement.role')">
-          <el-select v-model="createForm.roleType" style="width: 100%">
+          <el-select v-model="createForm.roleTypes" multiple style="width: 100%"
+            :placeholder="$t('roleManagement.multiRolePlaceholder')">
             <el-option :value="2" :label="$t('roleManagement.admin')" />
             <el-option :value="3" :label="$t('roleManagement.otaAdmin')" />
-            <el-option :value="0" :label="$t('roleManagement.user')" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -157,8 +154,9 @@ import VersionFooter from "@/components/VersionFooter.vue";
 import ViewPasswordDialog from "@/components/ViewPasswordDialog.vue";
 import CustomButton from "@/components/CustomButton.vue";
 import CustomTable from "@/components/CustomTable.vue";
+import RoleTags from "@/components/RoleTags.vue";
 export default {
-  components: { HeaderBar, ViewPasswordDialog, VersionFooter, CustomButton, CustomTable },
+  components: { HeaderBar, ViewPasswordDialog, VersionFooter, CustomButton, CustomTable, RoleTags },
   data() {
     return {
       showViewPassword: false,
@@ -179,7 +177,7 @@ export default {
       createForm: {
         username: "",
         password: "",
-        roleType: 0,
+        roleTypes: [],
       },
     };
   },
@@ -206,7 +204,7 @@ export default {
           align: 'center'
         },
         {
-          prop: 'roleType',
+          prop: 'roleTypes',
           label: this.$t('roleManagement.role'),
           align: 'center'
         },
@@ -519,7 +517,7 @@ export default {
       this.handleChangeStatus(selectedUsers, status);
     },
     openCreateDialog() {
-      this.createForm = { username: "", password: "", roleType: 0 };
+      this.createForm = { username: "", password: "", roleTypes: [] };
       this.createVisible = true;
     },
     submitCreate() {
@@ -534,7 +532,7 @@ export default {
         return;
       }
       Api.admin.createUser(
-        { username, password, roleType: this.createForm.roleType },
+        { username, password, roleTypes: this.createForm.roleTypes },
         ({ data }) => {
           if (data.code === 0) {
             this.$message.success(this.$t("user.addSuccess"));

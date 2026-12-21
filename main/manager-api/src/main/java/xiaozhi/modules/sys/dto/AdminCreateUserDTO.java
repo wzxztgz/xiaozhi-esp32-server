@@ -1,10 +1,9 @@
 package xiaozhi.modules.sys.dto;
 
-import org.hibernate.validator.constraints.Range;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -24,8 +23,6 @@ public class AdminCreateUserDTO {
     @NotBlank(message = "密码不能为空")
     private String password;
 
-    @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员 3OTA管理员")
-    @NotNull(message = "角色不能为空")
-    @Range(min = 0, max = 3, message = "角色类型无效")
-    private Integer roleType;
+    @Schema(description = "附加角色，可多选，权限取并集；不传或空数组表示普通用户。2普通管理员 3OTA管理员")
+    private List<Integer> roleTypes;
 }

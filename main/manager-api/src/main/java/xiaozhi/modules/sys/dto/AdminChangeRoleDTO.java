@@ -1,6 +1,6 @@
 package xiaozhi.modules.sys.dto;
 
-import org.hibernate.validator.constraints.Range;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
@@ -13,8 +13,7 @@ import lombok.Data;
 @Schema(description = "修改用户角色")
 public class AdminChangeRoleDTO {
 
-    @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员 3OTA管理员")
+    @Schema(description = "附加角色，可多选，权限取并集；空数组表示普通用户。2普通管理员 3OTA管理员")
     @NotNull(message = "角色不能为空")
-    @Range(min = 0, max = 3, message = "角色类型无效")
-    private Integer roleType;
+    private List<Integer> roleTypes;
 }

@@ -60,19 +60,20 @@ public class Oauth2Realm extends AuthorizingRealm {
         Set<String> permsSet = new HashSet<>();
         permsSet.add("sys:role:normal");
 
-        boolean superAdmin = isSuperAdmin(user);
-        boolean logViewer = superAdmin
-                || (user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.ADMIN.value());
-        if (superAdmin) {
-            permsSet.add("sys:role:superAdmin");
-        }
-        if (logViewer) {
-            permsSet.add("sys:role:logView");
-        }
-        boolean otaAdmin = superAdmin
-                || (user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.OTA_ADMIN.value());
-        if (otaAdmin) {
-            permsSet.add("sys:role:otaAdmin");
+        // 超级管理员拥有全部角色权限；其余用户取所有附加角色权限的并集
+        if (isSuperAdmin(user)) {
+            for (UserRoleTypeEnum role : UserRoleTypeEnum.values()) {
+                if (role.permission() != null) {
+                    permsSet.add(role.permission());
+                }
+            }
+        } else if (user.getRoleTypes() != null) {
+            for (Integer roleType : user.getRoleTypes()) {
+                UserRoleTypeEnum role = UserRoleTypeEnum.of(roleType);
+                if (role != null && role != UserRoleTypeEnum.SUPER_ADMIN && role.permission() != null) {
+                    permsSet.add(role.permission());
+                }
+            }
         }
 
         SimpleAuthorizationInfo info = new SimpleAuthorizationInfo();
@@ -103,6 +104,8 @@ public class Oauth2Realm extends AuthorizingRealm {
         // 转换成UserDetail对象
         UserDetail userDetail = ConvertUtils.sourceToTarget(userEntity, UserDetail.class);
         SysUserServiceImpl.populateUserMobileState(userEntity, userDetail);
+        userDetail.setRoleTypes(SysUserServiceImpl.resolveRoleTypes(userEntity,
+                shiroService.getUserExtraRoleTypes(userEntity.getId())));
 
         userDetail.setToken(accessToken);
 

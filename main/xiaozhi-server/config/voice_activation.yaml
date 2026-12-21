@@ -22,7 +22,7 @@ flow:
 greeting:
   speech:
     # 首次见面。用户没听清时也会重播这句。
-    welcome: 你好，我是 X-Atom，新一代物理AI智能体，让AI走进现实。第一次见面，我该怎么称呼您呢？
+    welcome: 您好，我是 XAtom，您的个人 AI 助手。第一次见面，请问我该怎么称呼您？
     # 没有听到有效称呼时，引导用户再说一次。
     ask_title: 我该怎么称呼你？说个你习惯的名字就好。
     # 已听到称呼后确认。对方没有明确同意时再追问。
@@ -50,7 +50,7 @@ greeting:
 phone:
   speech:
     # 称呼确认后的过渡。已有称呼时会带上 ${title}。
-    ask_with_title: 好的，${title}。请说出您的手机号码，一共十一位。
+    ask_with_title: 好的，${title}。绑定这台 XAtom 需要用手机接收验证码。请说出您的十一位手机号码。
     ask_after_greeting: 好的，请说出您的手机号码，一共十一位。
     ask: 请说出您的手机号码，一共十一位。
     # 收号过程中。分段说时用 missing_digits，要求重新报号时用 start_over。
@@ -60,7 +60,7 @@ phone:
     wait: 好，准备好了接着说。
     start_over: 好，从第一位重新说一遍。
     # 收齐号码后回读。用户否认或要换号时重新收号。
-    confirm: 您的手机号是，${phone}。对吗？
+    confirm: 您的手机号码是，${phone}。对吗？
     correct_number: 好的，请重新按顺序说出十一位手机号。
   prompts:
     intent: |-
@@ -77,7 +77,7 @@ phone:
 sms:
   speech:
     # 短信发送成功、重发成功、提示用户念码。
-    sent: 验证码已发送，是四位数字。请念一下短信里的验证码，没收到可以说重发。
+    sent: 验证码已发送。请念出短信里的四位验证码。没收到短信，可以说“重发”。
     resent: 验证码重新发了，请念一下新收到的验证码。
     ask_code: 请念一下短信里的验证码。
     help: 我在。收到短信后，把验证码念给我就好。
@@ -116,14 +116,14 @@ sms:
   finish:
     speech:
       # 绑定成功通常直接进入昵称设置。若加载设备配置失败，提示重新连接。
-      bind_success_prefix: 设备绑定好了。
+      bind_success_prefix: 您的手机号已成功绑定这台 XAtom。
       reconnect_after_bind: 绑定已经成功。请断开后重新连接，继续设置助手昵称。
 
 # 4. 助手昵称｜请用户起名 → 回读确认 → 保存
 nickname:
   speech:
     # 首次取名、请助手推荐、用户想跳过，以及确认时改口。
-    ask: 给我起个名字吧，比如豆豆、小美。
+    ask: 接下来，请给我起个名字，比如豆豆、小美。
     suggest: 那叫我小七怎么样？
     confirm_default: 好，那我先叫助手，可以吗？
     confirm: 我的名字是${nickname}，对吗？
@@ -157,15 +157,15 @@ nickname:
 # 5. 角色性格｜播报候选 → 用户选择或保留当前性格 → 回读确认
 persona:
   speech:
-    # 菜单按 menu_start、候选条目、menu_end 拼接。第一项追加 menu_current。
-    menu_start: 接下来选一个性格。
+    # 菜单按 menu_start、候选条目、menu_end 拼接。第一项追加 menu_current。沿用原五个角色及顺序（可爱女生、甜美小源、温婉珊珊、霸道总裁、英语老师），实际名单由系统传入。
+    menu_start: 接下来，请为我选一个角色。
     menu_item: ${ordinal}，${name}
-    menu_current: ，也就是现在的我，不换也可以
-    menu_end: 。请说序号，或者说名字。
+    menu_current: ，也就是现在的我
+    menu_end: 。您可以说序号或角色名称，也可以说“不换了”。
     # 选择、确认和重选。确认过性格后，继续询问是否补充。
     out_of_range: 现在有${count}个角色。你想选第几个？
-    confirm: 性格用${persona}，对吗？
-    keep_confirm: 性格就保持${persona}，不换了，对吗？
+    confirm: 角色用${persona}，对吗？
+    keep_confirm: 角色继续用${persona}，对吗？
     retry_prefix: 好的。
     wait: 好，你慢慢选。
     # 模板加载异常，以及聊天中更换性格的入口和完成提示。
@@ -188,9 +188,9 @@ persona:
 supplement:
   speech:
     # 邀请补充、继续听、反馈已记录或已修改。
-    ask: 接下来可以补充角色性格，比如，说话温柔一点，不要讲大道理
+    ask: 好的。您希望我平时怎么和您交流？比如，说话温柔一点。没有要补充的，可以说“没有了”。
     ready: 好，你说，我听着。
-    recorded: 好的，记下了。还有吗？说完请说没有了。
+    recorded: 好的，记下了。还有要补充的吗？说完请说“没有了”。
     edited: 好，改好了。还有吗？
     # 没听清、用户要求等待、重听、超字数时的提示。
     unclear: 你可以接着补充，也可以说就这样吧。
@@ -201,7 +201,7 @@ supplement:
     limit: 补充已经到八十个字的上限了，先记这些。请说没有了，结束补充。
     required: 请至少说一句想补充的设定，例如说话温柔一点。
     # 回读确认时使用。也供从之前的确认状态恢复时使用。
-    confirm: 记下的补充是：${supplement}。对吗？
+    confirm: 我记下的补充是，${supplement}。对吗？
     confirm_empty: 那就用刚才选的角色，可以吗？
     restart: 好的，请重新说要补充的设定。说完请说没有了。
     more: 好的，请继续补充。说完请说没有了。
@@ -401,7 +401,7 @@ completion:
     progress_paused: 好，配置进度先留在这里。下次唤醒我后可以再试。
     # 技能引导结束，首次绑定通用技能或新开通授权技能后会尝试重启。
     ended: 技能引导已结束。
-    rebooting: 配置完毕，设备即将重启。
+    rebooting: 设置完毕，设备即将自动重启。
     manual_reboot: 自动重启没成功，请手动重启设备，否则技能用不了。
 
 # 独立流程｜用户主动解绑 → 复述验证码 → 取消或解绑后重启

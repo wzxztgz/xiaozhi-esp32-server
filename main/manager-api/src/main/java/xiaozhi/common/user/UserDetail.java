@@ -1,6 +1,7 @@
 package xiaozhi.common.user;
 
 import java.io.Serializable;
+import java.util.List;
 
 import lombok.Data;
 
@@ -15,9 +16,13 @@ public class UserDetail implements Serializable {
     private String username;
     private Integer superAdmin;
     /**
-     * 角色 0：普通用户 1：超级管理员 2：普通管理员 3：OTA管理员
+     * 1：超级管理员 0：其他（附加角色见 roleTypes）
      */
     private Integer roleType;
+    /**
+     * 拥有的角色（不含基础的普通用户）：1 超级管理员 2 普通管理员 3 OTA管理员，权限取并集
+     */
+    private List<Integer> roleTypes;
     private String token;
     private Integer status;
     /**

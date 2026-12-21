@@ -41,11 +41,8 @@
               <template slot="mobile" slot-scope="scope">
                 <span>{{ scope.row.mobile || '-' }}</span>
               </template>
-              <template slot="roleType" slot-scope="scope">
-                <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
-                <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
-                <el-tag v-else-if="scope.row.roleType === 3">{{ $t('roleManagement.otaAdmin') }}</el-tag>
-                <el-tag v-else type="info">{{ $t('roleManagement.user') }}</el-tag>
+              <template slot="roleTypes" slot-scope="scope">
+                <RoleTags :role-types="scope.row.roleTypes" />
               </template>
               <template slot="status" slot-scope="scope">
                 <el-tag v-if="scope.row.status === 1" type="success">{{ $t('user.normal') }}</el-tag>
@@ -70,10 +67,10 @@
           <el-input v-model="createForm.password" show-password :placeholder="$t('user.passwordPlaceholder')" />
         </el-form-item>
         <el-form-item :label="$t('roleManagement.role')">
-          <el-select v-model="createForm.roleType" style="width: 100%" :placeholder="$t('roleManagement.selectRole')">
+          <el-select v-model="createForm.roleTypes" multiple style="width: 100%"
+            :placeholder="$t('roleManagement.multiRolePlaceholder')">
             <el-option :value="2" :label="$t('roleManagement.admin')" />
             <el-option :value="3" :label="$t('roleManagement.otaAdmin')" />
-            <el-option :value="0" :label="$t('roleManagement.user')" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -89,10 +86,10 @@
           <span>{{ currentUser.username }}</span>
         </el-form-item>
         <el-form-item :label="$t('roleManagement.role')">
-          <el-select v-model="selectedRole" style="width: 100%" :placeholder="$t('roleManagement.selectRole')">
+          <el-select v-model="selectedRoles" multiple style="width: 100%"
+            :placeholder="$t('roleManagement.multiRolePlaceholder')">
             <el-option :value="2" :label="$t('roleManagement.admin')" />
             <el-option :value="3" :label="$t('roleManagement.otaAdmin')" />
-            <el-option :value="0" :label="$t('roleManagement.user')" />
           </el-select>
         </el-form-item>
       </el-form>
@@ -113,13 +110,14 @@ import HeaderBar from "@/components/HeaderBar.vue";
 import VersionFooter from "@/components/VersionFooter.vue";
 import CustomButton from "@/components/CustomButton.vue";
 import CustomTable from "@/components/CustomTable.vue";
+import RoleTags from "@/components/RoleTags.vue";
 import { mapState } from "vuex";
 
-// 0 普通用户 2 普通管理员 3 OTA管理员；超级管理员不可指定
-const ASSIGNABLE_ROLES = [0, 2, 3];
+// 可多选的附加角色：2 普通管理员 3 OTA管理员；超级管理员不可指定，留空即普通用户
+const ASSIGNABLE_ROLES = [2, 3];
 
 export default {
-  components: { HeaderBar, VersionFooter, CustomButton, CustomTable },
+  components: { HeaderBar, VersionFooter, CustomButton, CustomTable, RoleTags },
   data() {
     return {
       searchPhone: "",
@@ -132,12 +130,12 @@ export default {
       tableColumns: [],
       dialogVisible: false,
       currentUser: {},
-      selectedRole: 0,
+      selectedRoles: [],
       createVisible: false,
       createForm: {
         username: "",
         password: "",
-        roleType: 2,
+        roleTypes: [],
       },
     };
   },
@@ -153,7 +151,7 @@ export default {
       this.tableColumns = [
         { prop: "username", label: this.$t("user.username"), align: "center" },
         { prop: "mobile", label: this.$t("user.mobile"), align: "center" },
-        { prop: "roleType", label: this.$t("roleManagement.role"), align: "center" },
+        { prop: "roleTypes", label: this.$t("roleManagement.role"), align: "center" },
         { prop: "status", label: this.$t("user.status"), align: "center" },
         { prop: "createDate", label: this.$t("user.createDate"), align: "center" },
       ];
@@ -197,15 +195,11 @@ export default {
         return;
       }
       this.currentUser = row;
-      this.selectedRole = ASSIGNABLE_ROLES.includes(row.roleType) ? row.roleType : 0;
+      this.selectedRoles = (row.roleTypes || []).filter((role) => ASSIGNABLE_ROLES.includes(role));
       this.dialogVisible = true;
     },
     submitRole() {
-      if (!ASSIGNABLE_ROLES.includes(this.selectedRole)) {
-        this.$message.warning(this.$t("roleManagement.selectRole"));
-        return;
-      }
-      Api.admin.changeUserRole(this.currentUser.userid, this.selectedRole, ({ data }) => {
+      Api.admin.changeUserRole(this.currentUser.userid, this.selectedRoles, ({ data }) => {
         if (data.code === 0) {
           this.$message.success(this.$t("roleManagement.changeSuccess"));
           this.dialogVisible = false;
@@ -214,7 +208,7 @@ export default {
       });
     },
     openCreateDialog() {
-      this.createForm = { username: "", password: "", roleType: 2 };
+      this.createForm = { username: "", password: "", roleTypes: [] };
       this.createVisible = true;
     },
     submitCreate() {
@@ -229,7 +223,7 @@ export default {
         return;
       }
       Api.admin.createUser(
-        { username, password, roleType: this.createForm.roleType },
+        { username, password, roleTypes: this.createForm.roleTypes },
         ({ data }) => {
           if (data.code === 0) {
             this.$message.success(this.$t("user.addSuccess"));

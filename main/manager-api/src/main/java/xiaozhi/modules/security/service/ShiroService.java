@@ -1,5 +1,7 @@
 package xiaozhi.modules.security.service;
 
+import java.util.List;
+
 import xiaozhi.modules.security.entity.SysUserTokenEntity;
 import xiaozhi.modules.sys.entity.SysUserEntity;
 
@@ -18,5 +20,10 @@ public interface ShiroService {
      * @param userId
      */
     SysUserEntity getUser(Long userId);
+
+    /**
+     * 查询用户在 sys_user_role 中的附加角色
+     */
+    List<Integer> getUserExtraRoleTypes(Long userId);
 
 }

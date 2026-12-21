@@ -259,12 +259,16 @@ export default {
       }),
       userInfo: (state) => state.userInfo,
     }),
+    // 用户可同时拥有多个角色，菜单按角色并集显示
+    userRoleTypes() {
+      return this.userInfo.roleTypes || [];
+    },
     canViewServerLog() {
-      return !!(this.userInfo.superAdmin || this.userInfo.roleType === 2);
+      return !!(this.userInfo.superAdmin || this.userRoleTypes.includes(2));
     },
     // 超级管理员从“参数字典”下拉进入 OTA 管理，OTA管理员单独显示入口
     isOtaAdminOnly() {
-      return !this.userInfo.superAdmin && this.userInfo.roleType === 3;
+      return !this.userInfo.superAdmin && this.userRoleTypes.includes(3);
     },
     // 获取当前语言
     currentLanguage() {

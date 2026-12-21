@@ -1,6 +1,7 @@
 package xiaozhi.modules.sys.vo;
 
 import java.util.Date;
+import java.util.List;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
@@ -29,8 +30,8 @@ public class AdminPageUserVO {
     @Schema(description = "状态")
     private Integer status;
 
-    @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员 3OTA管理员")
-    private Integer roleType;
+    @Schema(description = "拥有的角色，空表示普通用户：1超级管理员 2普通管理员 3OTA管理员")
+    private List<Integer> roleTypes;
 
     @Schema(description = "账号类型 0普通账号 1语音绑定账号")
     private Integer accountType;

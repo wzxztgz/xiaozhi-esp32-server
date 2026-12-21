@@ -39,10 +39,12 @@ import xiaozhi.modules.security.password.PasswordUtils;
 import xiaozhi.modules.security.service.CaptchaService;
 import xiaozhi.modules.security.user.SecurityUser;
 import xiaozhi.modules.sys.dao.SysUserDao;
+import xiaozhi.modules.sys.dao.SysUserRoleDao;
 import xiaozhi.modules.sys.dto.AdminPageUserDTO;
 import xiaozhi.modules.sys.dto.PasswordDTO;
 import xiaozhi.modules.sys.dto.SysUserDTO;
 import xiaozhi.modules.sys.entity.SysUserEntity;
+import xiaozhi.modules.sys.entity.SysUserRoleEntity;
 import xiaozhi.modules.sys.enums.SuperAdminEnum;
 import xiaozhi.modules.sys.enums.UserAccountTypeEnum;
 import xiaozhi.modules.sys.enums.UserRoleTypeEnum;
@@ -72,6 +74,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
 
     private final PlatformTransactionManager transactionManager;
 
+    private final SysUserRoleDao sysUserRoleDao;
+
     @Autowired
     public SysUserServiceImpl(SysUserDao sysUserDao,
             DeviceService deviceService,
@@ -79,7 +83,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             SysParamsService sysParamsService,
             CaptchaService captchaService,
             SysUserTokenDao sysUserTokenDao,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager,
+            SysUserRoleDao sysUserRoleDao) {
         this.sysUserDao = sysUserDao;
         this.deviceService = deviceService;
         this.agentService = agentService;
@@ -87,6 +92,18 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         this.captchaService = captchaService;
         this.sysUserTokenDao = sysUserTokenDao;
         this.transactionManager = transactionManager;
+        this.sysUserRoleDao = sysUserRoleDao;
+    }
+
+    public SysUserServiceImpl(SysUserDao sysUserDao,
+            DeviceService deviceService,
+            AgentService agentService,
+            SysParamsService sysParamsService,
+            CaptchaService captchaService,
+            SysUserTokenDao sysUserTokenDao,
+            PlatformTransactionManager transactionManager) {
+        this(sysUserDao, deviceService, agentService, sysParamsService, captchaService, sysUserTokenDao,
+                transactionManager, null);
     }
 
     public SysUserServiceImpl(SysUserDao sysUserDao,
@@ -94,7 +111,7 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             AgentService agentService,
             SysParamsService sysParamsService,
             CaptchaService captchaService) {
-        this(sysUserDao, deviceService, agentService, sysParamsService, captchaService, null, null);
+        this(sysUserDao, deviceService, agentService, sysParamsService, captchaService, null, null, null);
     }
 
     @Override
@@ -300,6 +317,9 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         }
         // 删除用户
         baseDao.deleteById(id);
+        if (sysUserRoleDao != null) {
+            sysUserRoleDao.delete(new QueryWrapper<SysUserRoleEntity>().eq("user_id", id));
+        }
         // 删除设备
         deviceService.deleteByUserId(id);
         // 删除智能体
@@ -374,6 +394,8 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         IPage<SysUserEntity> page = baseDao.selectPage(
                 getPage(params, "id", true),
                 queryWrapper);
+        Map<Long, List<Integer>> extraRolesByUser = loadExtraRoleTypes(
+                page.getRecords().stream().map(SysUserEntity::getId).toList());
         // 循环处理page获取回来的数据，返回需要的字段
         List<AdminPageUserVO> list = page.getRecords().stream().map(user -> {
             AdminPageUserVO adminPageUserVO = new AdminPageUserVO();
@@ -385,7 +407,7 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             adminPageUserVO.setDeviceCount(deviceCount);
             adminPageUserVO.setStatus(user.getStatus());
             adminPageUserVO.setCreateDate(user.getCreateDate());
-            adminPageUserVO.setRoleType(resolveRoleType(user));
+            adminPageUserVO.setRoleTypes(resolveRoleTypes(user, extraRolesByUser.get(user.getId())));
             adminPageUserVO.setAccountType(resolveAccountType(user));
             adminPageUserVO.setAllowLogin(resolveAllowLogin(user));
             return adminPageUserVO;
@@ -508,45 +530,38 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void changeRole(Long userId, Integer roleType) {
-        if (!UserRoleTypeEnum.isValid(roleType)) {
-            throw new RenException(ErrorCode.INVALID_ROLE_TYPE);
-        }
+    public void changeRole(Long userId, List<Integer> roleTypes) {
+        List<Integer> targetRoles = validateAssignableRoles(roleTypes);
         SysUserEntity user = sysUserDao.selectById(userId);
         if (user == null) {
             throw new RenException(ErrorCode.RESOURCE_NOT_FOUND);
         }
-        Integer currentRole = resolveRoleType(user);
-        if (currentRole.equals(roleType)) {
+        boolean superAdmin = isSuperAdmin(user);
+        List<Integer> currentExtraRoles = loadExtraRoleTypes(List.of(userId)).getOrDefault(userId, List.of());
+        if (!superAdmin && currentExtraRoles.equals(targetRoles)) {
             return;
         }
         Long operatorId = SecurityUser.getUserId();
         if (operatorId != null && operatorId.equals(userId)) {
             throw new RenException(ErrorCode.CANNOT_CHANGE_OWN_ROLE);
         }
-        // 调用方本身已是超级管理员，再指定一位就会出现第二个
-        if (roleType == UserRoleTypeEnum.SUPER_ADMIN.value()) {
-            throw new RenException(ErrorCode.SECOND_SUPER_ADMIN);
+        if (superAdmin) {
+            if (countSuperAdmins() <= 1) {
+                throw new RenException(ErrorCode.LAST_SUPER_ADMIN);
+            }
+            SysUserEntity update = new SysUserEntity();
+            update.setId(userId);
+            update.setRoleType(UserRoleTypeEnum.USER.value());
+            update.setSuperAdmin(SuperAdminEnum.NO.value());
+            updateById(update);
         }
-        if (isSuperAdmin(user) && countSuperAdmins() <= 1) {
-            throw new RenException(ErrorCode.LAST_SUPER_ADMIN);
-        }
-        SysUserEntity update = new SysUserEntity();
-        update.setId(userId);
-        update.setRoleType(roleType);
-        update.setSuperAdmin(SuperAdminEnum.NO.value());
-        updateById(update);
+        replaceExtraRoles(userId, targetRoles);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void createByAdmin(String username, String password, Integer roleType) {
-        if (!UserRoleTypeEnum.isValid(roleType)) {
-            throw new RenException(ErrorCode.INVALID_ROLE_TYPE);
-        }
-        if (roleType == UserRoleTypeEnum.SUPER_ADMIN.value()) {
-            throw new RenException(ErrorCode.SECOND_SUPER_ADMIN);
-        }
+    public void createByAdmin(String username, String password, List<Integer> roleTypes) {
+        List<Integer> targetRoles = validateAssignableRoles(roleTypes);
         String name = StringUtils.trimToEmpty(username);
         if (StringUtils.isBlank(name) || name.length() > 50) {
             throw new RenException(ErrorCode.NOT_NULL);
@@ -562,11 +577,64 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         entity.setPassword(PasswordUtils.encode(password));
         entity.setStatus(1);
         entity.setSmsOtaEnabled(0);
-        entity.setRoleType(roleType);
+        entity.setRoleType(UserRoleTypeEnum.USER.value());
         entity.setAccountType(UserAccountTypeEnum.NORMAL.value());
         entity.setAllowLogin(1);
         entity.setSuperAdmin(SuperAdminEnum.NO.value());
         insert(entity);
+        replaceExtraRoles(entity.getId(), targetRoles);
+    }
+
+    /**
+     * 超级管理员不可指定（全系统唯一），普通用户是基础角色会被忽略
+     */
+    private List<Integer> validateAssignableRoles(List<Integer> roleTypes) {
+        List<Integer> normalized = UserRoleTypeEnum.normalize(roleTypes);
+        for (Integer roleType : normalized) {
+            if (roleType == UserRoleTypeEnum.SUPER_ADMIN.value()) {
+                throw new RenException(ErrorCode.SECOND_SUPER_ADMIN);
+            }
+            if (!UserRoleTypeEnum.isAssignable(roleType)) {
+                throw new RenException(ErrorCode.INVALID_ROLE_TYPE);
+            }
+        }
+        return normalized;
+    }
+
+    private void replaceExtraRoles(Long userId, List<Integer> roleTypes) {
+        sysUserRoleDao.delete(new QueryWrapper<SysUserRoleEntity>().eq("user_id", userId));
+        for (Integer roleType : roleTypes) {
+            SysUserRoleEntity role = new SysUserRoleEntity();
+            role.setUserId(userId);
+            role.setRoleType(roleType);
+            sysUserRoleDao.insert(role);
+        }
+    }
+
+    private Map<Long, List<Integer>> loadExtraRoleTypes(List<Long> userIds) {
+        Map<Long, List<Integer>> result = new HashMap<>();
+        if (sysUserRoleDao == null || userIds == null || userIds.isEmpty()) {
+            return result;
+        }
+        List<SysUserRoleEntity> rows = sysUserRoleDao.selectList(
+                new QueryWrapper<SysUserRoleEntity>().in("user_id", userIds));
+        Map<Long, List<Integer>> grouped = new HashMap<>();
+        for (SysUserRoleEntity row : rows) {
+            grouped.computeIfAbsent(row.getUserId(), k -> new ArrayList<>()).add(row.getRoleType());
+        }
+        grouped.forEach((userId, roles) -> result.put(userId, UserRoleTypeEnum.normalize(roles)));
+        return result;
+    }
+
+    /**
+     * 用户拥有的全部角色（不含基础的普通用户）。超级管理员已拥有全部权限，只返回 [1]。
+     */
+    public static List<Integer> resolveRoleTypes(SysUserEntity user, List<Integer> extraRoleTypes) {
+        if (user != null && (Integer.valueOf(SuperAdminEnum.YES.value()).equals(user.getSuperAdmin())
+                || Integer.valueOf(UserRoleTypeEnum.SUPER_ADMIN.value()).equals(user.getRoleType()))) {
+            return List.of(UserRoleTypeEnum.SUPER_ADMIN.value());
+        }
+        return UserRoleTypeEnum.normalize(extraRoleTypes);
     }
 
     @Override
@@ -658,6 +726,7 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
         }
         UserDetail detail = ConvertUtils.sourceToTarget(user, UserDetail.class);
         populateUserMobileState(user, detail);
+        detail.setRoleTypes(resolveRoleTypes(user, loadExtraRoleTypes(List.of(userId)).get(userId)));
         detail.setToken(token);
         return detail;
     }
@@ -769,16 +838,6 @@ public class SysUserServiceImpl extends BaseServiceImpl<SysUserDao, SysUserEntit
             return user.getAllowLogin();
         }
         return 1;
-    }
-
-    private Integer resolveRoleType(SysUserEntity user) {
-        if (user.getRoleType() != null) {
-            return user.getRoleType();
-        }
-        if (user.getSuperAdmin() != null && user.getSuperAdmin() == SuperAdminEnum.YES.value()) {
-            return UserRoleTypeEnum.SUPER_ADMIN.value();
-        }
-        return UserRoleTypeEnum.USER.value();
     }
 
     @Override

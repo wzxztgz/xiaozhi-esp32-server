@@ -94,12 +94,12 @@ export default {
                 })
             }).send()
     },
-    // 修改用户角色
-    changeUserRole(id, roleType, callback) {
+    // 修改用户角色（可多选，权限取并集；空数组为普通用户）
+    changeUserRole(id, roleTypes, callback) {
         RequestService.sendRequest()
             .url(`${getServiceUrl()}/admin/users/${id}/role`)
             .method('PUT')
-            .data({ roleType })
+            .data({ roleTypes })
             .success((res) => {
                 RequestService.clearRequestTime()
                 callback(res)
@@ -107,7 +107,7 @@ export default {
             .networkFail((err) => {
                 console.error('修改角色失败:', err)
                 RequestService.reAjaxFun(() => {
-                    this.changeUserRole(id, roleType, callback)
+                    this.changeUserRole(id, roleTypes, callback)
                 })
             }).send()
     },

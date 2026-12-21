@@ -1,5 +1,7 @@
 package xiaozhi.modules.sys.service;
 
+import java.util.List;
+
 import xiaozhi.common.page.PageData;
 import xiaozhi.common.service.BaseService;
 import xiaozhi.common.user.UserDetail;
@@ -99,21 +101,21 @@ public interface SysUserService extends BaseService<SysUserEntity> {
     boolean getAllowUserRegister();
 
     /**
-     * 修改用户角色，并同步 super_admin。不能取消最后一位超级管理员。
+     * 整体替换用户的附加角色，权限取并集。目标若是超级管理员会被降级，但不能取消最后一位超级管理员。
      *
-     * @param userId   用户id
-     * @param roleType 0 普通用户，1 超级管理员，2 普通管理员，3 OTA管理员
+     * @param userId    用户id
+     * @param roleTypes 附加角色，空表示普通用户：2 普通管理员，3 OTA管理员
      */
-    void changeRole(Long userId, Integer roleType);
+    void changeRole(Long userId, List<Integer> roleTypes);
 
     /**
-     * 超级管理员创建用户，并指定角色。
+     * 超级管理员创建用户，并指定附加角色。
      *
-     * @param username 用户名
-     * @param password 明文密码
-     * @param roleType 0 普通用户，1 超级管理员，2 普通管理员，3 OTA管理员
+     * @param username  用户名
+     * @param password  明文密码
+     * @param roleTypes 附加角色，空表示普通用户：2 普通管理员，3 OTA管理员
      */
-    void createByAdmin(String username, String password, Integer roleType);
+    void createByAdmin(String username, String password, List<Integer> roleTypes);
 
     /**
      * 校验手机号格式并确认未被其他账号绑定。

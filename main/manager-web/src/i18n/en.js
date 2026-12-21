@@ -1799,6 +1799,8 @@ export default {
   'roleManagement.user': 'User',
   'roleManagement.superAdminDesc': 'There is only one. A second super administrator cannot be assigned, and you cannot change your own role.',
   'roleManagement.adminDesc': 'Has everything a normal user has, plus date-range and keyword search of server logs.',
+  'roleManagement.otaAdmin': 'OTA Administrator',
+  'roleManagement.otaAdminDesc': 'Has everything a normal user has, plus uploading, syncing, publishing, pausing and ending OTA firmware releases and viewing upgrade progress.',
   'roleManagement.userDesc': 'Manages their own agents, devices, and chats. Cannot view server logs or system settings.',
   'roleManagement.role': 'Role',
   'roleManagement.changeRole': 'Change role',

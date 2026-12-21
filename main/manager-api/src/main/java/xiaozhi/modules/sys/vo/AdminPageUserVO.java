@@ -29,7 +29,7 @@ public class AdminPageUserVO {
     @Schema(description = "状态")
     private Integer status;
 
-    @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员")
+    @Schema(description = "角色 0普通用户 1超级管理员 2普通管理员 3OTA管理员")
     private Integer roleType;
 
     @Schema(description = "账号类型 0普通账号 1语音绑定账号")

@@ -3,6 +3,7 @@ package xiaozhi.modules.sys.controller;
 import java.util.Arrays;
 import java.util.Map;
 
+import org.apache.shiro.authz.annotation.Logical;
 import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -50,7 +51,7 @@ public class AdminController {
 
     @GetMapping("/users")
     @Operation(summary = "分页查找用户")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions(value = { "sys:role:superAdmin", "sys:role:otaAdmin" }, logical = Logical.OR)
     @Parameters({
             @Parameter(name = "username", description = "用户名", required = false),
             @Parameter(name = "mobile", description = "用户手机号码", required = false),

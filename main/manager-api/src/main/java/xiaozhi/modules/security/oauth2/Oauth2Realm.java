@@ -69,6 +69,11 @@ public class Oauth2Realm extends AuthorizingRealm {
         if (logViewer) {
             permsSet.add("sys:role:logView");
         }
+        boolean otaAdmin = superAdmin
+                || (user.getRoleType() != null && user.getRoleType() == UserRoleTypeEnum.OTA_ADMIN.value());
+        if (otaAdmin) {
+            permsSet.add("sys:role:otaAdmin");
+        }
 
         SimpleAuthorizationInfo info = new SimpleAuthorizationInfo();
         info.setStringPermissions(permsSet);

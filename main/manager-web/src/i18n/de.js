@@ -1755,6 +1755,8 @@ export default {
   'roleManagement.user': 'Benutzer',
   'roleManagement.superAdminDesc': 'Es gibt nur einen. Ein zweiter Superadministrator kann nicht zugewiesen werden, und die eigene Rolle kann nicht geändert werden.',
   'roleManagement.adminDesc': 'Hat alle Rechte eines normalen Benutzers und kann Serverprotokolle nach Datum und Stichwort durchsuchen.',
+  'roleManagement.otaAdmin': 'OTA-Administrator',
+  'roleManagement.otaAdminDesc': 'Hat alle Rechte eines normalen Benutzers und kann OTA-Firmware-Releases hochladen, synchronisieren, veröffentlichen, pausieren und beenden sowie den Upgrade-Fortschritt einsehen.',
   'roleManagement.userDesc': 'Verwaltet eigene Agenten, Geräte und Gespräche. Kann keine Serverprotokolle oder Systemeinstellungen sehen.',
   'roleManagement.role': 'Rolle',
   'roleManagement.changeRole': 'Rolle ändern',

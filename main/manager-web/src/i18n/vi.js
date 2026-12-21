@@ -1755,6 +1755,8 @@ export default {
   'roleManagement.user': 'Người dùng',
   'roleManagement.superAdminDesc': 'Chỉ có một người. Không thể chỉ định siêu quản trị thứ hai, cũng không thể đổi vai trò của chính mình.',
   'roleManagement.adminDesc': 'Có mọi khả năng của người dùng thường, và có thể tìm nhật ký máy chủ theo ngày và từ khóa.',
+  'roleManagement.otaAdmin': 'Quản trị OTA',
+  'roleManagement.otaAdminDesc': 'Có mọi khả năng của người dùng thường, và có thể tải lên, đồng bộ, phát hành, tạm dừng, kết thúc bản phát hành firmware OTA và xem tiến độ nâng cấp.',
   'roleManagement.userDesc': 'Quản lý tác tử, thiết bị và hội thoại của mình. Không xem được nhật ký máy chủ hoặc cấu hình hệ thống.',
   'roleManagement.role': 'Vai trò',
   'roleManagement.changeRole': 'Đổi vai trò',

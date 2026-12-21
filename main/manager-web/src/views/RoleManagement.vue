@@ -26,6 +26,10 @@
                 <div class="role-desc">{{ $t('roleManagement.adminDesc') }}</div>
               </div>
               <div class="role-card">
+                <div class="role-name">{{ $t('roleManagement.otaAdmin') }}</div>
+                <div class="role-desc">{{ $t('roleManagement.otaAdminDesc') }}</div>
+              </div>
+              <div class="role-card">
                 <div class="role-name">{{ $t('roleManagement.user') }}</div>
                 <div class="role-desc">{{ $t('roleManagement.userDesc') }}</div>
               </div>
@@ -40,6 +44,7 @@
               <template slot="roleType" slot-scope="scope">
                 <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
                 <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
+                <el-tag v-else-if="scope.row.roleType === 3">{{ $t('roleManagement.otaAdmin') }}</el-tag>
                 <el-tag v-else type="info">{{ $t('roleManagement.user') }}</el-tag>
               </template>
               <template slot="status" slot-scope="scope">
@@ -67,6 +72,7 @@
         <el-form-item :label="$t('roleManagement.role')">
           <el-select v-model="createForm.roleType" style="width: 100%" :placeholder="$t('roleManagement.selectRole')">
             <el-option :value="2" :label="$t('roleManagement.admin')" />
+            <el-option :value="3" :label="$t('roleManagement.otaAdmin')" />
             <el-option :value="0" :label="$t('roleManagement.user')" />
           </el-select>
         </el-form-item>
@@ -85,6 +91,7 @@
         <el-form-item :label="$t('roleManagement.role')">
           <el-select v-model="selectedRole" style="width: 100%" :placeholder="$t('roleManagement.selectRole')">
             <el-option :value="2" :label="$t('roleManagement.admin')" />
+            <el-option :value="3" :label="$t('roleManagement.otaAdmin')" />
             <el-option :value="0" :label="$t('roleManagement.user')" />
           </el-select>
         </el-form-item>
@@ -107,6 +114,9 @@ import VersionFooter from "@/components/VersionFooter.vue";
 import CustomButton from "@/components/CustomButton.vue";
 import CustomTable from "@/components/CustomTable.vue";
 import { mapState } from "vuex";
+
+// 0 普通用户 2 普通管理员 3 OTA管理员；超级管理员不可指定
+const ASSIGNABLE_ROLES = [0, 2, 3];
 
 export default {
   components: { HeaderBar, VersionFooter, CustomButton, CustomTable },
@@ -187,11 +197,11 @@ export default {
         return;
       }
       this.currentUser = row;
-      this.selectedRole = row.roleType === 2 ? 2 : 0;
+      this.selectedRole = ASSIGNABLE_ROLES.includes(row.roleType) ? row.roleType : 0;
       this.dialogVisible = true;
     },
     submitRole() {
-      if (this.selectedRole !== 0 && this.selectedRole !== 2) {
+      if (!ASSIGNABLE_ROLES.includes(this.selectedRole)) {
         this.$message.warning(this.$t("roleManagement.selectRole"));
         return;
       }

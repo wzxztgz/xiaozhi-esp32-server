@@ -1755,6 +1755,8 @@ export default {
   'roleManagement.user': 'Usuário',
   'roleManagement.superAdminDesc': 'Há apenas um. Não é possível designar um segundo superadministrador nem alterar o próprio papel.',
   'roleManagement.adminDesc': 'Tem tudo o que um usuário comum tem, e pode consultar logs do servidor por data e palavra-chave.',
+  'roleManagement.otaAdmin': 'Administrador OTA',
+  'roleManagement.otaAdminDesc': 'Tem tudo o que um usuário comum tem, e pode enviar, sincronizar, publicar, pausar e encerrar lançamentos de firmware OTA e acompanhar o progresso da atualização.',
   'roleManagement.userDesc': 'Gerencia os próprios agentes, dispositivos e conversas. Não vê logs do servidor nem configurações do sistema.',
   'roleManagement.role': 'Função',
   'roleManagement.changeRole': 'Alterar função',

@@ -80,7 +80,7 @@ public class OTAMagController {
             @Parameter(name = Constant.PAGE, description = "当前页码，从1开始", required = true),
             @Parameter(name = Constant.LIMIT, description = "每页显示记录数", required = true)
     })
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<PageData<OtaReleaseVO>> pageReleases(
             @Parameter(hidden = true) @RequestParam Map<String, Object> params) {
         return new Result<PageData<OtaReleaseVO>>().ok(otaReleaseService.page(params));
@@ -88,21 +88,21 @@ public class OTAMagController {
 
     @GetMapping("/releases/{id}")
     @Operation(summary = "查询单个 OTA 固件发布单详情")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseVO> getRelease(@PathVariable("id") String id) {
         return new Result<OtaReleaseVO>().ok(otaReleaseService.getDetail(id));
     }
 
     @PostMapping("/releases")
     @Operation(summary = "从上传文件创建 OTA 固件发布草稿")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseVO> createRelease(@Valid @RequestBody OtaReleaseCreateDTO dto) {
         return new Result<OtaReleaseVO>().ok(otaReleaseService.createDraftFromUpload(dto));
     }
 
     @PutMapping("/releases/{id}")
     @Operation(summary = "编辑 OTA 固件发布单备注与名称")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseVO> updateRelease(
             @PathVariable("id") String id,
             @RequestBody OtaReleaseUpdateDTO dto) {
@@ -111,14 +111,14 @@ public class OTAMagController {
 
     @PostMapping("/releases/sync")
     @Operation(summary = "从上游清单同步固件生成发布草稿")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaUpstreamSyncResultVO> syncUpstream() {
         return new Result<OtaUpstreamSyncResultVO>().ok(otaReleaseService.syncFromUpstream());
     }
 
     @PostMapping("/releases/{id}/publish")
     @Operation(summary = "投放 OTA 固件发布单")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseVO> publishRelease(
             @PathVariable("id") String id,
             @RequestBody(required = false) OtaReleasePublishDTO dto) {
@@ -127,28 +127,28 @@ public class OTAMagController {
 
     @PostMapping("/releases/{id}/pause")
     @Operation(summary = "暂停 OTA 固件发布单")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseVO> pauseRelease(@PathVariable("id") String id) {
         return new Result<OtaReleaseVO>().ok(otaReleaseService.pause(id));
     }
 
     @PostMapping("/releases/{id}/end")
     @Operation(summary = "结束 OTA 固件发布单")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseVO> endRelease(@PathVariable("id") String id) {
         return new Result<OtaReleaseVO>().ok(otaReleaseService.end(id));
     }
 
     @GetMapping("/releases/{id}/progress")
     @Operation(summary = "按账号汇总 OTA 发布单升级进度")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaReleaseProgressVO> getReleaseProgress(@PathVariable("id") String id) {
         return new Result<OtaReleaseProgressVO>().ok(otaReleaseService.getProgress(id));
     }
 
     @GetMapping("/releases/{id}/download-url")
     @Operation(summary = "获取 OTA 发布单临时下载凭证")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<String> getReleaseDownloadUrl(@PathVariable("id") String id) {
         OtaReleaseEntity release = otaReleaseService.getById(id);
         if (release == null) {
@@ -165,7 +165,7 @@ public class OTAMagController {
             @Parameter(name = Constant.PAGE, description = "当前页码，从1开始", required = true),
             @Parameter(name = Constant.LIMIT, description = "每页显示记录数", required = true)
     })
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<PageData<OtaEntity>> page(@Parameter(hidden = true) @RequestParam Map<String, Object> params) {
         ValidatorUtils.validateEntity(params);
         PageData<OtaEntity> page = otaService.page(params);
@@ -174,7 +174,7 @@ public class OTAMagController {
 
     @GetMapping("{id}")
     @Operation(summary = "查询历史 OTA 固件信息（只读）")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<OtaEntity> get(@PathVariable("id") String id) {
         OtaEntity data = otaService.selectById(id);
         return new Result<OtaEntity>().ok(data);
@@ -182,7 +182,7 @@ public class OTAMagController {
 
     @GetMapping("/getDownloadUrl/{id}")
     @Operation(summary = "获取历史 OTA 固件下载链接")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<String> getDownloadUrl(@PathVariable("id") String id) {
         String uuid = UUID.randomUUID().toString();
         redisUtils.set(RedisKeys.getOtaIdKey(uuid), id);
@@ -250,7 +250,7 @@ public class OTAMagController {
 
     @PostMapping("/upload")
     @Operation(summary = "上传固件文件")
-    @RequiresPermissions("sys:role:superAdmin")
+    @RequiresPermissions("sys:role:otaAdmin")
     public Result<String> uploadFirmware(@RequestParam("file") MultipartFile file) {
         if (file.isEmpty()) {
             return new Result<String>().error("上传文件不能为空");

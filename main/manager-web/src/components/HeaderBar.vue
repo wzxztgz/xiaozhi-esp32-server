@@ -99,6 +99,13 @@
           }" />
           <span class="nav-text">{{ $t("header.serverLog") }}</span>
         </div>
+        <div v-if="isOtaAdminOnly" class="equipment-management"
+          :class="{ 'active-tab': $route.path === '/ota-management' }" @click="handleRouter('otaManagement')">
+          <img loading="lazy" alt="" src="@/assets/header/param_management.png" :style="{
+            filter: $route.path === '/ota-management' ? 'brightness(0) invert(1)' : 'None',
+          }" />
+          <span class="nav-text">{{ $t("header.otaManagement") }}</span>
+        </div>
         <el-dropdown v-if="userInfo.superAdmin" trigger="click" class="equipment-management more-dropdown" :class="{
           'active-tab':
             $route.path === '/dict-management' ||
@@ -254,6 +261,10 @@ export default {
     }),
     canViewServerLog() {
       return !!(this.userInfo.superAdmin || this.userInfo.roleType === 2);
+    },
+    // 超级管理员从“参数字典”下拉进入 OTA 管理，OTA管理员单独显示入口
+    isOtaAdminOnly() {
+      return !this.userInfo.superAdmin && this.userInfo.roleType === 3;
     },
     // 获取当前语言
     currentLanguage() {

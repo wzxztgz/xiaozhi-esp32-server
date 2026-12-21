@@ -38,7 +38,7 @@ public class SysUserEntity extends BaseEntity {
      */
     private Integer superAdmin;
     /**
-     * 角色 0：普通用户 1：超级管理员 2：普通管理员
+     * 角色 0：普通用户 1：超级管理员 2：普通管理员 3：OTA管理员
      */
     private Integer roleType;
     /**

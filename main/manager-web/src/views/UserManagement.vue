@@ -64,6 +64,7 @@
               <template slot="roleType" slot-scope="scope">
                 <el-tag v-if="scope.row.roleType === 1" type="danger">{{ $t('roleManagement.superAdmin') }}</el-tag>
                 <el-tag v-else-if="scope.row.roleType === 2" type="warning">{{ $t('roleManagement.admin') }}</el-tag>
+                <el-tag v-else-if="scope.row.roleType === 3">{{ $t('roleManagement.otaAdmin') }}</el-tag>
                 <el-tag v-else type="info">{{ $t('roleManagement.user') }}</el-tag>
               </template>
               <template slot="accountType" slot-scope="scope">
@@ -133,6 +134,7 @@
         <el-form-item :label="$t('roleManagement.role')">
           <el-select v-model="createForm.roleType" style="width: 100%">
             <el-option :value="2" :label="$t('roleManagement.admin')" />
+            <el-option :value="3" :label="$t('roleManagement.otaAdmin')" />
             <el-option :value="0" :label="$t('roleManagement.user')" />
           </el-select>
         </el-form-item>

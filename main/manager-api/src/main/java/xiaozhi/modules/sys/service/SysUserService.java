@@ -102,7 +102,7 @@ public interface SysUserService extends BaseService<SysUserEntity> {
      * 修改用户角色，并同步 super_admin。不能取消最后一位超级管理员。
      *
      * @param userId   用户id
-     * @param roleType 0 普通用户，1 超级管理员，2 普通管理员
+     * @param roleType 0 普通用户，1 超级管理员，2 普通管理员，3 OTA管理员
      */
     void changeRole(Long userId, Integer roleType);
 
@@ -111,7 +111,7 @@ public interface SysUserService extends BaseService<SysUserEntity> {
      *
      * @param username 用户名
      * @param password 明文密码
-     * @param roleType 0 普通用户，1 超级管理员，2 普通管理员
+     * @param roleType 0 普通用户，1 超级管理员，2 普通管理员，3 OTA管理员
      */
     void createByAdmin(String username, String password, Integer roleType);
 

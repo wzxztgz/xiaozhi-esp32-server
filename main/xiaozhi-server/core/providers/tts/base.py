@@ -575,10 +575,10 @@ class TTSProviderBase(ABC):
                     if segment_text:
                         self.to_tts_stream(segment_text, opus_handler=self.handle_opus)
                         self._maybe_failover_tts()
-                elif message.content_type == ContentType.FILE:
+                elif message.content_type in (ContentType.FILE, ContentType.AUDIOLIB_STREAM):
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     tts_file = message.content_file
-                    if tts_file and os.path.exists(tts_file):
+                    if tts_file and (message.content_type == ContentType.AUDIOLIB_STREAM or os.path.exists(tts_file)):
                         self.stream_audio_file(tts_file, media=getattr(message, "media_context", None), **getattr(message, "sound_options", {}))
                 if message.sentence_type == SentenceType.LAST:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
@@ -605,7 +605,7 @@ class TTSProviderBase(ABC):
 
 
     def stream_audio_file(self, tts_file, loop_audio=False, duration_seconds=None, lease=None, expected_sentence_id=None, expected_epoch=None, media=None):
-        file_name = os.path.basename(tts_file)
+        file_name = "audiolib-stream" if str(tts_file).startswith("https://") else os.path.basename(tts_file)
         started = time.monotonic()
         produced_frames = 0
         file_sentence_id = expected_sentence_id if expected_sentence_id is not None else self.conn.sentence_id

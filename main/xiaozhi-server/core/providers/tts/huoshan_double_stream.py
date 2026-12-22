@@ -473,11 +473,11 @@ class TTSProvider(TTSProviderBase):
                             self._maybe_failover_tts()
                             continue
 
-                elif message.content_type == ContentType.FILE:
+                elif message.content_type in (ContentType.FILE, ContentType.AUDIOLIB_STREAM):
                     logger.bind(tag=TAG).info(
                         "添加音频到播放队列"
                     )
-                    if message.content_file and os.path.exists(message.content_file):
+                    if message.content_file and (message.content_type == ContentType.AUDIOLIB_STREAM or os.path.exists(message.content_file)):
                         # Finish the spoken introduction before streaming file frames.
                         if not self._file_playback_pending:
                             self._file_playback_pending = True

@@ -12,6 +12,7 @@ class SentenceType(Enum):
 class ContentType(Enum):
     # 内容类型
     TEXT = "TEXT"  # 文本内容
+    AUDIOLIB_STREAM = "AUDIOLIB_STREAM"
     FILE = "FILE"  # 文件内容
     ACTION = "ACTION"  # 动作内容
 

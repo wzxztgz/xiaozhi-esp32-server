@@ -1,6 +1,7 @@
 """MCP接入点工具执行器"""
 
 from typing import Dict, Any
+from ..audiolib_music import TOOL as AUDIOLIB_TOOL, play_audiolib
 from ..sound_effect import TOOL as SFX_TOOL, play_effect
 from ..base import ToolType, ToolDefinition, ToolExecutor
 from plugins_func.register import Action, ActionResponse
@@ -35,6 +36,9 @@ class MCPEndpointExecutor(ToolExecutor):
             import json
 
             args_str = json.dumps(arguments) if arguments else "{}"
+
+            if tool_name == AUDIOLIB_TOOL:
+                return await play_audiolib(conn, lambda: call_mcp_endpoint_tool(conn.mcp_endpoint_client, tool_name, args_str))
 
             if tool_name == SFX_TOOL:
                 return await play_effect(

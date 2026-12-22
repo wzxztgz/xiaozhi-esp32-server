@@ -40,9 +40,9 @@ class MCPEndpointExecutor(ToolExecutor):
                 return await play_effect(
                     conn, lambda english: call_mcp_endpoint_tool(
                         conn.mcp_endpoint_client, tool_name,
-                        json.dumps({**arguments, "prompt": english}),
+                        json.dumps({**arguments, "prompt": english, "loop": arguments.get("playback") == "continuous" or arguments.get("play_duration_minutes") is not None}),
                         timeout=int(conn.config.get("tool_call_timeout", 30))),
-                    arguments.get("prompt", ""))
+                    arguments.get("prompt", ""), intro=arguments.get("intro", ""), explanation=arguments.get("explanation", ""), operation=arguments.get("operation", "generate"), playback=arguments.get("playback"), play_duration_minutes=arguments.get("play_duration_minutes"))
             sentence_id = conn.sentence_id
             # 调用MCP接入点工具
             result = await call_mcp_endpoint_tool(

@@ -369,6 +369,7 @@ class TTSProvider(TTSProviderBase):
     def tts_text_priority_thread(self):
         """火山引擎双流式TTS的文本处理线程"""
         while not self._closed and not self.conn.stop_event.is_set():
+            message = None
             try:
                 message = self.tts_text_queue.get(timeout=1)
 
@@ -391,7 +392,11 @@ class TTSProvider(TTSProviderBase):
                         continue
 
                 # 过滤旧消息：检查sentence_id是否匹配
-                if message.sentence_id != self.conn.sentence_id:
+                if (message.sentence_id != self.conn.sentence_id
+                        or getattr(message, "sfx_epoch", getattr(self.conn, "tts_epoch", 0)) != getattr(self.conn, "tts_epoch", 0)):
+                    lease = getattr(message, "sound_options", {}).get("lease")
+                    if lease is not None:
+                        lease.cleanup()
                     continue
 
                 logger.bind(tag=TAG).debug(
@@ -399,6 +404,10 @@ class TTSProvider(TTSProviderBase):
                 )
 
                 if message.sentence_type == SentenceType.FIRST:
+                    self._sfx_loop_sid = None
+                    self.current_sentence_id = message.sentence_id
+                    self._sfx_session_deferred = getattr(message, "defer_speech_session", False)
+                    self._sfx_text_sent = False
                     self._file_playback_pending = False
                     self._file_intro_finished.clear()
                     # 重置流式处理状态
@@ -416,11 +425,12 @@ class TTSProvider(TTSProviderBase):
                             logger.bind(tag=TAG).debug(f"自动生成新的 会话ID: {self.conn.sentence_id}")
 
                         logger.bind(tag=TAG).debug("开始启动TTS会话...")
-                        future = asyncio.run_coroutine_threadsafe(
-                            self.start_session(self.conn.sentence_id),
-                            loop=self.conn.loop,
-                        )
-                        future.result(timeout=self.tts_timeout)
+                        if not self._sfx_session_deferred:
+                            future = asyncio.run_coroutine_threadsafe(
+                                self.start_session(self.conn.sentence_id),
+                                loop=self.conn.loop,
+                            )
+                            future.result(timeout=self.tts_timeout)
                         self.before_stop_play_files.clear()
                         self._session_failed = False
                         # 会话启动成功不代表服务可用（音频要等下行），
@@ -435,6 +445,16 @@ class TTSProvider(TTSProviderBase):
                 elif ContentType.TEXT == message.content_type:
                     if message.content_detail:
                         try:
+                            if self._file_playback_pending or getattr(self, "_sfx_session_deferred", False):
+                                # File frames are queued already; append a new speech session after them.
+                                self.reset_stream_state()
+                                future = asyncio.run_coroutine_threadsafe(
+                                    self.start_session(message.sentence_id), loop=self.conn.loop,
+                                )
+                                future.result(timeout=self.tts_timeout)
+                                self._session_failed = False
+                                self._file_playback_pending = False
+                                self._sfx_session_deferred = False
                             if not self._perf_text_dequeue_logged:
                                 log_perf(self.conn, "first_tts_text_dequeue", provider=type(self).__name__)
                                 self._perf_text_dequeue_logged = True
@@ -446,26 +466,37 @@ class TTSProvider(TTSProviderBase):
                                 loop=self.conn.loop,
                             )
                             future.result(timeout=self.tts_timeout)
+                            self._sfx_text_sent = True
                         except Exception as e:
                             logger.bind(tag=TAG).error(f"发送TTS文本失败: {str(e)}")
                             self._note_tts_failure(message.content_detail)
                             self._maybe_failover_tts()
                             continue
 
-                elif ContentType.FILE == message.content_type:
+                elif message.content_type == ContentType.FILE:
                     logger.bind(tag=TAG).info(
-                        f"添加音频文件到待播放列表: {message.content_file}"
+                        "添加音频到播放队列"
                     )
                     if message.content_file and os.path.exists(message.content_file):
                         # Finish the spoken introduction before streaming file frames.
                         if not self._file_playback_pending:
                             self._file_playback_pending = True
                             self._file_intro_finished.clear()
-                            future = asyncio.run_coroutine_threadsafe(
-                                self.finish_session(self.conn.sentence_id),
-                                loop=self.conn.loop,
-                            )
-                            future.result(timeout=self.tts_timeout)
+                            if not getattr(self, "_sfx_text_sent", False):
+                                # function_call may have eagerly opened an empty session.
+                                if not getattr(self, "_sfx_session_deferred", False):
+                                    future = asyncio.run_coroutine_threadsafe(
+                                        self.cancel_session(message.sentence_id), loop=self.conn.loop,
+                                    )
+                                    future.result(timeout=self.tts_timeout)
+                                self._sfx_session_deferred = True
+                                self._file_intro_finished.set()
+                            else:
+                                future = asyncio.run_coroutine_threadsafe(
+                                    self.finish_session(self.conn.sentence_id),
+                                    loop=self.conn.loop,
+                                )
+                                future.result(timeout=self.tts_timeout)
                             deadline = time.monotonic() + self.tts_timeout
                             while not self._file_intro_finished.wait(0.05):
                                 if (
@@ -479,7 +510,7 @@ class TTSProvider(TTSProviderBase):
                                 if time.monotonic() >= deadline:
                                     raise TimeoutError("TTS introduction did not finish")
                         if message.sentence_id == self.conn.sentence_id:
-                            self.stream_audio_file(message.content_file)
+                            self.stream_audio_file(message.content_file, **getattr(message, "sound_options", {}))
                 if message.sentence_type == SentenceType.LAST:
                     if self._file_playback_pending:
                         self._file_playback_pending = False
@@ -508,6 +539,11 @@ class TTSProvider(TTSProviderBase):
                     f"处理TTS文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
                 )
                 continue
+            finally:
+                lease = getattr(message, "sound_options", {}).get("lease")
+                if lease is not None:
+                    lease.cleanup()
+
 
     async def text_to_speak(self, text, _):
         """发送文本到TTS服务"""

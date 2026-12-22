@@ -543,15 +543,21 @@ class TTSProviderBase(ABC):
     # 流式处理方式请在子类中重写
     def tts_text_priority_thread(self):
         while not self._closed and not self.conn.stop_event.is_set():
+            message = None
             try:
                 message = self.tts_text_queue.get(timeout=1)
                 if self.conn.client_abort:
                     logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
                     continue
                 # 过滤旧消息：检查sentence_id是否匹配
-                if message.sentence_id != self.conn.sentence_id:
+                if (message.sentence_id != self.conn.sentence_id
+                        or getattr(message, "sfx_epoch", getattr(self.conn, "tts_epoch", 0)) != getattr(self.conn, "tts_epoch", 0)):
+                    lease = getattr(message, "sound_options", {}).get("lease")
+                    if lease is not None:
+                        lease.cleanup()
                     continue
                 if message.sentence_type == SentenceType.FIRST:
+                    self._sfx_loop_sid = None
                     self._perf_first_opus_logged = False
                     self._perf_text_dequeue_logged = False
                     self.current_sentence_id = message.sentence_id
@@ -569,11 +575,11 @@ class TTSProviderBase(ABC):
                     if segment_text:
                         self.to_tts_stream(segment_text, opus_handler=self.handle_opus)
                         self._maybe_failover_tts()
-                elif ContentType.FILE == message.content_type:
+                elif message.content_type == ContentType.FILE:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     tts_file = message.content_file
                     if tts_file and os.path.exists(tts_file):
-                        self.stream_audio_file(tts_file)
+                        self.stream_audio_file(tts_file, **getattr(message, "sound_options", {}))
                 if message.sentence_type == SentenceType.LAST:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     # LAST 已被本实例消费：切换成功时要把收尾标记补给新实例
@@ -592,13 +598,26 @@ class TTSProviderBase(ABC):
                 )
                 self._maybe_failover_tts()
                 continue
+            finally:
+                lease = getattr(message, "sound_options", {}).get("lease")
+                if lease is not None:
+                    lease.cleanup()
 
-    def stream_audio_file(self, tts_file):
+
+    def stream_audio_file(self, tts_file, loop_audio=False, duration_seconds=None, lease=None, expected_sentence_id=None, expected_epoch=None):
         file_name = os.path.basename(tts_file)
         started = time.monotonic()
         produced_frames = 0
-        file_sentence_id = self.conn.sentence_id
+        file_sentence_id = expected_sentence_id if expected_sentence_id is not None else self.conn.sentence_id
+        file_epoch = expected_epoch if expected_epoch is not None else getattr(self.conn, "tts_epoch", 0)
+        if loop_audio:
+            self._sfx_loop_sid = file_sentence_id
         log_perf(self.conn, "audio_file_start", file=file_name)
+
+        def cancelled():
+            return (self._closed or self.conn.stop_event.is_set()
+                    or self.conn.client_abort or self.conn.sentence_id != file_sentence_id
+                    or getattr(self.conn, "tts_epoch", 0) != file_epoch)
 
         def file_opus_handler(opus_data):
             nonlocal produced_frames
@@ -608,6 +627,7 @@ class TTSProviderBase(ABC):
                     self._closed or self.conn.stop_event.is_set()
                     or self.conn.client_abort
                     or self.conn.sentence_id != file_sentence_id
+                    or getattr(self.conn, "tts_epoch", 0) != file_epoch
                 ):
                     raise InterruptedError("Audio file playback cancelled")
                 rate = getattr(self.conn, "audio_rate_controller", None)
@@ -622,7 +642,12 @@ class TTSProviderBase(ABC):
                 log_perf(self.conn, "audio_file_first_frame", file=file_name)
             self.handle_opus(opus_data)
 
+        file_opus_handler.loop_audio = loop_audio
+        file_opus_handler.duration_seconds = duration_seconds
+        file_opus_handler.cancelled = cancelled
         try:
+            if cancelled():
+                raise InterruptedError("Audio file playback cancelled before decode")
             self._process_audio_file_stream(
                 tts_file, callback=file_opus_handler
             )
@@ -637,6 +662,10 @@ class TTSProviderBase(ABC):
                 file=file_name, produced_frames=produced_frames,
                 elapsed_ms=round((time.monotonic() - started) * 1000),
             )
+
+        finally:
+            if lease is not None:
+                lease.cleanup()
 
     def _audio_play_priority_thread(self):
         # 需要上报的文本和音频列表
@@ -681,7 +710,7 @@ class TTSProviderBase(ABC):
                         enqueue_text = text
 
                 # 收集上报音频数据
-                if isinstance(audio_datas, bytes):
+                if isinstance(audio_datas, bytes) and getattr(self, "_sfx_loop_sid", None) != self.conn.sentence_id:
                     enqueue_audio.append(audio_datas)
 
                 # 发送音频

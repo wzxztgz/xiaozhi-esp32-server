@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -100,29 +101,67 @@ async def _download(url):
             return data
 
 
-def _enqueue(conn, sid, data):
-    # Keep a directory owner on the DTO so FFmpeg can reopen the file on Windows.
-    owner = tempfile.TemporaryDirectory(prefix="xatom-sfx-")
-    path = Path(owner.name) / "effect.mp3"
-    path.write_bytes(data)
+def _enqueue(conn, sid, data, intro="", explanation="", lease=None, loop_audio=False, duration_seconds=None):
+    if lease is None:
+        owner = tempfile.TemporaryDirectory(prefix="xatom-sfx-")
+        path = Path(owner.name) / "effect.mp3"
+        path.write_bytes(data)
+    else:
+        owner, path = lease, lease.path
     message = TTSMessageDTO(sid, SentenceType.MIDDLE, ContentType.FILE, content_file=str(path))
     message.temporary_audio_file = owner
-    intro = "听听看。"
+    message.sound_options = dict(loop_audio=loop_audio, duration_seconds=duration_seconds, lease=lease)
     queue = conn.tts.tts_text_queue
-    conn.tts.store_tts_text(sid, intro)
+    epoch = getattr(conn, "tts_epoch", 0)
+    message.sound_options.update(expected_sentence_id=sid, expected_epoch=epoch)
+    def put(item):
+        item.sfx_epoch = epoch
+        queue.put(item)
+    if intro:
+        conn.tts.store_tts_text(sid, intro)
     if conn.intent_type == "intent_llm":
-        queue.put(TTSMessageDTO(sid, SentenceType.FIRST, ContentType.ACTION))
-    queue.put(TTSMessageDTO(sid, SentenceType.MIDDLE, ContentType.TEXT, content_detail=intro))
-    queue.put(message)
+        first = TTSMessageDTO(sid, SentenceType.FIRST, ContentType.ACTION)
+        first.defer_speech_session = not bool(intro)
+        put(first)
+    if intro:
+        put(TTSMessageDTO(sid, SentenceType.MIDDLE, ContentType.TEXT, content_detail=intro))
+    put(message)
+    if explanation:
+        conn.tts.store_tts_text(sid, explanation)
+        put(TTSMessageDTO(sid, SentenceType.MIDDLE, ContentType.TEXT, content_detail=explanation))
     if conn.intent_type == "intent_llm":
-        queue.put(TTSMessageDTO(sid, SentenceType.LAST, ContentType.ACTION))
+        put(TTSMessageDTO(sid, SentenceType.LAST, ContentType.ACTION))
     return ActionResponse(Action.RECORD, result="音效已加入播放队列", response=intro)
 
 
-async def play_effect(conn, call, prompt):
+async def play_effect(conn, call, prompt, intro="", explanation="", operation="generate", playback=None, play_duration_minutes=None):
+    if operation not in ("generate", "stop") or playback not in (None, "once", "continuous"):
+        return ActionResponse(Action.ERROR, response="Invalid sound operation")
+    if operation == "stop":
+        from core.handle.abortHandle import handleAbortMessage
+        await handleAbortMessage(conn)
+        return ActionResponse(Action.RECORD, result="Sound playback stopped")
+    if not isinstance(prompt, str):
+        return ActionResponse(Action.ERROR, response="Invalid sound description")
+    if play_duration_minutes is not None and (isinstance(play_duration_minutes, bool)
+            or not isinstance(play_duration_minutes, (int, float))
+            or not math.isfinite(play_duration_minutes) or play_duration_minutes <= 0):
+        return ActionResponse(Action.ERROR, response="Invalid playback duration")
+    duration_seconds = play_duration_minutes * 60 if play_duration_minutes is not None else None
+    if duration_seconds is not None and not math.isfinite(duration_seconds):
+        return ActionResponse(Action.ERROR, response="Invalid playback duration")
+    loop_audio = playback == "continuous" or duration_seconds is not None
+
+    # Validate before a paid request, including callers bypassing MCP schema.
+    if not isinstance(intro, str) or not isinstance(explanation, str) or len(intro) > 120 or len(explanation) > 400:
+        return ActionResponse(Action.ERROR, response="音效讲解内容太长，请简短一些。")
+    intro = intro.strip()
+    explanation = explanation.strip()
     sid = conn.sentence_id
+    epoch = getattr(conn, "tts_epoch", 0)
     def stopped():
-        return conn.client_abort or conn.stop_event.is_set() or conn.sentence_id != sid
+        return (conn.client_abort or conn.stop_event.is_set() or conn.sentence_id != sid
+                or getattr(conn, "tts_epoch", 0) != epoch)
 
     async def generate():
         english = prompt
@@ -146,7 +185,11 @@ async def play_effect(conn, call, prompt):
                 if asyncio.get_running_loop().time() >= deadline:
                     raise asyncio.TimeoutError()
                 if task.done():
-                    return _enqueue(conn, sid, task.result())
+                    data = task.result()
+                    if stopped() or data is None:
+                        break
+                    return _enqueue(conn, sid, data, intro, "" if loop_audio else explanation,
+                                    loop_audio=loop_audio, duration_seconds=duration_seconds)
                 await asyncio.wait([task], timeout=0.1)
     except SoundEffectRateLimited:
         if not stopped():

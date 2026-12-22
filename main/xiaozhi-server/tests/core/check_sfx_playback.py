@@ -42,7 +42,7 @@ async def main():
     async def call(english):
         assert english=="A steam train passing a snowy mountain"
         return os.environ["SFX_TEST_RESULT"]
-    result=await play_effect(conn,call,prompt)
+    result=await play_effect(conn,call,prompt,intro="听听看。")
     assert result.action==Action.RECORD and q.qsize()==4, result.response
     messages=list(q.queue)
     assert [x.content_type for x in messages]==[ContentType.ACTION,ContentType.TEXT,ContentType.FILE,ContentType.ACTION]
@@ -51,6 +51,45 @@ async def main():
     pcm=subprocess.check_output(["ffmpeg","-loglevel","error","-i",msg.content_file,"-ac","1","-ar","16000","-f","s16le","pipe:1"])
     assert 95000<len(pcm)<100000
     msg.temporary_audio_file.cleanup()
+    q.queue.clear()
+    result=await play_effect(conn,call,prompt,intro="你听，大象是这样叫的。", explanation="大象还会发出低频声音，与远处的同伴交流。")
+    messages=list(q.queue)
+    assert [x.content_type for x in messages]==[ContentType.ACTION,ContentType.TEXT,ContentType.FILE,ContentType.TEXT,ContentType.ACTION]
+    assert messages[1].content_detail=="你听，大象是这样叫的。"
+    assert messages[3].content_detail.startswith("大象还会")
+    messages[2].temporary_audio_file.cleanup()
+    q.queue.clear()
+    for intro, explanation in [("Listen to the elephant.", "Elephants also communicate using low-frequency sounds."), ("ゾウの鳴き声を聞いてみましょう。", "ゾウは低い音でも仲間と交流します。"), ("", "")]:
+        await play_effect(conn,call,prompt,intro=intro,explanation=explanation)
+        messages=list(q.queue)
+        assert [m.content_detail for m in messages if m.content_type==ContentType.TEXT]==[v for v in (intro,explanation) if v]
+        next(m for m in messages if m.content_type==ContentType.FILE).temporary_audio_file.cleanup()
+        q.queue.clear()
+    await play_effect(conn,call,prompt,intro="听听看。")
+    # Chinese and Japanese descriptions take the translation path; English does not.
+    for description in ["大象的叫声", "ゾウの鳴き声"]:
+        effect._translate.reset_mock()
+        await play_effect(conn,call,description)
+        effect._translate.assert_awaited_once_with(conn,description)
+    english_call=AsyncMock(return_value=os.environ["SFX_TEST_RESULT"])
+    effect._translate.reset_mock()
+    await play_effect(conn,english_call,"An elephant trumpeting")
+    effect._translate.assert_not_awaited()
+    english_call.assert_awaited_once_with("An elephant trumpeting")
+    while q.qsize()>4:
+        item=q.get()
+        if hasattr(item,"temporary_audio_file"): item.temporary_audio_file.cleanup()
+    # Keep the original queue size assertions below independent of the extra cases.
+    q.queue.clear()
+    await play_effect(conn,call,prompt,intro="听听看。")
+    async def slow_generation(english):
+        await asyncio.sleep(30)
+    running=asyncio.create_task(play_effect(conn,slow_generation,prompt))
+    await asyncio.sleep(0.01)
+    conn.client_abort=True
+    await asyncio.wait_for(running,1)
+    assert q.qsize()==4
+    conn.client_abort=False
     async def busy(english):
         return os.environ["SFX_LIMIT_RESULT"]
     limited=await play_effect(conn,busy,prompt)
@@ -66,7 +105,7 @@ async def main():
         return "{}"
     assert (await play_effect(conn,bad,prompt)).action==Action.ERROR
     conn.client_abort=True
-    assert (await play_effect(conn,call,prompt)).action==Action.RECORD
+    assert (await play_effect(conn,call,prompt,intro="听听看。")).action==Action.RECORD
     assert q.qsize()==4
     print("PASS device queue, FFmpeg decode, stale turn, bad ticket, abort")
 if __name__=="__main__":

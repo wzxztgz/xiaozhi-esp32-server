@@ -312,9 +312,17 @@ def _audio_to_data_stream_inner(
         from core.utils.opus_encoder_utils import OpusEncoderUtils
 
         opus_encoder = OpusEncoderUtils(sample_rate, 1, 60)
+    input_options = ["-protocol_whitelist", "file,pipe"]
+    repeat = bool(getattr(callback, "loop_audio", False))
+    duration = getattr(callback, "duration_seconds", None)
+    loop_options = ["-stream_loop", "-1"] if repeat else []
+    # MP3 encoder delay/timestamps can drift across stream_loop boundaries.
+    # Trim by resampled PCM samples instead of input timestamps.
+    duration_options = (["-af", f"aresample={sample_rate},atrim=end_sample={max(1, round(duration * sample_rate))},asetpts=N/SR/TB"]
+                        if duration is not None else [])
     command = [
         AudioSegment.converter, "-nostdin", "-hide_banner", "-loglevel", "error",
-        "-protocol_whitelist", "file,pipe", "-i", str(audio_file_path), "-map", "0:a:0", "-vn",
+        *input_options, *loop_options, "-i", str(audio_file_path), *duration_options, "-map", "0:a:0", "-vn",
         "-ac", "1", "-ar", str(sample_rate), "-f", "s16le", "pipe:1",
     ]
     # A file-backed stderr prevents a blocked pipe and bounds error reads.
@@ -322,9 +330,25 @@ def _audio_to_data_stream_inner(
         process = subprocess.Popen(
             command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors
         )
+        finished = threading.Event()
+        cancel_check = getattr(callback, "cancelled", lambda: False)
+
+        def watch_cancel():
+            while not finished.wait(0.05):
+                if cancel_check():
+                    if process.poll() is None:
+                        process.terminate()
+                    return
+
+        watcher = threading.Thread(target=watch_cancel, daemon=True)
+        watcher.start()
         try:
             while True:
+                if cancel_check():
+                    raise InterruptedError("Audio streaming cancelled")
                 chunk = process.stdout.read(frame_bytes)
+                if cancel_check():
+                    raise InterruptedError("Audio streaming cancelled")
                 if not chunk:
                     break
                 pcm_to_data_stream(chunk, is_opus, callback, sample_rate, opus_encoder)
@@ -333,6 +357,8 @@ def _audio_to_data_stream_inner(
                 detail = errors.read(4096).decode("utf-8", errors="replace")
                 raise RuntimeError(f"FFmpeg audio decode failed: {detail}")
         finally:
+            finished.set()
+            watcher.join(timeout=1)
             process.stdout.close()
             if process.poll() is None:
                 process.terminate()

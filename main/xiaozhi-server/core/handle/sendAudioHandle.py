@@ -275,6 +275,11 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     """
     执行实际的音频发送
     """
+    marker = getattr(opus_packet,"playback_marker",None)
+    if marker is not None:
+        from core.utils.playback_context import is_current_marker
+        if not is_current_marker(conn,marker):
+            return
     packet_index = flow_control.get("packet_count", 0)
     sequence = flow_control.get("sequence", 0)
 
@@ -292,6 +297,12 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     else:
         # 直接发送opus数据包
         await conn.websocket.send(opus_packet)
+
+    # Only a successfully sent body frame can replace the recent-media record.
+    marker = getattr(opus_packet,"playback_marker",None)
+    if marker is not None:
+        from core.utils.playback_context import mark_started
+        mark_started(conn,marker)
 
     # 更新流控状态
     flow_control["packet_count"] = packet_index + 1
@@ -340,6 +351,9 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
 
     # 发送消息到客户端
     await conn.websocket.send(json.dumps(message))
+    if state == "stop":
+        from core.utils.playback_context import mark_state
+        mark_state(conn,"ended",current_sentence_id)
 
 
 async def send_stt_message(conn: "ConnectionHandler", text, start_tts=True):

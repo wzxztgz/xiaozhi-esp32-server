@@ -22,7 +22,7 @@ play_music_function_desc = {
     "type": "function",
     "function": {
         "name": "play_music",
-        "description": "当用户要求播放音乐、歌曲时调用。",
+        "description": "当用户要求播放音乐、歌曲时调用。省略的继续播放请求结合最近实际媒体判断，不能把音乐转成环境音效。已有歌曲可从头重播，不支持断点续播，指代不明先询问。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -117,9 +117,9 @@ async def play_music(conn: "ConnectionHandler", song_name: str):
             if cached_rel:
                 audio_file.close()
                 music_path = os.path.join(MUSIC_CACHE["music_dir"], cached_rel)
-                _enqueue_music(conn, music_path, text)
+                _enqueue_music(conn, music_path, text, song_name=song_name)
             else:
-                _enqueue_music(conn, audio_file.name, text, audio_file=audio_file)
+                _enqueue_music(conn, audio_file.name, text, audio_file=audio_file, song_name=song_name)
             return ActionResponse(
                 action=Action.RECORD,
                 result="音乐已进入设备播放队列",
@@ -357,7 +357,7 @@ async def play_local_music(conn: "ConnectionHandler", specific_file=None):
             conn.logger.bind(tag=TAG).error(f"选定的音乐文件不存在: {music_path}")
             return False
         text = _get_random_play_prompt(selected_music)
-        _enqueue_music(conn, music_path, text)
+        _enqueue_music(conn, music_path, text, song_name=os.path.splitext(os.path.basename(selected_music))[0])
         return True
 
     except Exception as e:
@@ -366,7 +366,7 @@ async def play_local_music(conn: "ConnectionHandler", specific_file=None):
         return False
 
 
-def _enqueue_music(conn, music_path, text, audio_file=None):
+def _enqueue_music(conn, music_path, text, audio_file=None, song_name=None):
     conn.tts.store_tts_text(conn.sentence_id, text)
     queue = conn.tts.tts_text_queue
     if conn.intent_type == "intent_llm":
@@ -375,6 +375,9 @@ def _enqueue_music(conn, music_path, text, audio_file=None):
     message = TTSMessageDTO(conn.sentence_id, SentenceType.MIDDLE, ContentType.FILE, content_file=music_path)
     # Retain the temporary file until the TTS worker decodes or discards this message.
     message.temporary_audio_file = audio_file
+    from core.utils.playback_context import media_marker
+    name = song_name or os.path.splitext(os.path.basename(music_path))[0]
+    message.media_context = media_marker(conn,"music",name,name,"play_music","restart_track")
     queue.put(message)
     if conn.intent_type == "intent_llm":
         queue.put(TTSMessageDTO(conn.sentence_id, SentenceType.LAST, ContentType.ACTION))

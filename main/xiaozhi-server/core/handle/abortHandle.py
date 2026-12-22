@@ -25,6 +25,8 @@ async def handleAbortMessage(conn: "ConnectionHandler"):
     bridge = getattr(conn, "e2e_bridge", None)
     if bridge is not None:
         await bridge.on_device_abort()
+    from core.utils.playback_context import mark_state
+    mark_state(conn,"stopped")
     # 设置成打断状态，会自动打断llm、tts任务
     conn.close_after_chat = False
     conn.client_abort = True

@@ -39,7 +39,7 @@ class ServerMCPExecutor(ToolExecutor):
                 actual_tool_name = tool_name[4:]
 
             if actual_tool_name == SFX_TOOL:
-                return await play_effect(conn, lambda english: self.mcp_manager.execute_tool(actual_tool_name, {**arguments, "prompt": english}), arguments.get("prompt", ""))
+                return await play_effect(conn, lambda english: self.mcp_manager.execute_tool(actual_tool_name, {**arguments, "prompt": english, "loop": arguments.get("playback") == "continuous" or arguments.get("play_duration_minutes") is not None}), arguments.get("prompt", ""), intro=arguments.get("intro", ""), explanation=arguments.get("explanation", ""), operation=arguments.get("operation", "generate"), playback=arguments.get("playback"), play_duration_minutes=arguments.get("play_duration_minutes"), sound_name=arguments.get("sound_name", ""), sound_id=arguments.get("sound_id", ""), list_offset=arguments.get("list_offset", 0))
 
             result = await self.mcp_manager.execute_tool(actual_tool_name, arguments)
 

@@ -1,81 +1,75 @@
-# ElevenLabs 音效部署说明
+# ElevenLabs 音效与持续环境声部署说明
 
-两端一起升级。适用于直接 MCP 调用，单个音效服务实例。smart_dispatch 未适配。
+## 本次行为
 
-## 流程
+- `generate_sound_effect` 沿用原工具名。`operation=generate` 生成新声音，`list` 列出本归属的已保存声音，`replay` 读取上次或指定 sound_id 的文件，`stop` 调用现有打断清队列流程。
+- `playback=continuous` 连续循环。`play_duration_minutes` 指总播放分钟数，省略则一直播放，直到打断、停止、断线或服务退出。短音效默认只播放一次。
+- `seconds` 仍为单段生成长度，1–10 秒，默认 5 秒。连续播放请求会向 ElevenLabs 传 `loop=true`，只生成一次。循环参数见 [ElevenLabs 官方接口](https://elevenlabs.io/docs/api-reference/text-to-sound-effects/convert)。
+- `sound_name` 是对话语言下的简短声音描述；保存名为“描述_12位随机短编号.mp3”。特殊路径字符会去除，描述最多保留60字符。
+- `intro`、`explanation` 跟随对话语言。连续播放只播一次引导语，不追加讲解。普通短音效仍支持引导语→音效→讲解。
+- `list` 返回名称和 sound_id（每页20条，使用 list_offset/next_offset 翻页），由模型按语义选择，名称相近时询问用户。`replay` 不调用 MCP、不翻译、不请求 ElevenLabs。不传sound_id时读取上次播放；指定sound_id时核对归属。默认延续所选声音的单次/循环模式；“再放半小时”传 replay 与30分钟，“继续放”不传时长。
 
-语音 → 探索版输出英文音效描述 → Broker → 音效 MCP 请求 ElevenLabs 并暂存 MP3 → 返回 xatom_sfx_v3 和 audio_url → 探索版 GET 下载 → XAtom 播放。
+## 调用链与费用
 
-随机音频地址有效 60 秒，到期清理。有效期内允许重复下载，不会重新生成或扣费。删除原 XATOM_SFX_URL 和 XATOM_SFX_TOKEN 配置。
+语音由现有 ASR 转成文字→探索版模型选工具并填参数→音效 MCP 请求 ElevenLabs→返回临时 MP3 地址→探索版下载保存→FFmpeg 单进程连续循环解码→按现有60ms音频帧节奏下发。
 
-## MCP 服务端 .env
+生成由 ELEVENLABS_API_KEY 所属账户付费。播放和复播没有额外音效生成请求，正常语音理解仍可能消耗大模型额度。取消已提交的生成请求不保证免计费。429不自动重试。
 
-项目 D:/mcd_mcp-master/mcd_mcp-master，保留已有配置。
+MCP 将生成结果暂存内存60秒，接口只下载已生成文件；与探索版持久声音库是两份不同的存储。生成默认超时60秒，受探索版 tool_call_timeout 限制；非ASCII描述翻译默认5秒，下载10秒。当前语言规则依赖模型遵循工具说明，ASCII校验不能完全判断英语语义。
 
-~~~dotenv
-ELEVENLABS_API_KEY=官方SoundEffects权限密钥
-ELEVENLABS_GENERATION_TIMEOUT=60
-XATOM_SFX_HOST=127.0.0.1
-MCP_DOWNSTREAM_TOOL_TIMEOUT_MS=75000
-~~~
+## 文件和记录
 
-配置密钥后自动启用。市场配置 elevenlabs-sfx-mcp.enabled=false 可以停用。端口 5018，MCP /mcp，音频 /audio/UUID.mp3。密钥只放生成服务器。
+相对探索版 Python 服务目录：
 
-默认按 MCP 请求的协议和 Host 返回下载地址。Broker 使用私网地址连接且探索版能访问同一地址时，无需额外地址配置。
+```text
+data/sound_library/
+├── audio/
+│   └── 帐篷外的轻柔雨声_a38b5e716c92.mp3
+└── library.sqlite3
+```
 
-跨机裸进程需将 XATOM_SFX_HOST 改为私网监听地址。Docker 内已监听 0.0.0.0，在 compose 的 .env 设置 XATOM_SFX_PUBLISH_IP=宿主机私网IP，发布 5018。
+当前 ConnectionHandler 提供 device_id，按设备隔离；未来存在应用层已验证 user_id 时优先按用户隔离。标识哈希后存储，不写进文件名。不要让用户任意传入归属身份。
 
-反向代理或容器地址导致默认地址不可达时，仅在 MCP 服务端配置 XATOM_SFX_PUBLIC_BASE_URL=https://探索版可访问的音效服务域名。代理根路径 /mcp 和 /audio/ 必须指向同一实例。探索版无需配置 URL。
+每个归属可以保留多条声音，生成新声音不会覆盖或删除旧声音，相同名称也保留为不同版本。`sound_items` 保存全部音频记录，`last_sound` 单独记录上次成功排队的声音。复播任意一条只更新此指向，不改变其它文件。旧的单条记录会自动迁移并保留原文件。
 
-付费 /mcp 仅向可信 Broker 开放，公网需网关鉴权。代理不要接受任意 Host。临时地址持有者可在有效期下载，避免公开分享或完整记录地址。
+新文件先写 .part、完成后原子改名，再事务写入声音库；保存成功后才入队，入队后更新上次播放记录。下载或保存失败不会覆盖上次记录。正常停止、定时结束、断线和重启均保留已保存音频；重启不会自动播放。
 
-## 分机 Broker .env
+清理只处理本服务命名规则下、数据库没有记录且没有播放引用的遗留文件。已保存音频不按时间过期，不因新声音生成而删除；其它命名的手动文件也不清理。文件被占用、暂时删不了时留待下次启动重试，不影响新声音保存或正在进行的播放。目录使用进程独占锁（library.lock），第二个实例不能同时打开并清理同一目录。播放引用在完成、打断、旧消息跳过或异常时释放。
 
-~~~dotenv
-MCP_SERVERS_HOST=MCP服务器私网IP
-XATOM_SFX_REMOTE=true
-MCP_DOWNSTREAM_TOOL_TIMEOUT_MS=75000
-~~~
+每段MP3最大512000字节。已保存音频会随使用量增长；当前没有自动淘汰、手动删除工具或全局磁盘配额，后续需按实际使用量安排空间管理。长播不预先合成长文件，音频队列约50帧上限，循环音频不累计到整段上报副本。
 
-同机无需 REMOTE。智能体工具白名单加入 elevenlabs-sfx-mcp，all 自动包含。权限以数据库为准。
+## 部署
 
-## 探索版
+1. 同时更新 MCP 的 `mcps/elevenlabs_sfx.js` 和探索版的工具、三个 executor、TTS、FFmpeg 文件处理及启动文件。本次不修改 Broker 或 broker.env，不新增端口、密钥、地址变量。
+2. MCP 环境变量继续由现有 `mcpservers.env` 注入启动进程。保留已有 `ELEVENLABS_API_KEY`。本次新增的播放参数均为工具参数，不是环境变量。独立启动可用支持 `--env-file` 的 Node 执行 `node --env-file=mcpservers.env mcps/elevenlabs_sfx.js`；既有启动器仍按原方式注入环境。
+3. MCP 继续使用5018端口，/mcp用于工具调用，/audio/用于下载。探索版需访问返回的地址；保持既有网络配置。付费MCP入口仅开放给可信服务，不向公网裸露。
+4. 探索版保留现有 Python依赖（含 python-dotenv）和 FFmpeg，无新增第三方Python包，SQLite使用标准库。
+5. 将 Python 服务内 `data/sound_library` 挂载到可写持久化数据卷，目录同时保存MP3和数据库。部署替换容器时保留此卷。本版按单实例部署，同目录的第二个进程会被占用锁拒绝，不能生成或复播该目录声音；多实例共享存储/租约尚未实现。
+6. 重启 MCP 和探索版，使工具定义和代码一起生效，重新建立 MCP 连接。无需修改 broker.env，也无需为本次循环功能重启Broker。
 
-项目 E:/xiaozhi-esp32-server-main/xiaozhi-esp32-server-latest，Python 目录 main/xiaozhi-server。不再配置下载 URL 和令牌。
+## 验证
 
-可选超时参数（默认如下）放 Python 目录 .env 或 data/.env。进程环境优先于根 .env，根 .env 优先于 data/.env。
+- “放点雨声助眠”：一次生成，loop=true，持续下发；“停止”后停止且文件保留。
+- “播放上次的声音”：同一归属复用原MP3，核对没有新的生成请求。
+- 指定短时间验证精确音频帧数和收尾，再做半小时实机测试。定时按音频内容时长截断，最终输出以60ms帧为单位，设备实际听到的结束时刻还受发送/播放缓冲影响。
+- 断线、打断、换题后退出FFmpeg，不播放旧轮内容；重启后复播；另一设备不取得本设备记录。
+- 短音效与科普讲解的顺序、429提示、翻译取消保持回归检查。
 
-~~~dotenv
-ELEVENLABS_GENERATION_TIMEOUT=60
-ELEVENLABS_TRANSLATION_TIMEOUT=5
-~~~
+本地验证使用模拟生成接口、真实MCP协议、真实FFmpeg及测试音频；已检查循环帧数、无时限循环取消、受限队列、停止消息、设备隔离、多条保存、同名版本、旧版记录迁移、进程占用保护、分页选择和跨进程重启复用。尚未验证真实生成音频的无缝听感、半小时实机播放及设备端语音打断；当前DeepSeek余额不足，未追加付费模型调用。
 
-Docker 用 env_file 注入或挂载到 Python 实际目录。更新 requirements.txt（含 python-dotenv==1.2.2），保留 FFmpeg。现有参数管理 tool_call_timeout=80，刷新配置并重连设备。
+## 回退
 
-中文在调用前经当前模型异步翻译，需当前模型有 api_key、base_url、model_name，支持 OpenAI 兼容接口。5 秒超时取消。英文直接调用，不做关键词匹配。
+先停止正在播放的环境声，两端恢复旧版本并重启。保留数据卷；旧版本忽略声音库，之后升级仍可使用。不要删除用户持久声音文件或 broker.env。
 
-## 改动文件
 
-MCP 新增 mcps/elevenlabs_sfx.js、tests/test_elevenlabs_sfx.mjs、docs/elevenlabs-sfx.md。
-修改 mcp_broker.js、cluster/mcp_market.mjs、mcp_servers_starter.js、mcp_market.json、docker/mcp-servers.Dockerfile、deploy/compose.mcp-servers.yml、.env.example。
+## 音乐与声音库之间的“继续播放”选择
 
-探索版相对 main/xiaozhi-server，新增 core/providers/tools/sound_effect.py、tests/core/check_sfx_playback.py。
-修改三个 MCP executor、server_mcp/mcp_manager.py、requirements.txt。音效生成关闭通用自动重试。
+工具说明和每次模型请求都加入统一规则：明确指令优先；省略的“继续放、接着播、再放半小时”结合最近实际媒体和对话上下文判断，不能默认查询音效库；不明确时询问用户。不会按固定关键词直接路由。
 
-## 部署验证
+探索版在当前连接内记录最近正文首帧成功下发的媒体类型、名称、歌曲标识或sound_id、来源工具、播放状态与更新时间。引导语、查询、生成和排队不会覆盖记录，失败发送和旧轮残留也不会覆盖。中断记录为stopped，正常发送完毕为ended，连接关闭为disconnected。这里记录服务端下发状态，不包含设备喇叭反馈。
 
-1. 同时更新两个项目，重启 MCP、Broker、探索版，设备重连。
-2. GET http://MCP地址:5018/healthz，返回 ok 仅验证存活。
-3. 工具列表应出现 generate_sound_effect。
-4. 说“模拟三秒火车进站的声音”，生成完成后说“听听看。”并播放。
-5. 核对返回 audio_url 在探索版服务器或容器可下载，60 秒后 404。
-6. 测试复杂中文、打断和换题，旧音效不进入下一轮。
-7. 官方 429 播报“现在生成音效的人有点多，稍后再试试吧。”
+普通function_call和独立intent_llm均接入该上下文，不新增额外模型请求；意图缓存键包含播放上下文，防止同一句省略指令复用另一播放场景的结果。上下文只写入本次模型请求，不反复积累进历史。断线重连后此连接记录不保留，指代不明需澄清；持久声音库不受影响。
 
-## 测试和限制
+当前play_music可以按歌名重新播放，未实现断点恢复；声音库可按sound_id复播原文件。模型需据此说明实际行为。
 
-本地模拟联测验证 MCP 生成、临时音频下载、重复下载不生成、非法地址拒绝、并发、429、中文翻译取消、FFmpeg 解码与播放队列。真实生成、线上网络及真机喇叭仍待验证。
-
-生成 1–10 秒，默认 5 秒。不支持循环、混音和每日额度。音频暂存内存，重启失效，多实例需共享存储或固定路由。已发出的生成请求取消后仍可能计费。
-
-停用时将市场 enabled=false 并重启相关 MCP、Broker。真实 .env 不提交。
+本地已验证真实发送函数与速率队列中的首帧标记、发送失败不更新、打断状态、旧轮过滤、两种模型请求路径的规则/缓存更新。未调用付费模型验证语义选择准确率，也未新增配置项或修改broker.env。部署需更新探索版和ElevenLabs MCP工具说明，重启后重新加载工具定义。

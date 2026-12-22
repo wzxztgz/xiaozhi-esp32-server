@@ -154,8 +154,10 @@ class IntentProvider(IntentProviderBase):
         model_info = getattr(self.llm, "model_name", str(self.llm.__class__.__name__))
         logger.bind(tag=TAG).debug(f"使用意图识别模型: {model_info}")
 
-        # 计算缓存键
-        cache_key = hashlib.md5((conn.device_id + text).encode()).hexdigest()
+        from core.utils.playback_context import with_playback_context
+        playback_hint = with_playback_context(conn, [])[0]["content"]
+        # The same words must not reuse an intent cached for a different media state.
+        cache_key = hashlib.md5((conn.device_id + text + playback_hint).encode()).hexdigest()
 
         # 检查缓存
         cached_intent = self.cache_manager.get(self.CacheType.INTENT, cache_key)
@@ -179,7 +181,7 @@ class IntentProvider(IntentProviderBase):
 
         music_config = initialize_music_handler(conn)
         music_file_names = music_config["music_file_names"]
-        prompt_music = f"{self.promot}\n<musicNames>{music_file_names}\n</musicNames>"
+        prompt_music = f"{self.promot}\n<musicNames>{music_file_names}\n</musicNames>\n{playback_hint}\n指代不明需要询问用户时，返回continue_chat，不要猜测播放工具。"
 
         home_assistant_cfg = conn.config["plugins"].get("home_assistant")
         if home_assistant_cfg:

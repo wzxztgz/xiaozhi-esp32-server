@@ -1447,6 +1447,8 @@ class ConnectionHandler:
                 memory_str, self.config.get("voiceprint", {}), speaker_for_system,
                 common_prompt=common_prompt,
             )
+            from core.utils.playback_context import with_playback_context
+            history = with_playback_context(self, history)
             if self.intent_type == "function_call" and functions is not None:
                 return self.llm.response_with_functions(
                     self.session_id, history, functions=functions
@@ -1963,6 +1965,8 @@ class ConnectionHandler:
 
     async def close(self, ws=None):
         """资源清理方法"""
+        from core.utils.playback_context import mark_state
+        mark_state(self,"disconnected")
         try:
             save_progress = getattr(
                 getattr(self, "voice_activation_handler", None),

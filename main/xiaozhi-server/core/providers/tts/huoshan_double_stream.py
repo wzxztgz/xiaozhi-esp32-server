@@ -510,7 +510,7 @@ class TTSProvider(TTSProviderBase):
                                 if time.monotonic() >= deadline:
                                     raise TimeoutError("TTS introduction did not finish")
                         if message.sentence_id == self.conn.sentence_id:
-                            self.stream_audio_file(message.content_file, **getattr(message, "sound_options", {}))
+                            self.stream_audio_file(message.content_file, media=getattr(message, "media_context", None), **getattr(message, "sound_options", {}))
                 if message.sentence_type == SentenceType.LAST:
                     if self._file_playback_pending:
                         self._file_playback_pending = False

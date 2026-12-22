@@ -111,6 +111,10 @@ def _enqueue(conn, sid, data, intro="", explanation="", lease=None, loop_audio=F
         owner, path = lease, lease.path
     message = TTSMessageDTO(sid, SentenceType.MIDDLE, ContentType.FILE, content_file=str(path))
     message.temporary_audio_file = owner
+    from core.utils.playback_context import media_marker
+    message.media_context = media_marker(conn,"ambient" if loop_audio else "effect",
+        lease.description if lease else "Sound effect", lease.item_id if lease else "",
+        TOOL,"saved_item" if lease else "not_saved")
     message.sound_options = dict(loop_audio=loop_audio, duration_seconds=duration_seconds, lease=lease)
     queue = conn.tts.tts_text_queue
     epoch = getattr(conn, "tts_epoch", 0)

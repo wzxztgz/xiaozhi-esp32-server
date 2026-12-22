@@ -579,7 +579,7 @@ class TTSProviderBase(ABC):
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     tts_file = message.content_file
                     if tts_file and os.path.exists(tts_file):
-                        self.stream_audio_file(tts_file, **getattr(message, "sound_options", {}))
+                        self.stream_audio_file(tts_file, media=getattr(message, "media_context", None), **getattr(message, "sound_options", {}))
                 if message.sentence_type == SentenceType.LAST:
                     self._process_remaining_text_stream(opus_handler=self.handle_opus)
                     # LAST 已被本实例消费：切换成功时要把收尾标记补给新实例
@@ -604,7 +604,7 @@ class TTSProviderBase(ABC):
                     lease.cleanup()
 
 
-    def stream_audio_file(self, tts_file, loop_audio=False, duration_seconds=None, lease=None, expected_sentence_id=None, expected_epoch=None):
+    def stream_audio_file(self, tts_file, loop_audio=False, duration_seconds=None, lease=None, expected_sentence_id=None, expected_epoch=None, media=None):
         file_name = os.path.basename(tts_file)
         started = time.monotonic()
         produced_frames = 0
@@ -640,6 +640,9 @@ class TTSProviderBase(ABC):
             produced_frames += 1
             if produced_frames == 1:
                 log_perf(self.conn, "audio_file_first_frame", file=file_name)
+            if produced_frames == 1 and media is not None:
+                from core.utils.playback_context import MediaPacket
+                opus_data = MediaPacket(opus_data, media)
             self.handle_opus(opus_data)
 
         file_opus_handler.loop_audio = loop_audio

@@ -116,7 +116,7 @@ class ServerMCPManager:
         """执行工具调用，失败时会尝试重新连接"""
         logger.bind(tag=TAG).info(f"执行服务端MCP工具 {tool_name}，参数: {arguments}")
 
-        max_retries = 1 if tool_name == "generate_sound_effect" else 3  # Paid generation must not retry
+        max_retries = 1 if tool_name in ("generate_sound_effect", "play_audiolib_music") else 3  # Paid generation must not retry
         retry_interval = 2  # 重试间隔(秒)
 
         # 找到对应的客户端
@@ -134,7 +134,7 @@ class ServerMCPManager:
         # 带重试机制的工具调用
         for attempt in range(max_retries):
             try:
-                if tool_name == "generate_sound_effect":
+                if tool_name in ("generate_sound_effect", "play_audiolib_music"):
                     from datetime import timedelta
                     return await target_client.call_tool(tool_name, arguments, read_timeout_seconds=timedelta(seconds=int(self.conn.config.get("tool_call_timeout", 30))), progress_callback=self.progress_callback)
                 return await target_client.call_tool(tool_name, arguments, progress_callback=self.progress_callback)

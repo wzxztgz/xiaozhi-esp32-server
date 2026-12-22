@@ -16,7 +16,7 @@ ns.update(SentenceType=Kind,ContentType=Content)
 # Worker logging accesses enum .name, use real enums from a tiny local definition.
 from enum import Enum
 Kind=Enum("Kind","FIRST MIDDLE LAST")
-Content=Enum("Content","TEXT FILE ACTION")
+Content=Enum("Content","TEXT FILE AUDIOLIB_STREAM ACTION")
 ns.update(SentenceType=Kind,ContentType=Content)
 exec(compile(ast.fix_missing_locations(ast.Module(body=[method],type_ignores=[])),str(source),"exec"),ns)
 async def check(interrupt=False, no_intro=False, deferred=True, epoch_only=False):
@@ -51,7 +51,10 @@ async def check(interrupt=False, no_intro=False, deferred=True, epoch_only=False
                 await asyncio.sleep(0.01)
             worker._closed=True
         end=asyncio.create_task(end_when_stale_drained())
-    await asyncio.wait_for(asyncio.to_thread(ns["tts_text_priority_thread"],worker),3)
+    try:
+        await asyncio.wait_for(asyncio.to_thread(ns["tts_text_priority_thread"],worker),3)
+    finally:
+        worker._closed=True
     if epoch_only: await end
     expected=(["effect"] if deferred else ["start","cancel","effect"]) if no_intro else ["start","intro","finish","effect"]
     if not interrupt: expected += ["start","explanation","finish"]

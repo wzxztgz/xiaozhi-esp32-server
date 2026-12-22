@@ -312,9 +312,21 @@ def _audio_to_data_stream_inner(
         from core.utils.opus_encoder_utils import OpusEncoderUtils
 
         opus_encoder = OpusEncoderUtils(sample_rate, 1, 60)
-    input_options = ["-protocol_whitelist", "file,pipe"]
+    remote = str(audio_file_path).startswith("https://")
+    if remote:
+        from urllib.parse import urlsplit
+        url = urlsplit(str(audio_file_path))
+        host = (url.hostname or "").lower()
+        if (url.username or url.password or url.port not in (None, 443)
+                or not (host == "audiolib.ai" or host.endswith(".audiolib.ai"))):
+            raise ValueError("Invalid AudioLib stream URL")
+    input_options = (["-rw_timeout", "10000000", "-http_proxy", "",
+                      "-protocol_whitelist", "https,tls,tcp,crypto"]
+                     if remote else ["-protocol_whitelist", "file,pipe"])
     repeat = bool(getattr(callback, "loop_audio", False))
     duration = getattr(callback, "duration_seconds", None)
+    if repeat and remote:
+        raise ValueError("Only saved local audio can be looped")
     loop_options = ["-stream_loop", "-1"] if repeat else []
     # MP3 encoder delay/timestamps can drift across stream_loop boundaries.
     # Trim by resampled PCM samples instead of input timestamps.
@@ -355,7 +367,7 @@ def _audio_to_data_stream_inner(
             if process.wait() != 0:
                 errors.seek(0)
                 detail = errors.read(4096).decode("utf-8", errors="replace")
-                raise RuntimeError(f"FFmpeg audio decode failed: {detail}")
+                raise RuntimeError("AudioLib streaming decode failed" if remote else f"FFmpeg audio decode failed: {detail}")
         finally:
             finished.set()
             watcher.join(timeout=1)

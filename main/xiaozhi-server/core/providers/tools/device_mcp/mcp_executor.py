@@ -5,6 +5,7 @@ from typing import Dict, Any, TYPE_CHECKING
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 from ..base import ToolType, ToolDefinition, ToolExecutor
+from ..audiolib_music import TOOL as AUDIOLIB_TOOL, play_audiolib
 from ..sound_effect import TOOL as SFX_TOOL, play_effect
 from plugins_func.register import Action, ActionResponse
 from .mcp_handler import call_mcp_tool
@@ -39,6 +40,9 @@ class DeviceMCPExecutor(ToolExecutor):
             args_str = json.dumps(arguments) if arguments else "{}"
 
             # 调用设备端MCP工具
+            if tool_name == AUDIOLIB_TOOL:
+                return await play_audiolib(conn, lambda: call_mcp_tool(conn, conn.mcp_client, tool_name, args_str))
+
             if tool_name == SFX_TOOL:
                 return await play_effect(conn, lambda english: call_mcp_tool(conn, conn.mcp_client, tool_name, json.dumps({**arguments, "prompt": english, "loop": arguments.get("playback") == "continuous" or arguments.get("play_duration_minutes") is not None}), timeout=int(conn.config.get("tool_call_timeout", 30))), arguments.get("prompt", ""), intro=arguments.get("intro", ""), explanation=arguments.get("explanation", ""), operation=arguments.get("operation", "generate"), playback=arguments.get("playback"), play_duration_minutes=arguments.get("play_duration_minutes"), sound_name=arguments.get("sound_name", ""), sound_id=arguments.get("sound_id", ""), list_offset=arguments.get("list_offset", 0))
 

@@ -46,6 +46,12 @@ async def monitor_stdin():
 async def main():
     check_ffmpeg_installed()
     config = await load_config()
+    # Clean interrupted downloads/orphaned files once on single-instance startup.
+    try:
+        from core.providers.tools.sound_library import SoundLibrary
+        SoundLibrary()
+    except Exception as exc:
+        logger.bind(tag=TAG).warning("声音库初始化失败，持续播放和复播暂不可用: {}", type(exc).__name__)
 
     # auth_key优先级：配置文件server.auth_key > manager-api.secret > 自动生成
     # auth_key用于jwt认证，比如视觉分析接口的jwt认证、ota接口的token生成与websocket认证

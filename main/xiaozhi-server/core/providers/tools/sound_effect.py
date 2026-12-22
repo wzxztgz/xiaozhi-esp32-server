@@ -14,6 +14,7 @@ from dotenv import dotenv_values
 
 from core.providers.tts.dto.dto import ContentType, SentenceType, TTSMessageDTO
 from plugins_func.register import Action, ActionResponse
+from .sound_library import SoundLibrary, owner_key
 
 TOOL = "generate_sound_effect"
 
@@ -131,17 +132,29 @@ def _enqueue(conn, sid, data, intro="", explanation="", lease=None, loop_audio=F
         put(TTSMessageDTO(sid, SentenceType.MIDDLE, ContentType.TEXT, content_detail=explanation))
     if conn.intent_type == "intent_llm":
         put(TTSMessageDTO(sid, SentenceType.LAST, ContentType.ACTION))
+    if lease is not None:
+        lease.library.remember(lease)
     return ActionResponse(Action.RECORD, result="音效已加入播放队列", response=intro)
 
 
-async def play_effect(conn, call, prompt, intro="", explanation="", operation="generate", playback=None, play_duration_minutes=None):
-    if operation not in ("generate", "stop") or playback not in (None, "once", "continuous"):
+async def play_effect(conn, call, prompt, intro="", explanation="", operation="generate", playback=None, play_duration_minutes=None, sound_name="", sound_id="", list_offset=0):
+    if operation not in ("generate", "replay", "stop", "list") or playback not in (None, "once", "continuous"):
         return ActionResponse(Action.ERROR, response="Invalid sound operation")
+    if (not isinstance(sound_id, str) or (sound_id and not re.fullmatch(r"[0-9a-f]{32}", sound_id))
+            or isinstance(list_offset, bool) or not isinstance(list_offset, int) or list_offset < 0):
+        return ActionResponse(Action.ERROR, response="Invalid saved sound selection")
+    if operation == "list":
+        try:
+            data = SoundLibrary().list(owner_key(conn), list_offset)
+            return ActionResponse(Action.REQLLM, result=json.dumps(data, ensure_ascii=False))
+        except Exception:
+            return ActionResponse(Action.REQLLM, result="Saved sound collection is unavailable. Explain in the conversation language; do not generate automatically.")
     if operation == "stop":
         from core.handle.abortHandle import handleAbortMessage
         await handleAbortMessage(conn)
         return ActionResponse(Action.RECORD, result="Sound playback stopped")
-    if not isinstance(prompt, str):
+    if (not isinstance(sound_name, str) or len(sound_name) > 120
+            or not isinstance(prompt, str)):
         return ActionResponse(Action.ERROR, response="Invalid sound description")
     if play_duration_minutes is not None and (isinstance(play_duration_minutes, bool)
             or not isinstance(play_duration_minutes, (int, float))
@@ -162,6 +175,37 @@ async def play_effect(conn, call, prompt, intro="", explanation="", operation="g
     def stopped():
         return (conn.client_abort or conn.stop_event.is_set() or conn.sentence_id != sid
                 or getattr(conn, "tts_epoch", 0) != epoch)
+
+    if operation == "replay":
+        lease = None
+        try:
+            if stopped():
+                return ActionResponse(Action.RECORD, result="Sound playback cancelled")
+            library = SoundLibrary()
+            lease = library.get(owner_key(conn), sound_id) if sound_id else library.last(owner_key(conn))
+            if lease is None:
+                return ActionResponse(Action.REQLLM, result="No matching saved sound exists for this device. Tell the user in the conversation language; do not generate or charge automatically.")
+            if playback is None and duration_seconds is None:
+                loop_audio = lease.loop
+            return _enqueue(conn, sid, None, intro, "" if loop_audio else explanation,
+                            lease=lease, loop_audio=loop_audio, duration_seconds=duration_seconds)
+        except Exception:
+            if lease is not None:
+                lease.cleanup()
+            return ActionResponse(Action.ERROR, response="Saved sound is unavailable")
+
+    if loop_audio:
+        try:
+            owner_key(conn)
+        except ValueError:
+            return ActionResponse(Action.REQLLM, result="Continuous sound requires a stable device identity; do not generate audio until one is available.")
+
+    library = None
+    if getattr(conn, "device_id", None) or getattr(conn, "user_id", None):
+        try:
+            library = SoundLibrary()
+        except Exception:
+            return ActionResponse(Action.REQLLM, result="Sound storage is unavailable or in use by another process. Tell the user in their language; no generation request was made.")
 
     async def generate():
         english = prompt
@@ -188,8 +232,19 @@ async def play_effect(conn, call, prompt, intro="", explanation="", operation="g
                     data = task.result()
                     if stopped() or data is None:
                         break
-                    return _enqueue(conn, sid, data, intro, "" if loop_audio else explanation,
-                                    loop_audio=loop_audio, duration_seconds=duration_seconds)
+                    lease = None
+                    try:
+                        # All identified-device effects can be replayed; long playback requires identity.
+                        if getattr(conn, "device_id", None) or getattr(conn, "user_id", None):
+                            lease = library.save(owner_key(conn), sound_name or prompt, data, loop=loop_audio, remember=False)
+                        elif loop_audio:
+                            raise ValueError("Device identity required for continuous playback")
+                        return _enqueue(conn, sid, data, intro, "" if loop_audio else explanation,
+                                        lease=lease, loop_audio=loop_audio, duration_seconds=duration_seconds)
+                    except BaseException:
+                        if lease is not None:
+                            lease.cleanup()
+                        raise
                 await asyncio.wait([task], timeout=0.1)
     except SoundEffectRateLimited:
         if not stopped():

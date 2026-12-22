@@ -40,7 +40,7 @@ class DeviceMCPExecutor(ToolExecutor):
 
             # 调用设备端MCP工具
             if tool_name == SFX_TOOL:
-                return await play_effect(conn, lambda english: call_mcp_tool(conn, conn.mcp_client, tool_name, json.dumps({**arguments, "prompt": english, "loop": arguments.get("playback") == "continuous" or arguments.get("play_duration_minutes") is not None}), timeout=int(conn.config.get("tool_call_timeout", 30))), arguments.get("prompt", ""), intro=arguments.get("intro", ""), explanation=arguments.get("explanation", ""), operation=arguments.get("operation", "generate"), playback=arguments.get("playback"), play_duration_minutes=arguments.get("play_duration_minutes"))
+                return await play_effect(conn, lambda english: call_mcp_tool(conn, conn.mcp_client, tool_name, json.dumps({**arguments, "prompt": english, "loop": arguments.get("playback") == "continuous" or arguments.get("play_duration_minutes") is not None}), timeout=int(conn.config.get("tool_call_timeout", 30))), arguments.get("prompt", ""), intro=arguments.get("intro", ""), explanation=arguments.get("explanation", ""), operation=arguments.get("operation", "generate"), playback=arguments.get("playback"), play_duration_minutes=arguments.get("play_duration_minutes"), sound_name=arguments.get("sound_name", ""), sound_id=arguments.get("sound_id", ""), list_offset=arguments.get("list_offset", 0))
 
             result = await call_mcp_tool(conn, conn.mcp_client, tool_name, args_str)
 
